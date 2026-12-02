@@ -1,0 +1,339 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('/draco/');
+dracoLoader.preload();
+
+const ktx2Loader = new KTX2Loader();
+ktx2Loader.setTranscoderPath('/basis/');
+
+const textureLoader = new THREE.TextureLoader();
+const gltfLoader = new GLTFLoader();
+gltfLoader.setDRACOLoader(dracoLoader);
+gltfLoader.setKTX2Loader(ktx2Loader);
+
+let ktx2Supported = false;
+
+const assetExistsCache = new Map<string, Promise<boolean>>();
+const texturePromiseCache = new Map<string, Promise<THREE.Texture | null>>();
+const gltfGeometryCache = new Map<string, Promise<NormalizedGltfAsset | null>>();
+
+export interface NormalizedGltfPart {
+  geometry: THREE.BufferGeometry;
+  map: THREE.Texture | null;
+  normalMap: THREE.Texture | null;
+  bumpMap: THREE.Texture | null;
+  roughnessMap: THREE.Texture | null;
+  metalnessMap: THREE.Texture | null;
+  emissiveMap: THREE.Texture | null;
+  color: number;
+  roughness: number;
+  metalness: number;
+}
+
+export interface NormalizedGltfAsset {
+  parts: NormalizedGltfPart[];
+}
+
+export interface LoadTextureOptions {
+  srgb?: boolean;
+  maxAnisotropy?: number;
+  wrapS?: THREE.Wrapping;
+  wrapT?: THREE.Wrapping;
+  tryKtx2?: boolean;
+}
+
+/**
+ * Initializes GPU format detection for KTX2Loader using the active WebGLRenderer.
+ * Must be called once during renderer setup so KTX2 textures & KTX2-compressed GLBs decode cleanly.
+ */
+export function initRepoAssetLoaders(renderer: THREE.WebGLRenderer): void {
+  try {
+    ktx2Loader.detectSupport(renderer);
+    ktx2Supported = true;
+  } catch {
+    ktx2Supported = false;
+  }
+}
+
+/**
+ * Checks whether a static binary/JSON file genuinely exists under `/public/...`
+ * without tripping over Vite's SPA HTML fallback (which serves `index.html` with 200 OK).
+ */
+export function checkRepoAssetExists(url: string): Promise<boolean> {
+  const cached = assetExistsCache.get(url);
+  if (cached) return cached;
+
+  const promise = (async () => {
+    try {
+      const res = await fetch(url, { method: 'HEAD' });
+      if (!res.ok) return false;
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  assetExistsCache.set(url, promise);
+  return promise;
+}
+
+function configureTexture(
+  tex: THREE.Texture,
+  srgb: boolean,
+  maxAnisotropy: number,
+  wrapS: THREE.Wrapping,
+  wrapT: THREE.Wrapping
+): THREE.Texture {
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = wrapS;
+  tex.wrapT = wrapT;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function loadViaTextureLoader(
+  url: string,
+  srgb: boolean,
+  maxAnisotropy: number,
+  wrapS: THREE.Wrapping,
+  wrapT: THREE.Wrapping
+): Promise<THREE.Texture | null> {
+  return new Promise((resolve) => {
+    textureLoader.load(
+      url,
+      (tex) => resolve(configureTexture(tex, srgb, maxAnisotropy, wrapS, wrapT)),
+      undefined,
+      () => resolve(null)
+    );
+  });
+}
+
+function loadViaKtx2Loader(
+  url: string,
+  srgb: boolean,
+  maxAnisotropy: number,
+  wrapS: THREE.Wrapping,
+  wrapT: THREE.Wrapping
+): Promise<THREE.Texture | null> {
+  return new Promise((resolve) => {
+    ktx2Loader.load(
+      url,
+      (tex) => resolve(configureTexture(tex, srgb, maxAnisotropy, wrapS, wrapT)),
+      undefined,
+      () => resolve(null)
+    );
+  });
+}
+
+/**
+ * Asynchronously loads and caches a texture from `/public/textures/...`:
+ * - Automatically probes `.ktx2` companion first (if `ktx2Supported` & `tryKtx2 !== false`)
+ * - Falls back cleanly to `.jpg` / `.png`
+ * - Protects against Vite SPA HTML fallbacks for optional/missing maps
+ * - Enforces `SRGBColorSpace` for albedo/emissive maps and `NoColorSpace` for linear data maps
+ */
+export function loadRepoTexture(
+  url: string,
+  options: LoadTextureOptions = {}
+): Promise<THREE.Texture | null> {
+  const {
+    srgb = true,
+    maxAnisotropy = 4,
+    wrapS = THREE.RepeatWrapping,
+    wrapT = THREE.ClampToEdgeWrapping,
+    tryKtx2 = true,
+  } = options;
+
+  const key = `${url}|${srgb ? 'srgb' : 'lin'}|${wrapS}|${wrapT}|${tryKtx2 ? 'k' : 'std'}`;
+  const existing = texturePromiseCache.get(key);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<THREE.Texture | null> => {
+    if (url.toLowerCase().endsWith('.ktx2')) {
+      if (!ktx2Supported) return null;
+      const exists = await checkRepoAssetExists(url);
+      if (!exists) return null;
+      return loadViaKtx2Loader(url, srgb, maxAnisotropy, wrapS, wrapT);
+    }
+
+    if (tryKtx2 && ktx2Supported && /\.(jpe?g|png|webp)$/i.test(url)) {
+      const ktx2Url = url.replace(/\.(jpe?g|png|webp)$/i, '.ktx2');
+      if (await checkRepoAssetExists(ktx2Url)) {
+        const ktxTex = await loadViaKtx2Loader(ktx2Url, srgb, maxAnisotropy, wrapS, wrapT);
+        if (ktxTex) return ktxTex;
+      }
+    }
+
+    if (!(await checkRepoAssetExists(url))) {
+      return null;
+    }
+
+    return loadViaTextureLoader(url, srgb, maxAnisotropy, wrapS, wrapT);
+  })();
+
+  texturePromiseCache.set(key, promise);
+  return promise;
+}
+
+/**
+ * Tries candidate texture URLs in priority order (e.g. `.ktx2`, `.jpg`, `.png`),
+ * returning the first texture that exists and loads cleanly, or `null`.
+ */
+export async function loadFirstAvailableTexture(
+  urls: string[],
+  options: LoadTextureOptions = {}
+): Promise<THREE.Texture | null> {
+  for (const url of urls) {
+    const tex = await loadRepoTexture(url, options);
+    if (tex) return tex;
+  }
+  return null;
+}
+
+/**
+ * Loads a GLB/GLTF model from `/public/models/...` (supporting Draco geometry & KTX2 textures),
+ * checks existence safely, extracts all Mesh geometries, preserves transform hierarchy per mesh,
+ * and normalizes bounding radius around the origin.
+ */
+export function loadNormalizedGltfParts(url: string): Promise<NormalizedGltfAsset | null> {
+  const existing = gltfGeometryCache.get(url);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<NormalizedGltfAsset | null> => {
+    if (!(await checkRepoAssetExists(url))) {
+      return null;
+    }
+
+    return new Promise<NormalizedGltfAsset | null>((resolve) => {
+      gltfLoader.load(
+        url,
+        (gltf) => {
+          gltf.scene.updateMatrixWorld(true);
+          const parts: NormalizedGltfPart[] = [];
+          const box = new THREE.Box3();
+          const center = new THREE.Vector3();
+          const size = new THREE.Vector3();
+
+          gltf.scene.traverse((obj) => {
+            const mesh = obj as THREE.Mesh;
+            if (!mesh.isMesh || !mesh.geometry) return;
+
+            const geom = mesh.geometry.clone();
+            geom.computeBoundingBox();
+            if (geom.boundingBox) {
+              box.copy(geom.boundingBox);
+              box.getCenter(center);
+              box.getSize(size);
+              geom.translate(-center.x, -center.y, -center.z);
+              const maxHalf = Math.max(size.x, size.y, size.z) * 0.5;
+              if (maxHalf > 1e-6) {
+                const inv = 1 / maxHalf;
+                geom.scale(inv, inv, inv);
+              }
+            }
+            if (!geom.attributes.normal) {
+              geom.computeVertexNormals();
+            }
+            geom.computeBoundingSphere();
+
+            const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+            const stdMat = mat as THREE.MeshStandardMaterial | undefined;
+            if (stdMat?.map) stdMat.map.colorSpace = THREE.SRGBColorSpace;
+            if (stdMat?.emissiveMap) stdMat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+            if (stdMat?.normalMap) stdMat.normalMap.colorSpace = THREE.NoColorSpace;
+            if (stdMat?.bumpMap) stdMat.bumpMap.colorSpace = THREE.NoColorSpace;
+            if (stdMat?.roughnessMap) stdMat.roughnessMap.colorSpace = THREE.NoColorSpace;
+            if (stdMat?.metalnessMap) stdMat.metalnessMap.colorSpace = THREE.NoColorSpace;
+
+            parts.push({
+              geometry: geom,
+              map: stdMat?.map ?? null,
+              normalMap: stdMat?.normalMap ?? null,
+              bumpMap: stdMat?.bumpMap ?? null,
+              roughnessMap: stdMat?.roughnessMap ?? null,
+              metalnessMap: stdMat?.metalnessMap ?? null,
+              emissiveMap: stdMat?.emissiveMap ?? null,
+              color: stdMat?.color ? stdMat.color.getHex() : 0xffffff,
+              roughness: typeof stdMat?.roughness === 'number' ? stdMat.roughness : 0.75,
+              metalness: typeof stdMat?.metalness === 'number' ? stdMat.metalness : 0.1,
+            });
+          });
+
+          if (parts.length === 0) {
+            resolve(null);
+          } else {
+            resolve({ parts });
+          }
+        },
+        undefined,
+        () => resolve(null)
+      );
+    });
+  })();
+
+  gltfGeometryCache.set(url, promise);
+  return promise;
+}
+
+/**
+ * Loads a raw GLTF scene (preserving multi-part sub-assembly hierarchy), normalized to unit max half-extent,
+ * centered at origin. Ideal for multi-part NASA spacecraft GLBs (`iss.glb`, `jwst.glb`, `juno.glb`, `voyager1.glb`).
+ */
+export async function loadNormalizedGltfScene(url: string): Promise<THREE.Group | null> {
+  if (!(await checkRepoAssetExists(url))) {
+    return null;
+  }
+
+  return new Promise<THREE.Group | null>((resolve) => {
+    gltfLoader.load(
+      url,
+      (gltf) => {
+        const root = new THREE.Group();
+        const model = gltf.scene;
+        model.updateMatrixWorld(true);
+
+        const box = new THREE.Box3().setFromObject(model);
+        const center = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
+        const maxHalf = Math.max(size.x, size.y, size.z) * 0.5;
+        const scale = maxHalf > 1e-6 ? 1 / maxHalf : 1;
+
+        model.position.sub(center);
+        model.scale.multiplyScalar(scale);
+
+        model.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach((m) => {
+            const std = m as THREE.MeshStandardMaterial;
+            if (!std) return;
+            if (std.map) std.map.colorSpace = THREE.SRGBColorSpace;
+            if (std.emissiveMap) std.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+            if (std.normalMap) std.normalMap.colorSpace = THREE.NoColorSpace;
+            if (std.roughnessMap) std.roughnessMap.colorSpace = THREE.NoColorSpace;
+            if (std.metalnessMap) std.metalnessMap.colorSpace = THREE.NoColorSpace;
+            if (typeof std.metalness === 'number' && std.metalness > 0.35) {
+              std.envMapIntensity = Math.max(std.envMapIntensity ?? 0.5, 0.9);
+            }
+            std.needsUpdate = true;
+          });
+        });
+
+        root.add(model);
+        resolve(root);
+      },
+      undefined,
+      () => resolve(null)
+    );
+  });
+}
