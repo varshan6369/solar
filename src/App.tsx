@@ -62,6 +62,7 @@ export default function App() {
 
   const [selectedId, setSelectedId] = useState<CelestialBodyId | null>(null);
   const [selectedStellarId, setSelectedStellarId] = useState<string | null>(null);
+  const [selectedLocalBodyId, setSelectedLocalBodyId] = useState<string | null>(null);
   const [neighborhoodControls, setNeighborhoodControls] = useState<NeighborhoodControlsState>(
     DEFAULT_NEIGHBORHOOD_CONTROLS
   );
@@ -172,6 +173,7 @@ export default function App() {
   const handleReturnOverview = useCallback(() => {
     if (viewMode === 'neighborhood') {
       setAutoTourActive(false);
+      setSelectedLocalBodyId(null);
       setSelectedStellarId(null);
       setNeighborhoodFlyNonce((n) => n + 1);
       return;
@@ -183,6 +185,7 @@ export default function App() {
   const handleChangeViewMode = useCallback((nextMode: ViewMode) => {
     setAutoTourActive(false);
     setViewMode(nextMode);
+    setSelectedLocalBodyId(null);
     if (nextMode === 'neighborhood') {
       setSelectedId(null);
       setSelectedStellarId(null);
@@ -201,6 +204,7 @@ export default function App() {
   const handleLaunchDeepSpaceWarp = useCallback(
     (stage: DeepSpaceStage) => {
       setAutoTourActive(false);
+      setSelectedLocalBodyId(null);
       setSelectedStellarId(null);
       setSelectedId(stage);
       if (viewMode === stage) {
@@ -214,31 +218,53 @@ export default function App() {
 
   const handleSelectStellar = useCallback((id: string | null) => {
     stellarAudio.unlock();
+    setSelectedLocalBodyId(null);
     setSelectedStellarId(id);
     setNeighborhoodFlyNonce((n) => n + 1);
+  }, []);
+
+  const handleSelectLocalBody = useCallback(
+    (localBodyId: string | null, parentStellarId?: string | null) => {
+      stellarAudio.unlock();
+      if (parentStellarId !== undefined && parentStellarId !== selectedStellarId) {
+        setSelectedStellarId(parentStellarId);
+      }
+      setSelectedLocalBodyId(localBodyId);
+      if (!localBodyId && (parentStellarId ?? selectedStellarId)) {
+        setNeighborhoodFlyNonce((n) => n + 1);
+      }
+    },
+    [selectedStellarId]
+  );
+
+  const handleAutoCaptureStellar = useCallback((stellarId: string | null) => {
+    setSelectedStellarId((prev) => (prev === stellarId ? prev : stellarId));
+    setSelectedLocalBodyId(null);
   }, []);
 
   const handleSolarBridgeHandoff = useCallback(
     (
       toStage: 'solar' | 'neighborhood',
       _dirVec: { x: number; y: number; z: number },
-      targetStellarId?: string | null
+      targetStellarId?: string | null,
+      silentRelease?: boolean
     ) => {
       stellarAudio.unlock();
       setAutoTourActive(false);
       setSelectedId(null);
+      setSelectedLocalBodyId(null);
       setViewMode(toStage);
       if (toStage === 'neighborhood') {
         const star = targetStellarId ? STELLAR_CATALOG_BY_ID[targetStellarId] : null;
         setSelectedStellarId(targetStellarId ?? null);
-        setBoundaryCue(
-          star
-            ? `CROSSING HELIOPAUSE → ${star.name.toUpperCase()} (${star.distanceLy.toFixed(1)} LY)`
-            : 'CROSSING HELIOPAUSE → STELLAR NEIGHBORHOOD'
-        );
+        if (!silentRelease && star) {
+          setBoundaryCue(`ENTERING ${star.name.toUpperCase()} (${star.distanceLy.toFixed(1)} LY)`);
+        }
       } else {
         setSelectedStellarId(null);
-        setBoundaryCue('APPROACHING SOL → SOLAR SYSTEM');
+        if (!silentRelease) {
+          setBoundaryCue('APPROACHING SOL → SOLAR SYSTEM');
+        }
       }
     },
     []
@@ -260,6 +286,7 @@ export default function App() {
   const handleNeighborhoodReset = useCallback(() => {
     setAutoTourActive(false);
     setNeighborhoodControls(DEFAULT_NEIGHBORHOOD_CONTROLS);
+    setSelectedLocalBodyId(null);
     setSelectedStellarId(null);
     setNeighborhoodFlyNonce((n) => n + 1);
   }, []);
@@ -268,6 +295,7 @@ export default function App() {
     setAutoTourActive(false);
     const pool = STELLAR_CATALOG.filter((e) => e.id !== selectedStellarId);
     const pick = pool[Math.floor(Math.random() * pool.length)] ?? STELLAR_CATALOG[0];
+    setSelectedLocalBodyId(null);
     setSelectedStellarId(pick.id);
     setNeighborhoodFlyNonce((n) => n + 1);
   }, [selectedStellarId]);
@@ -276,6 +304,7 @@ export default function App() {
     (raHours: number, decDeg: number, distanceLy: number, label: string) => {
       stellarAudio.unlock();
       setAutoTourActive(false);
+      setSelectedLocalBodyId(null);
       setSelectedStellarId(null);
       setNeighborhoodWaypoint((prev) => ({
         raHours,
@@ -291,10 +320,12 @@ export default function App() {
   useEffect(() => {
     if (!autoTourActive || viewMode !== 'neighborhood') return;
     if (!selectedStellarId) {
+      setSelectedLocalBodyId(null);
       setSelectedStellarId(STELLAR_CATALOG[0].id);
       setNeighborhoodFlyNonce((n) => n + 1);
     }
     const timer = window.setInterval(() => {
+      setSelectedLocalBodyId(null);
       setSelectedStellarId((prev) => {
         const idx = STELLAR_CATALOG.findIndex((e) => e.id === prev);
         const nextIdx = (idx + 1) % STELLAR_CATALOG.length;
@@ -422,6 +453,7 @@ export default function App() {
         exposureMode={exposureMode}
         selectedId={selectedId}
         selectedStellarId={selectedStellarId}
+        selectedLocalBodyId={selectedLocalBodyId}
         neighborhoodControls={neighborhoodControls}
         neighborhoodFlyNonce={neighborhoodFlyNonce}
         neighborhoodWaypoint={neighborhoodWaypoint}
@@ -448,6 +480,8 @@ export default function App() {
         epochJumpRequest={epochJumpRequest}
         onSelectBody={handleSelectBody}
         onSelectStellarId={handleSelectStellar}
+        onSelectLocalBody={handleSelectLocalBody}
+        onAutoCaptureStellar={handleAutoCaptureStellar}
         onSolarBridgeHandoff={handleSolarBridgeHandoff}
         onSimulationTick={handleSimulationTick}
         onFlySpeedChange={setFlySpeed}
@@ -617,8 +651,10 @@ export default function App() {
           {selectedStellarId && (
             <ObjectInspector
               stellarId={selectedStellarId}
+              selectedLocalBodyId={selectedLocalBodyId}
               unitMode={neighborhoodControls.unitMode}
               binaryExaggerated={neighborhoodControls.binaryExaggerated}
+              onSelectLocalBody={(localId) => handleSelectLocalBody(localId, selectedStellarId)}
               onFlyTo={() => setNeighborhoodFlyNonce((n) => n + 1)}
               onClose={handleReturnOverview}
             />
@@ -631,6 +667,8 @@ export default function App() {
             autoTourActive={autoTourActive}
             onChangeControls={handleChangeNeighborhoodControls}
             onSelectStellarId={handleSelectStellar}
+            onZoomIn={() => handleZoom(0.72)}
+            onZoomOut={() => handleZoom(1.38)}
             onReset={handleNeighborhoodReset}
             onRandomize={handleNeighborhoodRandomize}
             onToggleAutoTour={() => setAutoTourActive((a) => !a)}

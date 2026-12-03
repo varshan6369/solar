@@ -189,6 +189,7 @@ export interface PlanetAssembly {
 export interface SunAssembly {
   root: THREE.Group;
   photosphereMaterial: THREE.ShaderMaterial;
+  chromoMaterial: THREE.ShaderMaterial;
   coronaMaterial: THREE.ShaderMaterial;
   prominenceMaterial: THREE.ShaderMaterial;
   prominenceGroup: THREE.Group;
@@ -235,6 +236,7 @@ export function createSolarPhotosphereMaterial(): THREE.ShaderMaterial {
       uTime: { value: 0 },
       uSunTex: { value: null },
       uHasTex: { value: 0.0 },
+      uAlpha: { value: 1.0 },
     },
     vertexShader: `
       varying vec3 vNormal;
@@ -255,6 +257,7 @@ export function createSolarPhotosphereMaterial(): THREE.ShaderMaterial {
       uniform float uTime;
       uniform sampler2D uSunTex;
       uniform float uHasTex;
+      uniform float uAlpha;
       varying vec3 vNormal;
       varying vec3 vLocalPos;
       varying vec3 vViewDir;
@@ -264,6 +267,7 @@ export function createSolarPhotosphereMaterial(): THREE.ShaderMaterial {
       ${GLSL_VORONOI_3D}
 
       void main() {
+        if (uAlpha <= 0.005) discard;
         vec3 p = vLocalPos * 14.0 + vec3(uTime * 0.045, -uTime * 0.025, uTime * 0.032);
         vec2 cellMacro = voronoi3(p * 0.65);
         vec2 cellMicro = voronoi3(p * 1.9 + vec3(uTime * 0.08));
@@ -299,9 +303,11 @@ export function createSolarPhotosphereMaterial(): THREE.ShaderMaterial {
         col *= limbTint * (0.44 + 0.78 * limb);
 
         // HDR solar radiance triggers natural UnrealBloomPass above 1.0 threshold
-        gl_FragColor = vec4(col * 1.58, 1.0);
+        gl_FragColor = vec4(col * 1.58 * uAlpha, uAlpha);
       }
     `,
+    transparent: true,
+    depthWrite: true,
   });
 
   loadRepoTexture('/textures/sun.jpg', { srgb: true, wrapS: THREE.RepeatWrapping }).then((tex) => {
@@ -876,13 +882,16 @@ export function createSolarFlareParticles(
 
       varying vec3 vColor;
       varying float vAlpha;
+      varying float vSizeFade;
 
       void main() {
         vColor = aColor;
         vAlpha = aAlpha;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         float dist = max(6.0, -mvPosition.z);
-        gl_PointSize = clamp(aSize * uPixelRatio * (48.0 / dist), 3.0, 44.0);
+        float rawSize = aSize * uPixelRatio * (48.0 / dist);
+        vSizeFade = smoothstep(0.35, 2.2, rawSize);
+        gl_PointSize = clamp(rawSize, 0.5, 44.0);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -892,6 +901,7 @@ export function createSolarFlareParticles(
 
       varying vec3 vColor;
       varying float vAlpha;
+      varying float vSizeFade;
 
       void main() {
         vec2 uv = gl_PointCoord - vec2(0.5);
@@ -901,7 +911,7 @@ export function createSolarFlareParticles(
         float edgeFade = smoothstep(1.0, 0.52, d);
         float core = exp(-d * d * 8.5);
         float halo = exp(-d * 2.8) * 0.55 * edgeFade;
-        float alpha = clamp((core + halo) * vAlpha * uOpacity * 0.72, 0.0, 0.92);
+        float alpha = clamp((core + halo) * vAlpha * uOpacity * vSizeFade * 0.72, 0.0, 0.92);
         vec3 col = mix(vColor, vec3(1.0, 0.98, 0.88), clamp(core * 0.5, 0.0, 0.75)) * uThemeIntensity;
         gl_FragColor = vec4(col * alpha, alpha);
       }
@@ -1104,6 +1114,7 @@ export function createSunAssembly(): SunAssembly {
   const prominenceMaterial = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
+      uAlpha: { value: 1.0 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -1119,6 +1130,7 @@ export function createSunAssembly(): SunAssembly {
     `,
     fragmentShader: `
       uniform float uTime;
+      uniform float uAlpha;
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewDir;
@@ -1127,8 +1139,8 @@ export function createSunAssembly(): SunAssembly {
         float flow = 0.58 + 0.42 * sin(vUv.x * 18.0 - uTime * 3.6);
         float edge = pow(abs(dot(normalize(vNormal), normalize(vViewDir))), 1.45);
         vec3 col = mix(vec3(1.0, 0.36, 0.06), vec3(1.0, 0.86, 0.42), arch * flow);
-        float alpha = arch * edge * (0.45 + 0.55 * flow) * 0.78;
-        gl_FragColor = vec4(col * 1.45, clamp(alpha, 0.0, 0.9));
+        float alpha = arch * edge * (0.45 + 0.55 * flow) * 0.78 * uAlpha;
+        gl_FragColor = vec4(col * 1.45 * uAlpha, clamp(alpha, 0.0, 0.9));
       }
     `,
     transparent: true,
@@ -1176,6 +1188,7 @@ export function createSunAssembly(): SunAssembly {
   return {
     root,
     photosphereMaterial,
+    chromoMaterial: chromoMat,
     coronaMaterial,
     prominenceMaterial,
     prominenceGroup,

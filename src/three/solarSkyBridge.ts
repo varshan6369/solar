@@ -1,209 +1,24 @@
 import * as THREE from 'three';
-import { icrsToEclipticVec3, OBLIQUITY_J2000_RAD } from '../astronomy/coords';
-import { STELLAR_CATALOG, StellarCatalogEntry } from '../astronomy/stellarCatalog';
-import { GLSL_SIMPLEX_NOISE_3D } from './glslNoise';
+import { OBLIQUITY_J2000_RAD } from '../astronomy/coords';
 
-export const SOLAR_BRIDGE_HELIOPAUSE_R = 265;
-export const SOLAR_BRIDGE_FADE_START = 235;
-export const SOLAR_BRIDGE_FADE_END = 375;
-export const SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD = 535;
-export const NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD = 1.02;
+export const SOLAR_BRIDGE_TERMINATION_R = 218;
+export const SOLAR_BRIDGE_HELIOPAUSE_R = 285;
+export const SOLAR_BRIDGE_BOWSHOCK_R = 355;
+export const SOLAR_BRIDGE_FADE_START = 340;
+export const SOLAR_BRIDGE_FADE_END = 720;
+// Unified continuous scale factor: 1 ly in Neighborhood == 500 units in outer Solar space
+export const SOLAR_TO_NB_SCALE = 500;
+export const SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD = 760; // 760 / 500 = 1.52 ly
+export const NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD = 1.36; // 1.36 * 500 = 680 units (clean hysteresis)
 
-export interface SolarBridgeBeacon {
-  entry: StellarCatalogEntry;
-  localPos: THREE.Vector3;
-  coreMesh: THREE.Mesh;
-  haloMesh: THREE.Mesh;
-  spikeMesh: THREE.Mesh;
-  hitProxy: THREE.Mesh;
-  rayMat: THREE.LineBasicMaterial;
-  coreMat: THREE.ShaderMaterial;
-  haloMat: THREE.ShaderMaterial;
-  spikeMat: THREE.ShaderMaterial;
-  baseScale: number;
-}
+// Real IBEX / Voyager interstellar wind inflow nose direction in Ecliptic J2000 scene coords (~lon 255 deg, lat +5 deg)
+const INTERSTELLAR_NOSE_DIR = new THREE.Vector3(-0.258, 0.087, 0.962).normalize();
 
 export interface SolarSkyBridgeAssembly {
   root: THREE.Group;
-  interactables: THREE.Object3D[];
-  beacons: SolarBridgeBeacon[];
-  byId: Record<string, SolarBridgeBeacon>;
   getVisibility: () => number;
-  update: (
-    camDistToSun: number,
-    ambientTime: number,
-    hoveredBridgeId: string | null,
-    rawDt: number,
-    cameraPos?: THREE.Vector3
-  ) => number;
+  update: (camDistToSun: number, rawDt: number, ambientTime?: number) => number;
   dispose: () => void;
-}
-
-function createHeliopauseShellMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uOpacity: { value: 0 },
-      uTime: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      varying vec3 vLocalPos;
-      void main() {
-        vLocalPos = normalize(position);
-        vNormal = normalize(normalMatrix * normal);
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vViewDir = normalize(-mvPos.xyz);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uOpacity;
-      uniform float uTime;
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      varying vec3 vLocalPos;
-      ${GLSL_SIMPLEX_NOISE_3D}
-      void main() {
-        if (uOpacity <= 0.002) discard;
-        float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
-        float rim = pow(clamp(1.0 - ndotv, 0.0, 1.0), 3.1);
-        float plasmaWisp = 0.55 + 0.45 * fbm3(vLocalPos * 3.8 + vec3(uTime * 0.04, -uTime * 0.03, 0.0));
-        float bowWake = 0.72 + 0.28 * smoothstep(-0.3, 0.8, vLocalPos.x * 0.6 + vLocalPos.z * 0.8);
-        vec3 col = mix(vec3(0.14, 0.76, 0.74), vec3(0.24, 0.66, 0.96), 0.5 + 0.5 * plasmaWisp);
-        float alpha = rim * plasmaWisp * bowWake * 0.22 * uOpacity;
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.26));
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
-}
-
-function createBridgeStarCoreMaterial(colorHex: string, isInfrared: boolean): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(colorHex) },
-      uOpacity: { value: 0 },
-      uHover: { value: 0 },
-      uIsIr: { value: isInfrared ? 1.0 : 0.0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      void main() {
-        vNormal = normalize(normalMatrix * normal);
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vViewDir = normalize(-mvPos.xyz);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      uniform float uHover;
-      uniform float uIsIr;
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      void main() {
-        if (uOpacity <= 0.002) discard;
-        float ndotv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
-        vec3 centerTint = mix(vec3(1.0), uColor, uIsIr * 0.45);
-        vec3 col = mix(uColor, centerTint, pow(ndotv, 1.15));
-        float gain = mix(1.42, 0.85, uIsIr) + uHover * 0.65;
-        gl_FragColor = vec4(col * gain, uOpacity);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-  });
-}
-
-function createBridgeStarHaloMaterial(colorHex: string): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(colorHex) },
-      uOpacity: { value: 0 },
-      uHover: { value: 0 },
-      uTime: { value: 0 },
-      uPhase: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      void main() {
-        vNormal = normalize(normalMatrix * normal);
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vViewDir = normalize(-mvPos.xyz);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      uniform float uHover;
-      uniform float uTime;
-      uniform float uPhase;
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      void main() {
-        if (uOpacity <= 0.002) discard;
-        float ndotv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
-        float shimmer = 0.9 + 0.1 * sin(uTime * 1.8 + uPhase);
-        float glow = pow(ndotv, 2.3) * (0.72 + uHover * 0.72) * shimmer;
-        gl_FragColor = vec4(uColor * (1.28 + uHover * 0.55), glow * uOpacity);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-}
-
-function createBridgeStarSpikeMaterial(colorHex: string): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(colorHex) },
-      uOpacity: { value: 0 },
-      uHover: { value: 0 },
-      uTime: { value: 0 },
-      uPhase: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      uniform float uHover;
-      uniform float uTime;
-      uniform float uPhase;
-      varying vec2 vUv;
-      void main() {
-        if (uOpacity <= 0.002) discard;
-        vec2 p = (vUv - 0.5) * 2.0;
-        float r = length(p);
-        if (r > 1.0) discard;
-        float twinkle = 0.92 + 0.08 * sin(uTime * 2.2 + uPhase);
-        float spikeH = exp(-abs(p.y) * 34.0) * exp(-abs(p.x) * 3.4);
-        float spikeV = exp(-abs(p.x) * 34.0) * exp(-abs(p.y) * 3.4);
-        float core = exp(-r * r * 18.0) * 0.55;
-        float lum = (core + (spikeH + spikeV) * (0.48 + uHover * 0.55)) * twinkle * smoothstep(1.0, 0.7, r);
-        vec3 col = mix(uColor, vec3(1.0), clamp(core * 0.6, 0.0, 0.85));
-        gl_FragColor = vec4(col * 1.25, clamp(lum * uOpacity, 0.0, 0.92));
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
 }
 
 function createCircleLoop(radius: number, colorHex: number, opacity: number): {
@@ -227,6 +42,57 @@ function createCircleLoop(radius: number, colorHex: number, opacity: number): {
   return { line: new THREE.LineLoop(geo, mat), geo, mat };
 }
 
+function createHeliopauseSheathMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vNormal;
+      varying vec3 vLocalDir;
+      varying vec3 vViewDir;
+      void main() {
+        vLocalDir = normalize(position);
+        vNormal = normalize(normalMatrix * normal);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec3 vNormal;
+      varying vec3 vLocalDir;
+      varying vec3 vViewDir;
+
+      void main() {
+        if (uOpacity <= 0.002) discard;
+
+        // Soft Fresnel rim so the Heliopause never forms an opaque sphere wall
+        float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
+        float fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), 2.15);
+
+        // Interstellar bow nose (+Z in local oriented frame) glows slightly stronger than elongated tail (-Z)
+        float bowFocus = smoothstep(-0.75, 0.92, vLocalDir.z);
+        float streamlines = 0.72 + 0.28 * sin(acos(clamp(vLocalDir.z, -1.0, 1.0)) * 9.0 - uTime * 0.45);
+        float alpha = (0.14 + 0.86 * fresnel) * (0.34 + 0.66 * bowFocus) * streamlines * uOpacity;
+
+        vec3 noseCol = vec3(0.24, 0.78, 0.98);
+        vec3 tailCol = vec3(0.16, 0.56, 0.72);
+        vec3 col = mix(tailCol, noseCol, bowFocus);
+
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.34));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
 export function createSolarSkyBridge(): SolarSkyBridgeAssembly {
   const root = new THREE.Group();
   root.name = 'solar-to-neighborhood-sky-bridge';
@@ -234,129 +100,74 @@ export function createSolarSkyBridge(): SolarSkyBridgeAssembly {
 
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // Gossamer volumetric Heliopause plasma sheath (no CAD wireframe lat/lon lines)
-  const shellGeo = new THREE.SphereGeometry(SOLAR_BRIDGE_HELIOPAUSE_R, 42, 28);
-  const shellMat = createHeliopauseShellMaterial();
-  const shellMesh = new THREE.Mesh(shellGeo, shellMat);
-  shellMesh.name = 'heliopause-boundary-shell';
-  root.add(shellMesh);
-  disposables.push(shellGeo, shellMat);
+  // Layer 1: Termination Shock inner astrometric sphere boundary (Voyager 1 crossing zone)
+  const termEqRing = createCircleLoop(SOLAR_BRIDGE_TERMINATION_R, 0x38bdf8, 0);
+  const termMeridianA = createCircleLoop(SOLAR_BRIDGE_TERMINATION_R, 0x38bdf8, 0);
+  termMeridianA.line.rotation.x = Math.PI * 0.5;
+  const termMeridianB = createCircleLoop(SOLAR_BRIDGE_TERMINATION_R, 0x38bdf8, 0);
+  termMeridianB.line.rotation.z = Math.PI * 0.5;
+  root.add(termEqRing.line, termMeridianA.line, termMeridianB.line);
+  disposables.push(
+    termEqRing.geo,
+    termEqRing.mat,
+    termMeridianA.geo,
+    termMeridianA.mat,
+    termMeridianB.geo,
+    termMeridianB.mat
+  );
 
-  // Subtle whisper-faint Heliopause & ICRS celestial equator astrometric arcs
-  const helioRing = createCircleLoop(SOLAR_BRIDGE_HELIOPAUSE_R, 0x38bdf8, 0);
-  root.add(helioRing.line);
-  disposables.push(helioRing.geo, helioRing.mat);
+  // Layer 2: Asymmetric Heliopause wind-swept sheath + astrometric equator/meridian arcs
+  const helioBowGroup = new THREE.Group();
+  helioBowGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), INTERSTELLAR_NOSE_DIR);
+  root.add(helioBowGroup);
 
-  const icrsEqRing = createCircleLoop(320, 0x2dd4bf, 0);
+  const sheathGeo = new THREE.SphereGeometry(1, 56, 36);
+  const sheathPos = sheathGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < sheathPos.count; i++) {
+    const x = sheathPos.getX(i);
+    const y = sheathPos.getY(i);
+    const z = sheathPos.getZ(i);
+    // Compress upwind nose slightly, stretch downwind heliotail smoothly
+    const zSculpt = z >= 0 ? z * 0.88 : z * 1.38;
+    const radialTaper = z >= 0 ? 1.0 - 0.06 * z : 1.0 + 0.08 * Math.min(1, -z);
+    sheathPos.setXYZ(
+      i,
+      x * SOLAR_BRIDGE_HELIOPAUSE_R * radialTaper,
+      y * SOLAR_BRIDGE_HELIOPAUSE_R * 0.92 * radialTaper,
+      zSculpt * SOLAR_BRIDGE_HELIOPAUSE_R
+    );
+  }
+  sheathGeo.computeVertexNormals();
+  const sheathMat = createHeliopauseSheathMaterial();
+  const sheathMesh = new THREE.Mesh(sheathGeo, sheathMat);
+  sheathMesh.renderOrder = -1;
+  helioBowGroup.add(sheathMesh);
+  disposables.push(sheathGeo, sheathMat);
+
+  const helioRing = createCircleLoop(SOLAR_BRIDGE_HELIOPAUSE_R, 0x2dd4bf, 0);
+  const helioMeridian = createCircleLoop(SOLAR_BRIDGE_HELIOPAUSE_R, 0x2dd4bf, 0);
+  helioMeridian.line.rotation.z = Math.PI * 0.5;
+  helioMeridian.line.scale.set(1.0, 1.0, 1.12);
+  helioBowGroup.add(helioRing.line, helioMeridian.line);
+  disposables.push(helioRing.geo, helioRing.mat, helioMeridian.geo, helioMeridian.mat);
+
+  // Layer 3: Outer Interstellar Bow Wave & ICRS Celestial Equator reference rings
+  const bowRing = createCircleLoop(SOLAR_BRIDGE_BOWSHOCK_R, 0x60a5fa, 0);
+  bowRing.line.scale.set(0.95, 1.0, 1.15);
+  helioBowGroup.add(bowRing.line);
+  disposables.push(bowRing.geo, bowRing.mat);
+
+  const icrsEqRing = createCircleLoop(330, 0x2dd4bf, 0);
   icrsEqRing.line.rotation.x = -OBLIQUITY_J2000_RAD;
   root.add(icrsEqRing.line);
   disposables.push(icrsEqRing.geo, icrsEqRing.mat);
-
-  const sharedCoreGeo = new THREE.SphereGeometry(1, 20, 16);
-  const sharedSpikeGeo = new THREE.PlaneGeometry(1, 1);
-  const sharedHitGeo = new THREE.SphereGeometry(1, 10, 8);
-  disposables.push(sharedCoreGeo, sharedSpikeGeo, sharedHitGeo);
-
-  const beacons: SolarBridgeBeacon[] = [];
-  const byId: Record<string, SolarBridgeBeacon> = {};
-  const interactables: THREE.Object3D[] = [];
-
-  STELLAR_CATALOG.forEach((entry, idx) => {
-    if (entry.id === 'sol') return;
-
-    // Exact J2000 ICRS direction -> Solar System Ecliptic direction
-    const ecVec = icrsToEclipticVec3(entry.positionLy.x, entry.positionLy.y, entry.positionLy.z);
-    const dir = new THREE.Vector3(ecVec.x, ecVec.y, ecVec.z);
-    if (dir.lengthSq() < 1e-12) return;
-    dir.normalize();
-
-    const shellDist = 335 + 20 * Math.log1p(entry.distanceLy);
-    const localPos = dir.clone().multiplyScalar(shellDist);
-
-    // Subtle bearing filament — invisible by default, illuminates only on star hover
-    const rayGeo = new THREE.BufferGeometry().setFromPoints([
-      dir.clone().multiplyScalar(SOLAR_BRIDGE_HELIOPAUSE_R),
-      dir.clone().multiplyScalar(shellDist - 3.6),
-    ]);
-    const rayMat = new THREE.LineBasicMaterial({
-      color: new THREE.Color(entry.accentColor),
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
-    const rayLine = new THREE.Line(rayGeo, rayMat);
-    root.add(rayLine);
-    disposables.push(rayGeo, rayMat);
-
-    const baseScale =
-      entry.id === 'betelgeuse'
-        ? 3.8
-        : entry.id === 'sirius' || entry.id === 'vega'
-          ? 2.8
-          : entry.category === 'neutron'
-            ? 1.85
-            : 2.3;
-
-    const coreMat = createBridgeStarCoreMaterial(
-      entry.trueColorHex,
-      entry.id === 'wise-0855'
-    );
-    const coreMesh = new THREE.Mesh(sharedCoreGeo, coreMat);
-    coreMesh.position.copy(localPos);
-    coreMesh.scale.setScalar(baseScale);
-    root.add(coreMesh);
-
-    const haloMat = createBridgeStarHaloMaterial(entry.accentColor);
-    haloMat.uniforms.uPhase.value = idx * 1.37;
-    const haloMesh = new THREE.Mesh(sharedCoreGeo, haloMat);
-    haloMesh.position.copy(localPos);
-    haloMesh.scale.setScalar(baseScale * 3.1);
-    root.add(haloMesh);
-
-    const spikeMat = createBridgeStarSpikeMaterial(entry.accentColor);
-    spikeMat.uniforms.uPhase.value = idx * 2.11;
-    const spikeMesh = new THREE.Mesh(sharedSpikeGeo, spikeMat);
-    spikeMesh.position.copy(localPos);
-    spikeMesh.scale.setScalar(baseScale * 5.8);
-    root.add(spikeMesh);
-
-    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-    const hitProxy = new THREE.Mesh(sharedHitGeo, hitMat);
-    hitProxy.position.copy(localPos);
-    hitProxy.scale.setScalar(Math.max(12, baseScale * 4.5));
-    hitProxy.userData.stellarBridgeId = entry.id;
-    hitProxy.visible = false;
-    root.add(hitProxy);
-
-    disposables.push(coreMat, haloMat, spikeMat, hitMat);
-
-    const beacon: SolarBridgeBeacon = {
-      entry,
-      localPos,
-      coreMesh,
-      haloMesh,
-      spikeMesh,
-      hitProxy,
-      rayMat,
-      coreMat,
-      haloMat,
-      spikeMat,
-      baseScale,
-    };
-    beacons.push(beacon);
-    byId[entry.id] = beacon;
-    interactables.push(hitProxy);
-  });
 
   let currentVisibility = 0;
 
   return {
     root,
-    interactables,
-    beacons,
-    byId,
     getVisibility: () => currentVisibility,
-    update: (camDistToSun, ambientTime, hoveredBridgeId, rawDt, cameraPos) => {
+    update: (camDistToSun, rawDt, ambientTime = 0) => {
       const targetVis = THREE.MathUtils.smoothstep(
         camDistToSun,
         SOLAR_BRIDGE_FADE_START,
@@ -364,51 +175,37 @@ export function createSolarSkyBridge(): SolarSkyBridgeAssembly {
       );
       currentVisibility = THREE.MathUtils.damp(currentVisibility, targetVis, 8, rawDt);
 
-      if (currentVisibility <= 0.004) {
+      // Gradual Heliosphere reveal: whisper-faint near Overview (228), clearly navigable across 250..460,
+      // then gently dissolving between 480..720 as Sol becomes a single star node in interstellar space.
+      const helioFadeIn = THREE.MathUtils.smoothstep(camDistToSun, 185, 270);
+      const helioFadeOut = 1.0 - THREE.MathUtils.smoothstep(camDistToSun, 470, SOLAR_BRIDGE_FADE_END);
+      const helioFactor = helioFadeIn * helioFadeOut;
+
+      const tsFadeIn = THREE.MathUtils.smoothstep(camDistToSun, 170, 235);
+      const tsFadeOut = 1.0 - THREE.MathUtils.smoothstep(camDistToSun, 390, 620);
+      const tsFactor = tsFadeIn * tsFadeOut;
+
+      const bowFadeIn = THREE.MathUtils.smoothstep(camDistToSun, 230, 320);
+      const bowFactor = bowFadeIn * helioFadeOut;
+
+      if (currentVisibility <= 0.004 && helioFactor <= 0.002 && tsFactor <= 0.002) {
         root.visible = false;
-        for (const b of beacons) b.hitProxy.visible = false;
-        return 0;
+        return currentVisibility;
       }
 
-      root.visible = true;
-      shellMat.uniforms.uOpacity.value = currentVisibility;
-      shellMat.uniforms.uTime.value = ambientTime;
-      helioRing.mat.opacity = 0.08 * currentVisibility;
-      icrsEqRing.mat.opacity = 0.06 * currentVisibility;
+      root.visible = helioFactor > 0.002 || tsFactor > 0.002;
+      sheathMat.uniforms.uTime.value = ambientTime;
+      sheathMat.uniforms.uOpacity.value = 0.25 * helioFactor;
 
-      const isInteractive = currentVisibility > 0.08;
-      for (const b of beacons) {
-        const isHov = hoveredBridgeId === b.entry.id;
-        const targetHover = isHov ? 1.0 : 0.0;
-        const hov = THREE.MathUtils.damp(
-          b.coreMat.uniforms.uHover.value,
-          targetHover,
-          12,
-          rawDt
-        );
-        b.coreMat.uniforms.uHover.value = hov;
-        b.haloMat.uniforms.uHover.value = hov;
-        b.haloMat.uniforms.uTime.value = ambientTime;
-        b.spikeMat.uniforms.uHover.value = hov;
-        b.spikeMat.uniforms.uTime.value = ambientTime;
+      termEqRing.mat.opacity = 0.14 * tsFactor;
+      termMeridianA.mat.opacity = 0.07 * tsFactor;
+      termMeridianB.mat.opacity = 0.07 * tsFactor;
 
-        b.coreMat.uniforms.uOpacity.value = currentVisibility;
-        b.haloMat.uniforms.uOpacity.value = currentVisibility * 0.9;
-        b.spikeMat.uniforms.uOpacity.value =
-          b.entry.id === 'wise-0855' ? 0 : currentVisibility * (0.65 + hov * 0.35);
+      helioRing.mat.opacity = 0.18 * helioFactor;
+      helioMeridian.mat.opacity = 0.09 * helioFactor;
 
-        // Keep vector rays silent unless hovered so stars appear naturally suspended in deep space
-        b.rayMat.opacity = hov * 0.44 * currentVisibility;
-        b.hitProxy.visible = isInteractive;
-
-        const scaleBoost = 1.0 + hov * 0.38;
-        b.coreMesh.scale.setScalar(b.baseScale * scaleBoost);
-        b.haloMesh.scale.setScalar(b.baseScale * 3.1 * scaleBoost);
-        b.spikeMesh.scale.setScalar(b.baseScale * 5.8 * scaleBoost);
-        if (cameraPos) {
-          b.spikeMesh.lookAt(cameraPos);
-        }
-      }
+      bowRing.mat.opacity = 0.09 * bowFactor;
+      icrsEqRing.mat.opacity = 0.07 * bowFactor;
 
       return currentVisibility;
     },

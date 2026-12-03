@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { radecToVec3 } from '../astronomy/coords';
-import { STELLAR_CATALOG_BY_ID } from '../astronomy/stellarCatalog';
-import { createSoftGlowSpriteTexture } from './proceduralTextures';
+import { OBLIQUITY_J2000_RAD, radecToVec3 } from '../astronomy/coords';
+import { NAKED_EYE_MAG_LIMIT, STELLAR_CATALOG_BY_ID } from '../astronomy/stellarCatalog';
+import { buildRealGasCloudAssemblies, GasCloudsBuildResult } from './gasCloudModels';
 import { checkRepoAssetExists } from './repoAssets';
 import { stellarAudio } from './stellarAudio';
 import {
@@ -11,6 +11,8 @@ import {
 } from './stellarModels';
 
 export const NEIGHBORHOOD_SCALE_RINGS_LY = [10, 25, 50, 100, 250, 500, 1000] as const;
+export const CLUSTER_CAPTURE_RADIUS_LY = 1.65;
+export const CLUSTER_ESCAPE_RADIUS_LY = 2.45;
 
 export const NEIGHBORHOOD_OVERVIEW_CAM_POS = new THREE.Vector3(16, 18, 28);
 export const NEIGHBORHOOD_OVERVIEW_TARGET = new THREE.Vector3(0, 0, 0);
@@ -54,23 +56,32 @@ export interface NeighborhoodStageHandles {
   root: THREE.Group;
   scaleRingsGroup: THREE.Group;
   decorativeBackdropPoints: THREE.Points;
-  interstellarDustPoints: THREE.Points;
+  gasClouds: GasCloudsBuildResult;
   waypointGroup: THREE.Group;
   sharedSphereGeometry: THREE.SphereGeometry;
   assemblies: StellarBodyAssembly[];
   byId: Record<string, StellarBodyAssembly>;
   interactables: THREE.Object3D[];
+  localInteractables: THREE.Object3D[];
+  gasCloudInteractables: THREE.Object3D[];
   setWaypoint: (raHours: number, decDeg: number, distanceLy: number) => THREE.Vector3;
   clearWaypoint: () => void;
   getRecommendedFocusDistance: (id: string) => number;
+  getLocalMemberWorldPos: (stellarId: string, localBodyId: string, out: THREE.Vector3) => boolean;
+  getLocalMemberFocusDistance: (stellarId: string, localBodyId: string) => number;
   update: (
     dtSim: number,
     rawDt: number,
     ambientTime: number,
-    cameraPos: THREE.Vector3,
+    localCameraPos: THREE.Vector3,
     controls: NeighborhoodControlsState,
     selectedStellarId: string | null,
-    hoveredStellarId: string | null
+    hoveredStellarId: string | null,
+    visibilityGain?: number,
+    hoveredCloudId?: string | null,
+    selectedLocalBodyId?: string | null,
+    hoveredLocalBodyId?: string | null,
+    solarCamDistSun?: number
   ) => void;
   dispose: () => void;
 }
@@ -78,6 +89,8 @@ export interface NeighborhoodStageHandles {
 export function createNeighborhoodStage(): NeighborhoodStageHandles {
   const root = new THREE.Group();
   root.name = 'stellar-neighborhood-stage';
+  // Align ICRS Equatorial coordinates into Solar Ecliptic scene axes (zero rotation snap across zoom handoff)
+  root.rotation.x = -OBLIQUITY_J2000_RAD;
   root.visible = false;
 
   // Calibrated subtle scene lights scoped exclusively to Tier 2
@@ -135,65 +148,9 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
   scaleRingsGroup.add(crossLines);
   ringDisposables.push(crossGeo, crossMat);
 
-  // Volumetric Local Interstellar Cloud & Deep-Space Dust Motes (adds 3D cosmic parallax & depth)
-  const softDustTex = createSoftGlowSpriteTexture(64, 1.8);
-  ringDisposables.push(softDustTex);
-
-  const ismCount = 920;
-  const ismPos = new Float32Array(ismCount * 3);
-  const ismCol = new Float32Array(ismCount * 3);
-  let ismSeed = 19387;
-  const ismRand = () => {
-    ismSeed = (ismSeed * 1664525 + 1013904223) >>> 0;
-    return ismSeed / 4294967296;
-  };
-  const tmpColor = new THREE.Color();
-  for (let i = 0; i < ismCount; i++) {
-    const isLocal = i < 340;
-    const r = isLocal
-      ? 3.5 + Math.pow(ismRand(), 0.72) * 52
-      : 48 + Math.pow(ismRand(), 0.65) * 620;
-    const az = ismRand() * Math.PI * 2;
-    const el = Math.asin(2 * ismRand() - 1) * (isLocal ? 0.72 : 0.85);
-    ismPos[i * 3] = Math.cos(az) * Math.cos(el) * r;
-    ismPos[i * 3 + 1] = Math.sin(el) * r * 0.75;
-    ismPos[i * 3 + 2] = Math.sin(az) * Math.cos(el) * r;
-
-    const paletteRoll = ismRand();
-    if (paletteRoll < 0.36) {
-      // Deep space sapphire/indigo nebula dust
-      tmpColor.setRGB(0.24, 0.48, 0.82);
-    } else if (paletteRoll < 0.68) {
-      // Faint H-II rose/magenta Local Arm wisp
-      tmpColor.setRGB(0.68, 0.34, 0.56);
-    } else {
-      // Warm zodiacal/supergiant amber dust
-      tmpColor.setRGB(0.84, 0.62, 0.38);
-    }
-    const dim = isLocal ? 0.45 + ismRand() * 0.35 : 0.32 + ismRand() * 0.45;
-    ismCol[i * 3] = tmpColor.r * dim;
-    ismCol[i * 3 + 1] = tmpColor.g * dim;
-    ismCol[i * 3 + 2] = tmpColor.b * dim;
-  }
-
-  const ismGeo = new THREE.BufferGeometry();
-  ismGeo.setAttribute('position', new THREE.BufferAttribute(ismPos, 3));
-  ismGeo.setAttribute('color', new THREE.BufferAttribute(ismCol, 3));
-  const ismMat = new THREE.PointsMaterial({
-    size: 1.65,
-    map: softDustTex,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.24,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    sizeAttenuation: true,
-  });
-  const interstellarDustPoints = new THREE.Points(ismGeo, ismMat);
-  interstellarDustPoints.name = 'interstellar-medium-dust';
-  interstellarDustPoints.frustumCulled = false;
-  root.add(interstellarDustPoints);
-  ringDisposables.push(ismGeo, ismMat);
+  // Real, scientifically mapped interstellar molecular & ionized gas clouds (ICRS J2000)
+  const gasClouds = buildRealGasCloudAssemblies();
+  root.add(gasClouds.root);
 
   // Optional Faint Decorative HYG Bright-Star Backdrop
   let disposed = false;
@@ -306,67 +263,110 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
   });
 
   const interactables: THREE.Object3D[] = [];
+  const localInteractables: THREE.Object3D[] = [];
   for (const asm of assemblies) {
     root.add(asm.root);
     interactables.push(asm.hitProxy);
+    for (const obj of asm.localInteractables) {
+      localInteractables.push(obj);
+    }
   }
 
   const getRecommendedFocusDistance = (id: string): number => {
     const entry = STELLAR_CATALOG_BY_ID[id];
-    if (!entry) return 4.5;
-    if (id === 'sol') return 3.6;
-    if (id === 'betelgeuse') return 4.6;
-    if (id === 'trappist-1' || id === 'sirius' || id === 'luhman-16') return 4.4;
-    if (id === 'vela-pulsar' || id === 'geminga') return 4.2;
-    if (id === 'barnards-star') return 4.6;
-    return 3.4;
+    if (!entry) return 1.85;
+    if (id === 'sol') return 1.55;
+    if (id === 'betelgeuse') return 1.95;
+    if (id === 'proxima-centauri' || id === 'trappist-1' || id === 'sirius' || id === 'luhman-16') return 1.65;
+    if (id === 'vela-pulsar' || id === 'geminga') return 1.85;
+    if (id === 'barnards-star') return 1.85;
+    return 1.55;
   };
+
+  const getLocalMemberWorldPos = (
+    stellarId: string,
+    localBodyId: string,
+    out: THREE.Vector3
+  ): boolean => {
+    const asm = byId[stellarId];
+    const lm = asm?.localMembers[localBodyId];
+    if (!lm) return false;
+    lm.mesh.getWorldPosition(out);
+    return true;
+  };
+
+  const getLocalMemberFocusDistance = (stellarId: string, localBodyId: string): number => {
+    const asm = byId[stellarId];
+    const lm = asm?.localMembers[localBodyId];
+    return lm ? lm.focusDistance : 0.45;
+  };
+
+  const waypointWorldPos = new THREE.Vector3();
 
   return {
     root,
     scaleRingsGroup,
     decorativeBackdropPoints,
-    interstellarDustPoints,
+    gasClouds,
     waypointGroup,
     sharedSphereGeometry,
     assemblies,
     byId,
     interactables,
+    localInteractables,
+    gasCloudInteractables: gasClouds.interactables,
     setWaypoint: (raHours: number, decDeg: number, distanceLy: number) => {
       const coords = radecToVec3(raHours, decDeg, distanceLy);
       waypointGroup.position.set(coords.x, coords.y, coords.z);
       waypointGroup.visible = true;
-      return waypointGroup.position.clone();
+      root.updateMatrixWorld(true);
+      return waypointGroup.getWorldPosition(waypointWorldPos).clone();
     },
     clearWaypoint: () => {
       waypointGroup.visible = false;
     },
     getRecommendedFocusDistance,
+    getLocalMemberWorldPos,
+    getLocalMemberFocusDistance,
     update: (
       dtSim,
       rawDt,
       ambientTime,
-      cameraPos,
+      localCameraPos,
       controls,
       selectedStellarId,
-      hoveredStellarId
+      hoveredStellarId,
+      visibilityGain = 1.0,
+      hoveredCloudId = null,
+      selectedLocalBodyId = null,
+      hoveredLocalBodyId = null,
+      solarCamDistSun = undefined
     ) => {
-      scaleRingsGroup.visible = controls.showScaleRings;
-      decorativeBackdropPoints.visible = controls.decorativeBackdrop;
-      interstellarDustPoints.rotation.y = ambientTime * 0.004;
+      scaleRingsGroup.visible = controls.showScaleRings && visibilityGain > 0.15;
+      decorativeBackdropPoints.visible = controls.decorativeBackdrop && visibilityGain > 0.25;
+      gasClouds.update(ambientTime, localCameraPos, controls, visibilityGain, hoveredCloudId);
       if (waypointGroup.visible) {
         waypointGroup.rotation.y += rawDt * 0.9;
       }
 
       for (const asm of assemblies) {
+        const entryGain =
+          solarCamDistSun === undefined || asm.entry.id === 'sol'
+            ? 1.0
+            : asm.entry.apparentMagFromSol <= NAKED_EYE_MAG_LIMIT
+              ? THREE.MathUtils.smoothstep(solarCamDistSun, 295, 620)
+              : THREE.MathUtils.smoothstep(solarCamDistSun, 360, 700);
         asm.update(
           dtSim,
           rawDt,
           ambientTime,
-          cameraPos,
+          localCameraPos,
           controls,
           selectedStellarId === asm.entry.id,
-          hoveredStellarId === asm.entry.id
+          hoveredStellarId === asm.entry.id,
+          selectedStellarId === asm.entry.id ? selectedLocalBodyId : null,
+          hoveredLocalBodyId,
+          entryGain
         );
       }
     },
@@ -377,6 +377,7 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
       bgMat.dispose();
       wpRingGeo.dispose();
       wpRingMat.dispose();
+      gasClouds.dispose();
       for (const d of ringDisposables) d.dispose();
       for (const asm of assemblies) asm.dispose();
     },

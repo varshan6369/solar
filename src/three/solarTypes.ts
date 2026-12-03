@@ -92,6 +92,7 @@ export interface SeamlessHandoffState {
   toStage: 'solar' | 'neighborhood';
   dirVec: { x: number; y: number; z: number };
   targetStellarId: string | null;
+  preserveView?: boolean;
 }
 
 export interface SolarSystemCanvasProps {
@@ -102,6 +103,7 @@ export interface SolarSystemCanvasProps {
   exposureMode: ExposureMode;
   selectedId: CelestialBodyId | null;
   selectedStellarId: string | null;
+  selectedLocalBodyId: string | null;
   neighborhoodControls: NeighborhoodControlsState;
   neighborhoodFlyNonce: number;
   neighborhoodWaypoint: NeighborhoodWaypointRequest | null;
@@ -128,10 +130,13 @@ export interface SolarSystemCanvasProps {
   epochJumpRequest: { jd: number; nonce: number } | null;
   onSelectBody: (id: CelestialBodyId | null) => void;
   onSelectStellarId: (id: string | null) => void;
+  onSelectLocalBody: (localBodyId: string | null, parentStellarId?: string | null) => void;
+  onAutoCaptureStellar?: (stellarId: string | null) => void;
   onSolarBridgeHandoff?: (
     toStage: 'solar' | 'neighborhood',
     dirVec: { x: number; y: number; z: number },
-    targetStellarId?: string | null
+    targetStellarId?: string | null,
+    silentRelease?: boolean
   ) => void;
   onSimulationTick: (snapshot: SimulationSnapshot) => void;
   onFlySpeedChange?: (speed: number) => void;
@@ -151,6 +156,7 @@ export interface CanvasRuntimeProps {
   exposureMode: ExposureMode;
   selectedId: CelestialBodyId | null;
   selectedStellarId: string | null;
+  selectedLocalBodyId: string | null;
   neighborhoodControls: NeighborhoodControlsState;
   isPlaying: boolean;
   speedDaysPerSec: number;
@@ -166,10 +172,13 @@ export interface CanvasRuntimeProps {
   showSolarFlares: boolean;
   onSelectBody: (id: CelestialBodyId | null) => void;
   onSelectStellarId: (id: string | null) => void;
+  onSelectLocalBody: (localBodyId: string | null, parentStellarId?: string | null) => void;
+  onAutoCaptureStellar?: (stellarId: string | null) => void;
   onSolarBridgeHandoff?: (
     toStage: 'solar' | 'neighborhood',
     dirVec: { x: number; y: number; z: number },
-    targetStellarId?: string | null
+    targetStellarId?: string | null,
+    silentRelease?: boolean
   ) => void;
   onSimulationTick: (snapshot: SimulationSnapshot) => void;
   onFlySpeedChange?: (speed: number) => void;
@@ -185,6 +194,7 @@ export interface TransitionState {
   active: boolean;
   targetId: CelestialBodyId | null;
   stellarTargetId?: string | null;
+  localBodyTargetId?: string | null;
   toOverview: boolean;
   customPos: THREE.Vector3 | null;
   customTarget: THREE.Vector3 | null;

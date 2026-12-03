@@ -15,7 +15,13 @@ import {
 } from '../astronomy/planetsData';
 import { auToSceneRadius } from '../astronomy/ephemeris';
 import { getExoticHeroStageSpec } from '../astronomy/galactic';
-import { STELLAR_CATALOG } from '../astronomy/stellarCatalog';
+import { REAL_GAS_CLOUDS } from '../astronomy/gasClouds';
+import { NAKED_EYE_MAG_LIMIT, STELLAR_CATALOG } from '../astronomy/stellarCatalog';
+import {
+  SOLAR_BRIDGE_FADE_END,
+  SOLAR_BRIDGE_FADE_START,
+  SOLAR_TO_NB_SCALE,
+} from './solarSkyBridge';
 import {
   CanvasRuntimeProps,
   isDeepSpaceView,
@@ -32,6 +38,7 @@ export interface LabelProjectorContext {
   labelRefs: { current: Record<string, HTMLButtonElement | null> };
   stellarLabelRefs: { current: Record<string, HTMLButtonElement | null> };
   stellarBridgeLabelRefs: { current: Record<string, HTMLButtonElement | null> };
+  gasCloudLabelRefs: { current: Record<string, HTMLSpanElement | null> };
   waypointLabelRef: { current: HTMLSpanElement | null };
   constellationLabelRefs: { current: Record<string, HTMLSpanElement | null> };
   scratch: SharedScratch;
@@ -44,6 +51,7 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     labelRefs,
     stellarLabelRefs,
     stellarBridgeLabelRefs,
+    gasCloudLabelRefs,
     waypointLabelRef,
     constellationLabelRefs,
     scratch,
@@ -52,7 +60,6 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     container,
     camera,
     solarGroup,
-    solarSkyBridge,
     sun,
     planets,
     moonMap,
@@ -166,11 +173,22 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
   }
 
   function hideAllStellarBridgeLabels() {
-    for (const b of solarSkyBridge.beacons) {
-      const el = stellarBridgeLabelRefs.current[b.entry.id];
+    for (const entry of STELLAR_CATALOG) {
+      if (entry.id === 'sol') continue;
+      const el = stellarBridgeLabelRefs.current[entry.id];
       if (el) {
         el.style.opacity = '0';
         el.style.pointerEvents = 'none';
+      }
+    }
+  }
+
+  function hideAllGasCloudLabels() {
+    if (!gasCloudLabelRefs?.current) return;
+    for (const cloud of REAL_GAS_CLOUDS) {
+      const el = gasCloudLabelRefs.current[cloud.id];
+      if (el) {
+        el.style.opacity = '0';
       }
     }
   }
@@ -183,6 +201,7 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
         el.style.pointerEvents = 'none';
       }
     }
+    hideAllGasCloudLabels();
     if (waypointLabelRef.current) {
       waypointLabelRef.current.style.opacity = '0';
     }
@@ -196,7 +215,8 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     constellOpacity: number,
     warpState: WarpState,
     hoveredStellarId: string | null = null,
-    hoveredBridgeId: string | null = null
+    hoveredBridgeId: string | null = null,
+    hoveredCloudId: string | null = null
   ) {
     const vw = container.clientWidth || window.innerWidth;
     const vh = container.clientHeight || window.innerHeight;
@@ -256,8 +276,13 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
           continue;
         }
         const asm = nb?.byId[entry.id];
-        const yOff = (asm ? asm.baseVisualRadius : 0.4) * nbControls.starSize + 0.55;
-        scratch.vec.set(entry.positionLy.x, entry.positionLy.y + yOff, entry.positionLy.z);
+        const yOff = (asm ? asm.baseVisualRadius : 0.2) * nbControls.starSize + 0.35;
+        if (asm) {
+          asm.root.getWorldPosition(scratch.vec);
+        } else {
+          scratch.vec.set(entry.positionLy.x, entry.positionLy.y, entry.positionLy.z);
+        }
+        scratch.vec.y += yOff;
         scratch.vec.project(camera);
         const inFront = scratch.vec.z >= -1 && scratch.vec.z <= 1;
         const px = (scratch.vec.x * 0.5 + 0.5) * vw;
@@ -273,9 +298,41 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
         }
       }
 
+      for (const cloud of REAL_GAS_CLOUDS) {
+        const el = gasCloudLabelRefs.current[cloud.id];
+        if (!el) continue;
+        const isHov = hoveredCloudId === cloud.id;
+        const camDistWorld = camera.position.length();
+        const showCloudLabel =
+          showTier2 &&
+          nbControls.showGasClouds &&
+          (isHov || (cloud.distanceLy > 25 && cloud.distanceLy <= nbControls.labelRangeLy && camDistWorld > 25));
+        if (!showCloudLabel) {
+          el.style.opacity = '0';
+          continue;
+        }
+        const cAsm = nb?.gasClouds.byId[cloud.id];
+        if (cAsm) {
+          cAsm.root.getWorldPosition(scratch.vec);
+        } else {
+          scratch.vec.set(cloud.positionLy.x, cloud.positionLy.y, cloud.positionLy.z);
+        }
+        scratch.vec.project(camera);
+        const inFront = scratch.vec.z >= -1 && scratch.vec.z <= 1;
+        const px = (scratch.vec.x * 0.5 + 0.5) * vw;
+        const py = (-scratch.vec.y * 0.5 + 0.5) * vh;
+        const inBounds = px > 32 && px < vw - 32 && py > 56 && py < vh - 98;
+        if (inFront && inBounds) {
+          el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%)`;
+          el.style.opacity = isHov ? '0.96' : '0.68';
+        } else {
+          el.style.opacity = '0';
+        }
+      }
+
       if (waypointLabelRef.current) {
         if (nb && nb.waypointGroup.visible && showTier2) {
-          scratch.vec.copy(nb.waypointGroup.position);
+          nb.waypointGroup.getWorldPosition(scratch.vec);
           scratch.vec.y += 1.05;
           scratch.vec.project(camera);
           const inFront = scratch.vec.z >= -1 && scratch.vec.z <= 1;
@@ -357,14 +414,23 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     projectLabel('ton618', scratch.vec, 0, false, false, vw, vh);
     for (const eId of EXOTIC_ORDER) projectLabel(eId, scratch.vec, 0, false, false, vw, vh);
 
+    const camDistSun = scratch.target.subVectors(camera.position, solarGroup.position).length();
+    const bridgeVis = THREE.MathUtils.smoothstep(
+      camDistSun,
+      SOLAR_BRIDGE_FADE_START,
+      SOLAR_BRIDGE_FADE_END
+    );
+    const solarDetailAlpha = warpState.active ? 1.0 : 1.0 - bridgeVis;
+    const showSolarDetails = labelsVis && solarDetailAlpha > 0.15;
+
     for (const id of BODY_ORDER) {
       getBodyWorldPos(id, scratch.vec2);
       const radius = CELESTIAL_BODIES[id].sceneRadius;
       projectLabel(
         id,
         scratch.vec2,
-        radius + (id === 'sun' ? 2.4 : 0.85),
-        labelsVis,
+        id === 'sun' ? radius * solarDetailAlpha + 2.4 : radius + 0.85,
+        id === 'sun' ? labelsVis : showSolarDetails,
         curSelected === id || hoveredId === id,
         vw,
         vh
@@ -377,7 +443,7 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
         cId,
         scratch.vec2,
         1.15,
-        labelsVis,
+        showSolarDetails,
         curSelected === cId || hoveredId === cId,
         vw,
         vh
@@ -388,7 +454,7 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       const pPos = planets[id].root.getWorldPosition(scratch.vec2);
       const distToPlanet = camera.position.distanceTo(pPos);
       const showParentMoons =
-        labelsVis &&
+        showSolarDetails &&
         (distToPlanet < 32 ||
           curSelected === id ||
           (curSelected !== null && isMoonId(curSelected) && MOONS_BY_ID[curSelected].parentId === id));
@@ -410,7 +476,7 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       const sPos = spacecraft[sId].root.getWorldPosition(scratch.target);
       const distToCraft = camera.position.distanceTo(sPos);
       const showCraft =
-        labelsVis && (distToCraft < 36 || curSelected === sId || (sId === 'voyager1' && distToCraft < 160));
+        showSolarDetails && (distToCraft < 36 || curSelected === sId || (sId === 'voyager1' && distToCraft < 160));
       projectLabel(
         sId,
         sPos,
@@ -422,15 +488,27 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       );
     }
 
-    const bridgeVis = solarSkyBridge.getVisibility();
-    if (!labelsVis || bridgeVis <= 0.12 || warpState.active) {
+    const nb = getNeighborhoodStage();
+    if (camDistSun < 340 || !labelsVis || bridgeVis <= 0.08 || warpState.active || !nb || !nb.root.visible) {
       hideAllStellarBridgeLabels();
     } else {
-      for (const b of solarSkyBridge.beacons) {
-        const el = stellarBridgeLabelRefs.current[b.entry.id];
+      const nbControls = propsRef.current.neighborhoodControls;
+      for (const entry of STELLAR_CATALOG) {
+        if (entry.id === 'sol') continue;
+        const el = stellarBridgeLabelRefs.current[entry.id];
         if (!el) continue;
-        scratch.vec.copy(solarGroup.position).add(b.localPos);
-        scratch.vec.y += b.baseScale * 1.9 + 5.5;
+        const asm = nb.byId[entry.id];
+        if (
+          !asm ||
+          (camDistSun < 440 && entry.apparentMagFromSol > NAKED_EYE_MAG_LIMIT) ||
+          entry.distanceLy > Math.min(80, nbControls.labelRangeLy)
+        ) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          continue;
+        }
+        asm.root.getWorldPosition(scratch.vec);
+        scratch.vec.y += asm.baseVisualRadius * SOLAR_TO_NB_SCALE * nbControls.starSize * 0.45 + 14;
         scratch.vec.project(camera);
         const inFront = scratch.vec.z >= -1 && scratch.vec.z <= 1;
         const px = (scratch.vec.x * 0.5 + 0.5) * vw;
@@ -439,7 +517,7 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
         if (inFront && inBounds) {
           el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
           el.style.opacity =
-            hoveredBridgeId === b.entry.id ? '1' : (bridgeVis * 0.9).toFixed(2);
+            hoveredBridgeId === entry.id ? '1' : (bridgeVis * 0.9).toFixed(2);
           el.style.pointerEvents = 'auto';
         } else {
           el.style.opacity = '0';

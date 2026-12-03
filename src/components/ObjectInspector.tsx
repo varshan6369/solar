@@ -5,16 +5,20 @@ import { STELLAR_CATALOG_BY_ID } from '../astronomy/stellarCatalog';
 
 interface ObjectInspectorProps {
   stellarId: string;
+  selectedLocalBodyId: string | null;
   unitMode: 'ly' | 'pc';
   binaryExaggerated: boolean;
+  onSelectLocalBody: (localBodyId: string | null) => void;
   onFlyTo: () => void;
   onClose: () => void;
 }
 
 export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
   stellarId,
+  selectedLocalBodyId,
   unitMode,
   binaryExaggerated,
+  onSelectLocalBody,
   onFlyTo,
   onClose,
 }) => {
@@ -121,12 +125,52 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
           </div>
         )}
 
+        {(entry.companion || entry.proximaPlanets || entry.trappistPlanets) && (
+          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-teal-500/35 bg-teal-500/10 text-[10px] font-mono">
+            <span className="text-teal-200 uppercase tracking-wider">
+              Local Cluster Navigation
+            </span>
+            <button
+              type="button"
+              data-testid="inspector-focus-primary-btn"
+              onClick={() => onSelectLocalBody(null)}
+              className={`px-2 py-0.5 rounded border transition-colors ${
+                selectedLocalBodyId === null
+                  ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                  : 'border-slate-700 bg-[#070B14] text-slate-300 hover:text-white'
+              }`}
+            >
+              Primary: {entry.name}
+            </button>
+          </div>
+        )}
+
         {entry.companion && (
-          <div className="p-2.5 rounded-lg border border-sky-500/30 bg-[#0B1220] space-y-1">
+          <button
+            type="button"
+            data-testid={`local-body-btn-${entry.companion.id}`}
+            onClick={() => onSelectLocalBody(entry.companion!.id)}
+            className={`w-full text-left p-2.5 rounded-lg border transition-colors space-y-1 ${
+              selectedLocalBodyId === entry.companion.id
+                ? 'border-sky-400 bg-sky-500/15'
+                : 'border-sky-500/30 bg-[#0B1220] hover:border-sky-400/60'
+            }`}
+          >
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-sky-200">Binary: {entry.companion.name}</span>
+              <span className="font-semibold text-sky-200 flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: entry.companion.colorHex }}
+                />
+                Binary: {entry.companion.name}
+              </span>
               <span className="font-mono text-[10px] text-amber-300">
-                {binaryExaggerated ? 'Exaggerated sep' : 'Compact sep'}
+                {selectedLocalBodyId === entry.companion.id
+                  ? 'Focused'
+                  : binaryExaggerated
+                    ? 'Exaggerated sep'
+                    : 'Compact sep'}
               </span>
             </div>
             <p className="text-[11px] font-mono text-slate-400 tabular-nums">
@@ -134,6 +178,52 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
               {entry.companion.massSolar} M☉ · P = {entry.companion.orbitalPeriodYears} yr · True sep{' '}
               {entry.companion.trueAngularSepArcsec}
             </p>
+          </button>
+        )}
+
+        {entry.proximaPlanets && (
+          <div className="p-3 rounded-lg bg-[#0B1220] border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-teal-300">
+                Exoplanet Orbit Rings (3 Worlds)
+              </span>
+              <span className="text-[10px] font-mono text-slate-400">1 in HZ (b)</span>
+            </div>
+            <div className="space-y-1">
+              {entry.proximaPlanets.map((pp) => {
+                const active = selectedLocalBodyId === pp.id;
+                return (
+                  <button
+                    key={pp.id}
+                    type="button"
+                    data-testid={`local-body-btn-${pp.id}`}
+                    onClick={() => onSelectLocalBody(pp.id)}
+                    className={`w-full flex items-center justify-between text-[11px] font-mono tabular-nums px-2 py-1 rounded border transition-colors ${
+                      active
+                        ? 'border-sky-400 bg-sky-500/20 text-white'
+                        : 'border-transparent hover:border-slate-700 hover:bg-slate-800/60 text-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: pp.colorHex }}
+                      />
+                      {pp.name}
+                      {pp.inHabitableZone && (
+                        <span className="px-1 rounded bg-teal-500/20 text-teal-300 text-[9px]">
+                          HZ
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-slate-400">
+                      {pp.periodDays.toFixed(1)} d · {pp.massEarth}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -217,29 +307,40 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
               <span className="text-[10px] font-mono text-slate-400">3 in HZ (e, f, g)</span>
             </div>
             <div className="space-y-1">
-              {entry.trappistPlanets.map((tp) => (
-                <div
-                  key={tp.letter}
-                  className="flex items-center justify-between text-[11px] font-mono tabular-nums py-0.5 border-b border-slate-800/60 last:border-none"
-                >
-                  <span className="flex items-center gap-1.5 text-slate-200">
-                    <span
-                      aria-hidden="true"
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: tp.colorHex }}
-                    />
-                    TRAPPIST-1{tp.letter}
-                    {tp.inHabitableZone && (
-                      <span className="px-1 rounded bg-teal-500/20 text-teal-300 text-[9px]">
-                        HZ
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-slate-400">
-                    {tp.periodDays.toFixed(2)} d · {tp.radiusEarth.toFixed(2)} R⊕
-                  </span>
-                </div>
-              ))}
+              {entry.trappistPlanets.map((tp) => {
+                const memberId = `trappist-1${tp.letter}`;
+                const active = selectedLocalBodyId === memberId;
+                return (
+                  <button
+                    key={tp.letter}
+                    type="button"
+                    data-testid={`local-body-btn-${memberId}`}
+                    onClick={() => onSelectLocalBody(memberId)}
+                    className={`w-full flex items-center justify-between text-[11px] font-mono tabular-nums px-2 py-1 rounded border transition-colors ${
+                      active
+                        ? 'border-sky-400 bg-sky-500/20 text-white'
+                        : 'border-transparent hover:border-slate-700 hover:bg-slate-800/60 text-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: tp.colorHex }}
+                      />
+                      TRAPPIST-1{tp.letter}
+                      {tp.inHabitableZone && (
+                        <span className="px-1 rounded bg-teal-500/20 text-teal-300 text-[9px]">
+                          HZ
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-slate-400">
+                      {tp.periodDays.toFixed(2)} d · {tp.radiusEarth.toFixed(2)} R⊕
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

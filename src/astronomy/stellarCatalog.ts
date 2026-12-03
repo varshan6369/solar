@@ -9,6 +9,8 @@ import {
   Vec3Coords,
 } from './coords';
 
+export const NAKED_EYE_MAG_LIMIT = 5.5;
+
 export type StellarCategory = 'star' | 'dwarf' | 'neutron';
 
 export type StellarSignatureKey =
@@ -57,6 +59,17 @@ export interface TrappistPlanetSpec {
   colorHex: string;
 }
 
+export interface ExoplanetRingMember {
+  id: string;
+  name: string;
+  classification: string;
+  periodDays: number;
+  semiMajorAxisAu: number;
+  massEarth: string;
+  inHabitableZone: boolean;
+  colorHex: string;
+}
+
 export interface StellarCatalogEntry {
   id: string;
   name: string;
@@ -75,6 +88,7 @@ export interface StellarCatalogEntry {
   isContestedDistance: boolean;
   distanceNote?: string;
   lookbackYears: number;
+  apparentMagFromSol: number;
   tempK: number;
   massSolar: number;
   radiusSolar: number;
@@ -94,9 +108,43 @@ export interface StellarCatalogEntry {
   sourceUrl: string;
   companion?: CompanionBodySpec;
   trappistPlanets?: TrappistPlanetSpec[];
+  proximaPlanets?: ExoplanetRingMember[];
   pulsarPeriodMs?: number;
   spinPeriodSec?: number;
 }
+
+export const PROXIMA_PLANETS: ExoplanetRingMember[] = [
+  {
+    id: 'proxima-d',
+    name: 'Proxima d',
+    classification: 'Sub-Earth Candidate',
+    periodDays: 5.122,
+    semiMajorAxisAu: 0.02885,
+    massEarth: '0.26 M⊕',
+    inHabitableZone: false,
+    colorHex: '#FB923C',
+  },
+  {
+    id: 'proxima-b',
+    name: 'Proxima b',
+    classification: 'Temperate Rocky (HZ)',
+    periodDays: 11.186,
+    semiMajorAxisAu: 0.04857,
+    massEarth: '1.07 M⊕',
+    inHabitableZone: true,
+    colorHex: '#2DD4BF',
+  },
+  {
+    id: 'proxima-c',
+    name: 'Proxima c',
+    classification: 'Cold Super-Earth Candidate',
+    periodDays: 1928,
+    semiMajorAxisAu: 1.489,
+    massEarth: '7.0 M⊕',
+    inHabitableZone: false,
+    colorHex: '#93C5FD',
+  },
+];
 
 export const TRAPPIST_1_PLANETS: TrappistPlanetSpec[] = [
   { letter: 'b', periodDays: 1.51087, semiMajorAxisAu: 0.01154, radiusEarth: 1.116, inHabitableZone: false, colorHex: '#F97316' },
@@ -122,6 +170,7 @@ interface RawEntrySeed {
   distanceUncertaintyMinusLy: number;
   isContestedDistance: boolean;
   distanceNote?: string;
+  apparentMagFromSol: number;
   tempK: number;
   massSolar: number;
   radiusSolar: number;
@@ -141,6 +190,7 @@ interface RawEntrySeed {
   sourceUrl: string;
   companion?: CompanionBodySpec;
   trappistPlanets?: TrappistPlanetSpec[];
+  proximaPlanets?: ExoplanetRingMember[];
   pulsarPeriodMs?: number;
   spinPeriodSec?: number;
 }
@@ -159,6 +209,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyPlusLy: 0,
     distanceUncertaintyMinusLy: 0,
     isContestedDistance: false,
+    apparentMagFromSol: -26.74,
     tempK: 5772,
     massSolar: 1.0,
     radiusSolar: 1.0,
@@ -187,6 +238,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyPlusLy: 0.0003,
     distanceUncertaintyMinusLy: 0.0003,
     isContestedDistance: false,
+    apparentMagFromSol: 11.13,
     tempK: 3042,
     massSolar: 0.1221,
     radiusSolar: 0.1542,
@@ -200,9 +252,10 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     signatureDescription:
       'Fully convective M5.5Ve flare star emitting stochastic magnetic superflares alongside the temperate 11.186-day Proxima Centauri b habitable-zone orbital marker.',
     navigationRole: 'Closest extrasolar star to Sol (1.302 pc) in the southern sky.',
-    sourceName: 'Gaia DR3 / Anglada-Escudé 2016',
-    sourceDetails: 'Gaia DR3 5853498713160606720 parallax (768.0665 ± 0.0499 mas); Proxima b (Nature 2016).',
+    sourceName: 'Gaia DR3 / Anglada-Escudé 2016 / Faria 2022',
+    sourceDetails: 'Gaia DR3 5853498713160606720; Proxima b (Nature 2016), d (A&A 2022), c (Sci. Adv. 2020).',
     sourceUrl: 'https://simbad.cds.unistra.fr/simbad/sim-id?Ident=Proxima+Centauri',
+    proximaPlanets: PROXIMA_PLANETS,
   },
   {
     id: 'barnards-star',
@@ -217,6 +270,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyPlusLy: 0.001,
     distanceUncertaintyMinusLy: 0.001,
     isContestedDistance: false,
+    apparentMagFromSol: 9.51,
     tempK: 3134,
     massSolar: 0.144,
     radiusSolar: 0.196,
@@ -247,6 +301,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyPlusLy: 0.01,
     distanceUncertaintyMinusLy: 0.01,
     isContestedDistance: false,
+    apparentMagFromSol: 14.5,
     tempK: 1305,
     massSolar: 0.032,
     radiusSolar: 0.085,
@@ -275,7 +330,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
       semiMajorAxisAu: 3.56,
       eccentricity: 0.34,
       trueAngularSepArcsec: '~1.5″ (~3.56 AU)',
-      exaggeratedSceneSep: 0.24,
+      exaggeratedSceneSep: 0.28,
     },
   },
   {
@@ -291,6 +346,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyPlusLy: 0.04,
     distanceUncertaintyMinusLy: 0.04,
     isContestedDistance: false,
+    apparentMagFromSol: 25.0,
     tempK: 250,
     massSolar: 0.005,
     radiusSolar: 0.1,
@@ -322,6 +378,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyPlusLy: 0.04,
     distanceUncertaintyMinusLy: 0.04,
     isContestedDistance: false,
+    apparentMagFromSol: -1.46,
     tempK: 9940,
     massSolar: 2.063,
     radiusSolar: 1.711,
@@ -350,7 +407,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
       semiMajorAxisAu: 19.8,
       eccentricity: 0.5914,
       trueAngularSepArcsec: '7.5″ (~19.8 AU)',
-      exaggeratedSceneSep: 0.34,
+      exaggeratedSceneSep: 0.28,
     },
   },
   {
@@ -366,6 +423,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyPlusLy: 0.01,
     distanceUncertaintyMinusLy: 0.01,
     isContestedDistance: false,
+    apparentMagFromSol: 12.38,
     tempK: 6110,
     massSolar: 0.68,
     radiusSolar: 0.011,
@@ -396,6 +454,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyPlusLy: 0.07,
     distanceUncertaintyMinusLy: 0.07,
     isContestedDistance: false,
+    apparentMagFromSol: 0.03,
     tempK: 9602,
     massSolar: 2.135,
     radiusSolar: 2.818,
@@ -426,6 +485,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyPlusLy: 0.04,
     distanceUncertaintyMinusLy: 0.04,
     isContestedDistance: false,
+    apparentMagFromSol: 18.8,
     tempK: 2566,
     massSolar: 0.0898,
     radiusSolar: 0.1192,
@@ -458,6 +518,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyMinusLy: 60,
     isContestedDistance: true,
     distanceNote: 'Contested distance (~400 ± 60 ly; HST parallax spans ~120–160 pc).',
+    apparentMagFromSol: 25.7,
     tempK: 700000,
     massSolar: 1.4,
     radiusSolar: 0.0000172,
@@ -489,6 +550,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyMinusLy: 49,
     isContestedDistance: true,
     distanceNote: 'Contested distance (~548 +90/−49 ly due to bright convective photocenter shift).',
+    apparentMagFromSol: 0.42,
     tempK: 3600,
     massSolar: 16.5,
     radiusSolar: 764,
@@ -520,6 +582,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyMinusLy: 200,
     isContestedDistance: true,
     distanceNote: 'Contested distance (~800 +300/−200 ly from faint optical HST parallax).',
+    apparentMagFromSol: 25.5,
     tempK: 520000,
     massSolar: 1.4,
     radiusSolar: 0.0000172,
@@ -551,6 +614,7 @@ const RAW_STELLAR_SEEDS: RawEntrySeed[] = [
     distanceUncertaintyMinusLy: 150,
     isContestedDistance: true,
     distanceNote: 'Contested VLBI / SNR range (~940 ± 150 ly; Dodson et al. VLBI 287 +19/−17 pc).',
+    apparentMagFromSol: 23.6,
     tempK: 680000,
     massSolar: 1.4,
     radiusSolar: 0.0000172,
@@ -608,6 +672,7 @@ export const STELLAR_CATALOG: StellarCatalogEntry[] = RAW_STELLAR_SEEDS.map((see
     isContestedDistance: seed.isContestedDistance,
     distanceNote: seed.distanceNote,
     lookbackYears: seed.distanceLy,
+    apparentMagFromSol: seed.apparentMagFromSol,
     tempK: seed.tempK,
     massSolar: seed.massSolar,
     radiusSolar: seed.radiusSolar,
@@ -627,6 +692,7 @@ export const STELLAR_CATALOG: StellarCatalogEntry[] = RAW_STELLAR_SEEDS.map((see
     sourceUrl: seed.sourceUrl,
     companion: seed.companion,
     trappistPlanets: seed.trappistPlanets,
+    proximaPlanets: seed.proximaPlanets,
     pulsarPeriodMs: seed.pulsarPeriodMs,
     spinPeriodSec: seed.spinPeriodSec,
   };

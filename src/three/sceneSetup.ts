@@ -136,7 +136,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   scene.environment = envTex;
   pmremGenerator.dispose();
 
-  const camera = new THREE.PerspectiveCamera(48, width / height, 0.08, 6500);
+  const camera = new THREE.PerspectiveCamera(48, width / height, 0.08, 12000);
   camera.position.copy(OVERVIEW_CAM_POS);
 
   // GPU-only Half-Float HDR UnrealBloomPass + OutputPass post-processing (threshold >= 1.04 so planets never bloom)
@@ -158,8 +158,8 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = !isSoftwareGl;
   controls.dampingFactor = 0.06;
-  controls.minDistance = 0.28;
-  controls.maxDistance = 3200;
+  controls.minDistance = 0.02;
+  controls.maxDistance = 4200;
   controls.minPolarAngle = 0.02;
   controls.maxPolarAngle = Math.PI - 0.02;
   controls.screenSpacePanning = true;

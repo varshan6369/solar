@@ -17,8 +17,8 @@ import {
   SPACECRAFT_BY_ID,
   SPACECRAFT_ORDER,
 } from '../astronomy/planetsData';
-import { eclipticToIcrsVec3 } from '../astronomy/coords';
 import { getExoticHeroStageSpec } from '../astronomy/galactic';
+import { GAS_CLOUDS_BY_ID, REAL_GAS_CLOUDS } from '../astronomy/gasClouds';
 import { MAJOR_CONSTELLATIONS } from '../astronomy/constellations';
 import { STELLAR_CATALOG, STELLAR_CATALOG_BY_ID } from '../astronomy/stellarCatalog';
 import { createInputController } from './inputController';
@@ -63,6 +63,7 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
   exposureMode,
   selectedId,
   selectedStellarId,
+  selectedLocalBodyId,
   neighborhoodControls,
   neighborhoodFlyNonce,
   neighborhoodWaypoint,
@@ -89,6 +90,8 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
   epochJumpRequest,
   onSelectBody,
   onSelectStellarId,
+  onSelectLocalBody,
+  onAutoCaptureStellar,
   onSolarBridgeHandoff,
   onSimulationTick,
   onFlySpeedChange,
@@ -99,21 +102,31 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
   const labelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const stellarLabelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const stellarBridgeLabelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const gasCloudLabelRefs = useRef<Record<string, HTMLSpanElement | null>>({});
   const waypointLabelRef = useRef<HTMLSpanElement | null>(null);
   const constellationLabelRefs = useRef<Record<string, HTMLSpanElement | null>>({});
   const hoveredLabelRef = useRef<CelestialBodyId | null>(null);
   const hoveredStellarLabelRef = useRef<string | null>(null);
   const hoveredBridgeLabelRef = useRef<string | null>(null);
+  const hoveredCloudLabelRef = useRef<string | null>(null);
   const suppressLabelClickRef = useRef<boolean>(false);
-  const getSolarDirIcrsRef = useRef<() => { x: number; y: number; z: number }>(() => ({
+  const getSolarDirRef = useRef<() => { x: number; y: number; z: number }>(() => ({
     x: 0.38,
     y: 0.34,
     z: 0.86,
   }));
+  const getSolarDistRef = useRef<() => number>(() => 228);
 
   const [hoveredBodyId, setHoveredBodyId] = useState<CelestialBodyId | null>(null);
   const [hoveredStellarId, setHoveredStellarId] = useState<string | null>(null);
   const [hoveredBridgeId, setHoveredBridgeId] = useState<string | null>(null);
+  const [hoveredCloudId, setHoveredCloudId] = useState<string | null>(null);
+  const [hoveredLocalBody, setHoveredLocalBody] = useState<{
+    id: string;
+    name: string;
+    sub: string;
+    accent: string;
+  } | null>(null);
   const [contextLost, setContextLost] = useState(false);
 
   const propsRef = useRef<CanvasRuntimeProps>({
@@ -124,6 +137,7 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
     exposureMode,
     selectedId,
     selectedStellarId,
+    selectedLocalBodyId,
     neighborhoodControls,
     isPlaying,
     speedDaysPerSec,
@@ -139,6 +153,8 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
     showSolarFlares,
     onSelectBody,
     onSelectStellarId,
+    onSelectLocalBody,
+    onAutoCaptureStellar,
     onSolarBridgeHandoff,
     onSimulationTick,
     onFlySpeedChange,
@@ -152,6 +168,7 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
     exposureMode,
     selectedId,
     selectedStellarId,
+    selectedLocalBodyId,
     neighborhoodControls,
     isPlaying,
     speedDaysPerSec,
@@ -167,6 +184,8 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
     showSolarFlares,
     onSelectBody,
     onSelectStellarId,
+    onSelectLocalBody,
+    onAutoCaptureStellar,
     onSolarBridgeHandoff,
     onSimulationTick,
     onFlySpeedChange,
@@ -206,12 +225,20 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
       ) {
         return;
       }
-      if (
-        isDeepSpaceView(viewMode) ||
-        isDeepSpaceView(prev) ||
-        viewMode === 'neighborhood' ||
-        prev === 'neighborhood'
-      ) {
+      const isSolarNeighborPair =
+        (prev === 'solar' && viewMode === 'neighborhood') ||
+        (prev === 'neighborhood' && viewMode === 'solar');
+      if (isSolarNeighborPair) {
+        // Unified Solar <-> Neighborhood continuous space: never play warp-tunnel animations
+        seamlessHandoffRef.current = {
+          active: true,
+          toStage: viewMode as 'solar' | 'neighborhood',
+          dirVec: getSolarDirRef.current(),
+          targetStellarId: viewMode === 'neighborhood' ? propsRef.current.selectedStellarId : null,
+          preserveView: false,
+        };
+        transitionRef.current.active = false;
+      } else if (isDeepSpaceView(viewMode) || isDeepSpaceView(prev)) {
         warpRequestRef.current = {
           nonce: warpRequestRef.current.nonce + 1,
           fromStage: prev,
@@ -223,6 +250,7 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
           active: true,
           targetId: null,
           stellarTargetId: null,
+          localBodyTargetId: null,
           toOverview: true,
           customPos: null,
           customTarget: null,
@@ -242,35 +270,24 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
     }
   }, [destinationWarpNonce]);
 
-  const prevStellarRef = useRef<string | null>(selectedStellarId);
+  const prevLocalBodyRef = useRef<string | null>(selectedLocalBodyId);
   useEffect(() => {
-    if (selectedStellarId !== prevStellarRef.current) {
-      prevStellarRef.current = selectedStellarId;
-      if (propsRef.current.viewMode === 'neighborhood') {
-        if (selectedStellarId) {
-          transitionRef.current = {
-            active: true,
-            targetId: null,
-            stellarTargetId: selectedStellarId,
-            toOverview: false,
-            customPos: null,
-            customTarget: null,
-            protectUntil: transitionRef.current.protectUntil,
-          };
-        } else {
-          transitionRef.current = {
-            active: true,
-            targetId: null,
-            stellarTargetId: null,
-            toOverview: true,
-            customPos: null,
-            customTarget: null,
-            protectUntil: transitionRef.current.protectUntil,
-          };
-        }
+    if (selectedLocalBodyId !== prevLocalBodyRef.current) {
+      prevLocalBodyRef.current = selectedLocalBodyId;
+      if (propsRef.current.viewMode === 'neighborhood' && selectedLocalBodyId && propsRef.current.selectedStellarId) {
+        transitionRef.current = {
+          active: true,
+          targetId: null,
+          stellarTargetId: propsRef.current.selectedStellarId,
+          localBodyTargetId: selectedLocalBodyId,
+          toOverview: false,
+          customPos: null,
+          customTarget: null,
+          protectUntil: transitionRef.current.protectUntil,
+        };
       }
     }
-  }, [selectedStellarId]);
+  }, [selectedLocalBodyId]);
 
   useEffect(() => {
     if (neighborhoodFlyNonce > 0 && propsRef.current.viewMode === 'neighborhood') {
@@ -278,6 +295,7 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
         active: true,
         targetId: null,
         stellarTargetId: propsRef.current.selectedStellarId,
+        localBodyTargetId: propsRef.current.selectedLocalBodyId,
         toOverview: !propsRef.current.selectedStellarId,
         customPos: null,
         customTarget: null,
@@ -315,7 +333,8 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
         }
       } else if (
         !seamlessHandoffRef.current.active &&
-        propsRef.current.viewMode !== 'neighborhood'
+        propsRef.current.viewMode !== 'neighborhood' &&
+        getSolarDistRef.current() <= 235
       ) {
         transitionRef.current = {
           active: true,
@@ -438,14 +457,16 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
       onContextLostChange: setContextLost,
     });
 
-    getSolarDirIcrsRef.current = () => {
+    getSolarDirRef.current = () => {
       const dx = sceneHandles.camera.position.x - sceneHandles.solarGroup.position.x;
       const dy = sceneHandles.camera.position.y - sceneHandles.solarGroup.position.y;
       const dz = sceneHandles.camera.position.z - sceneHandles.solarGroup.position.z;
       const len = Math.hypot(dx, dy, dz);
       if (len < 1e-4) return { x: 0.38, y: 0.34, z: 0.86 };
-      const eq = eclipticToIcrsVec3(dx / len, dy / len, dz / len);
-      return { x: eq.x, y: eq.y, z: eq.z };
+      return { x: dx / len, y: dy / len, z: dz / len };
+    };
+    getSolarDistRef.current = () => {
+      return sceneHandles.camera.position.distanceTo(sceneHandles.solarGroup.position);
     };
 
     const inputController = createInputController({
@@ -456,10 +477,13 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
       hoveredLabelRef,
       hoveredStellarLabelRef,
       hoveredBridgeLabelRef,
+      hoveredCloudLabelRef,
       suppressLabelClickRef,
       onHoveredBodyChange: setHoveredBodyId,
       onHoveredStellarChange: setHoveredStellarId,
       onHoveredBridgeChange: setHoveredBridgeId,
+      onHoveredGasCloudChange: setHoveredCloudId,
+      onHoveredLocalBodyChange: setHoveredLocalBody,
       scratch,
     });
 
@@ -469,6 +493,7 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
       labelRefs,
       stellarLabelRefs,
       stellarBridgeLabelRefs,
+      gasCloudLabelRefs,
       waypointLabelRef,
       constellationLabelRefs,
       scratch,
@@ -531,18 +556,42 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
 
   const hoverInfo = (() => {
     if (viewMode === 'neighborhood') {
-      if (!hoveredStellarId || hoveredStellarId === selectedStellarId) return null;
-      const st = STELLAR_CATALOG_BY_ID[hoveredStellarId];
-      if (!st) return null;
-      const distStr =
-        neighborhoodControls.unitMode === 'pc'
-          ? `${st.distancePc.toFixed(2)} pc`
-          : `${st.distanceLy < 100 ? st.distanceLy.toFixed(2) : Math.round(st.distanceLy)} ly`;
-      return {
-        name: st.name,
-        sub: `${st.spectralClass} · ${distStr}`,
-        accent: st.accentColor,
-      };
+      if (hoveredLocalBody && hoveredLocalBody.id !== selectedLocalBodyId) {
+        return {
+          name: hoveredLocalBody.name,
+          sub: hoveredLocalBody.sub,
+          accent: hoveredLocalBody.accent,
+        };
+      }
+      if (hoveredStellarId && hoveredStellarId !== selectedStellarId) {
+        const st = STELLAR_CATALOG_BY_ID[hoveredStellarId];
+        if (st) {
+          const distStr =
+            neighborhoodControls.unitMode === 'pc'
+              ? `${st.distancePc.toFixed(2)} pc`
+              : `${st.distanceLy < 100 ? st.distanceLy.toFixed(2) : Math.round(st.distanceLy)} ly`;
+          return {
+            name: st.name,
+            sub: `${st.spectralClass} · ${distStr}`,
+            accent: st.accentColor,
+          };
+        }
+      }
+      if (hoveredCloudId) {
+        const cloud = GAS_CLOUDS_BY_ID[hoveredCloudId];
+        if (cloud) {
+          const distStr =
+            neighborhoodControls.unitMode === 'pc'
+              ? `${cloud.distancePc.toFixed(1)} pc`
+              : `${Math.round(cloud.distanceLy)} ly`;
+          return {
+            name: cloud.name,
+            sub: `${cloud.designation} · ${distStr} · ${cloud.temperatureK.toLocaleString('en-US')} K`,
+            accent: cloud.primaryColorHex,
+          };
+        }
+      }
+      return null;
     }
     if (viewMode === 'solar' && hoveredBridgeId) {
       const st = STELLAR_CATALOG_BY_ID[hoveredBridgeId];
@@ -661,14 +710,15 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
                   return;
                 }
                 if (propsRef.current.viewMode !== 'solar') return;
-                const dirVec = getSolarDirIcrsRef.current();
+                const dirVec = getSolarDirRef.current();
                 seamlessHandoffRef.current = {
                   active: true,
                   toStage: 'neighborhood',
                   dirVec,
                   targetStellarId: st.id,
+                  preserveView: false,
                 };
-                propsRef.current.onSolarBridgeHandoff?.('neighborhood', dirVec, st.id);
+                propsRef.current.onSolarBridgeHandoff?.('neighborhood', dirVec, st.id, false);
               }}
               onMouseDown={(e) => e.preventDefault()}
               onPointerEnter={() => {
@@ -699,6 +749,19 @@ export const SolarSystemCanvas: React.FC<SolarSystemCanvasProps> = ({
             </button>
           );
         })}
+        {REAL_GAS_CLOUDS.map((cloud) => (
+          <span
+            key={`gc:${cloud.id}`}
+            ref={(el) => {
+              gasCloudLabelRefs.current[cloud.id] = el;
+            }}
+            data-testid={`gas-cloud-label-${cloud.id}`}
+            style={{ opacity: 0, willChange: 'transform, opacity' }}
+            className="pointer-events-none absolute top-0 left-0 text-[10px] font-mono uppercase tracking-[0.12em] text-slate-300/80 whitespace-nowrap select-none"
+          >
+            {cloud.name} · {Math.round(cloud.distanceLy)} ly
+          </span>
+        ))}
         <span
           ref={waypointLabelRef}
           style={{ opacity: 0, willChange: 'transform, opacity' }}

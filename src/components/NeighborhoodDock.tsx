@@ -3,8 +3,10 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  Minus,
   Orbit,
   Play,
+  Plus,
   RotateCcw,
   Shuffle,
   SlidersHorizontal,
@@ -21,6 +23,8 @@ interface NeighborhoodDockProps {
   autoTourActive: boolean;
   onChangeControls: (patch: Partial<NeighborhoodControlsState>) => void;
   onSelectStellarId: (id: string | null) => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
   onReset: () => void;
   onRandomize: () => void;
   onToggleAutoTour: () => void;
@@ -55,6 +59,8 @@ export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
   autoTourActive,
   onChangeControls,
   onSelectStellarId,
+  onZoomIn,
+  onZoomOut,
   onReset,
   onRandomize,
   onToggleAutoTour,
@@ -130,6 +136,33 @@ export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
 
         {/* Scale HUD + Primary Actions */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {(onZoomIn || onZoomOut) && (
+            <div className="inline-flex items-center rounded-md border border-slate-700 bg-[#070B14] overflow-hidden">
+              {onZoomOut && (
+                <button
+                  type="button"
+                  aria-label="Zoom out"
+                  data-testid="neighborhood-zoom-out-btn"
+                  onClick={onZoomOut}
+                  className="px-2 py-1 text-slate-300 hover:text-white hover:bg-slate-800/80 transition-colors"
+                >
+                  <Minus className="w-3 h-3" aria-hidden="true" />
+                </button>
+              )}
+              {onZoomIn && (
+                <button
+                  type="button"
+                  aria-label="Zoom in"
+                  data-testid="neighborhood-zoom-in-btn"
+                  onClick={onZoomIn}
+                  className="px-2 py-1 border-l border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800/80 transition-colors"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+
           <span
             data-testid="neighborhood-scale-hud"
             className="px-2 py-1 rounded bg-[#030509] border border-slate-800 text-[11px] font-mono tabular-nums text-slate-300 whitespace-nowrap"
@@ -231,6 +264,7 @@ export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
               [
                 { key: 'showLabels', label: 'Labels' },
                 { key: 'showScaleRings', label: 'Scale Rings' },
+                { key: 'showGasClouds', label: 'Gas Clouds' },
                 { key: 'pmTimeLapse', label: 'PM Time-Lapse' },
                 { key: 'enhancedColor', label: 'Enhanced Color' },
                 { key: 'binaryExaggerated', label: 'Binary Exag.' },
