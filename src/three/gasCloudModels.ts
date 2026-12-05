@@ -71,11 +71,13 @@ function createGasCloudVolumeMaterial(
       varying vec3 vNormal;
       varying vec3 vViewDir;
       varying vec2 vUv;
+      varying float vCamDist;
       void main() {
         vUv = uv;
         vLocalDir = normalize(position);
         vNormal = normalize(normalMatrix * normal);
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vCamDist = length(mvPos.xyz);
         vViewDir = normalize(-mvPos.xyz);
         gl_Position = projectionMatrix * mvPos;
       }
@@ -97,52 +99,61 @@ function createGasCloudVolumeMaterial(
       varying vec3 vNormal;
       varying vec3 vViewDir;
       varying vec2 vUv;
+      varying float vCamDist;
 
       ${GLSL_SIMPLEX_NOISE_3D}
 
       void main() {
-        float effOpacity = uOpacity * uProximityFade * uGain * (1.0 + uHover * 0.65);
+        // Near-camera fade prevents harsh clipping arcs when flying through large shells (e.g. Gum Nebula -> Vela Pulsar)
+        float camFade = smoothstep(14.0, 72.0, vCamDist);
+        float effOpacity = uOpacity * uProximityFade * camFade * uGain * (1.0 + uHover * 0.65);
         if (effOpacity <= 0.0015) discard;
 
-        // Soft 3D filamentary warp with zero hard geometric silhouette
-        vec3 p = vLocalDir * 2.6 + vec3(uSeed, uSeed * 0.71, -uSeed * 0.43);
-        vec3 q = vec3(
-          fbm3(p + vec3(uTime * 0.008, 0.0, 0.0)),
-          fbm3(p + vec3(5.2, 1.3 - uTime * 0.006, 2.8)),
-          fbm3(p + vec3(-2.1, 4.7, 3.3 + uTime * 0.007))
-        );
-        float f = fbm3(p * 1.65 + q * 1.85);
-        float fine = fbm3(p * 4.4 - q * 1.1);
-
         float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
-        // Soft limb taper on volumetric shells (no sharp polygon boundary)
-        float softEnvelope = pow(clamp(ndotv, 0.0, 1.0), 1.35) * smoothstep(0.0, 0.28, ndotv);
+        // Deep feathered limb taper so volumetric shells never read as sharp oval balls
+        float softEnvelope = pow(clamp(ndotv, 0.0, 1.0), 2.15) * smoothstep(0.04, 0.52, ndotv);
+        if (uMode <= 3.5 && softEnvelope * effOpacity < 0.002) discard;
 
-        float filament = smoothstep(0.28, 0.88, f * 0.7 + fine * 0.35);
+        // Soft 3D filamentary warp using single-octave snoise domain warp (fbm3 normalized from [-1..1] to [0..1])
+        vec3 p = vLocalDir * 2.2 + vec3(uSeed, uSeed * 0.71, -uSeed * 0.43);
+        vec3 q = vec3(
+          snoise(p + vec3(uTime * 0.008, 0.0, 0.0)),
+          snoise(p + vec3(5.2, 1.3 - uTime * 0.006, 2.8)),
+          snoise(p + vec3(-2.1, 4.7, 3.3 + uTime * 0.007))
+        ) * 0.58;
+        float f = clamp(fbm3(p * 1.35 + q * 1.75) * 0.5 + 0.5, 0.0, 1.0);
+        float fine = snoise(p * 3.2 - q * 1.0) * 0.5 + 0.5;
+
+        // Higher threshold picks out organic wispy filaments instead of filling the whole sphere
+        float filament = smoothstep(0.46, 0.88, f * 0.76 + fine * 0.24);
 
         if (uMode > 3.5) {
-          // Supernova remnant / Gum Nebula H-alpha shell: limb-brightened shock filaments
-          float rimBand = pow(clamp(1.0 - ndotv, 0.0, 1.0), 1.7) * smoothstep(0.01, 0.16, ndotv);
-          softEnvelope = mix(softEnvelope * 0.32, rimBand, 0.78);
-          filament = smoothstep(0.32, 0.82, abs(f - 0.52) * 2.4 + fine * 0.3);
+          // Supernova remnant / Gum Nebula H-alpha shell: broken, gossamer shock filaments without hard sphere rings
+          float edgeFade = smoothstep(0.05, 0.48, ndotv);
+          float rimBand = pow(clamp(1.0 - ndotv, 0.0, 1.0), 1.65) * edgeFade;
+          float shellBreakup = smoothstep(0.38, 0.82, f * 0.68 + fine * 0.32);
+          softEnvelope = mix(softEnvelope * 0.26, rimBand * shellBreakup, 0.68);
+          float shockRidge = 1.0 - smoothstep(0.0, 0.20, abs(f - 0.52));
+          filament = clamp(shockRidge * 0.78 + smoothstep(0.60, 0.94, fine) * 0.3, 0.0, 1.0) * shellBreakup;
         } else if (uIsDarkLane > 0.5) {
           // Cold molecular dust filament extinction
-          filament = smoothstep(0.36, 0.85, f * 0.8 + fine * 0.3);
+          filament = smoothstep(0.50, 0.88, f * 0.8 + fine * 0.2);
         }
 
-        vec3 baseCol = mix(uSecondaryColor, uPrimaryColor, clamp(f * 1.15 + 0.15, 0.0, 1.0));
+        vec3 baseCol = mix(uSecondaryColor, uPrimaryColor, clamp(f * 1.15 + 0.1, 0.0, 1.0));
         if (uEnhanced > 0.5) {
           baseCol = mix(baseCol, baseCol * 1.28 + vec3(0.08, 0.06, 0.1), 0.55);
         }
 
-        float alpha = filament * softEnvelope * effOpacity;
+        float alpha = filament * softEnvelope * effOpacity * 0.62;
+        if (alpha <= 0.001) discard;
         if (uIsDarkLane > 0.5) {
           // Dark absorption core with subtle warm sub-mm rim scatter
           vec3 dustCol = mix(vec3(0.025, 0.014, 0.008), baseCol * 0.42, fine * 0.65);
-          gl_FragColor = vec4(dustCol, clamp(alpha * 1.45, 0.0, 0.58));
+          gl_FragColor = vec4(dustCol, clamp(alpha * 1.35, 0.0, 0.44));
         } else {
-          float coreGlow = (uMode > 2.5 && uMode < 3.5) ? (1.15 + 0.45 * pow(ndotv, 2.2)) : 1.0;
-          gl_FragColor = vec4(baseCol * coreGlow, clamp(alpha, 0.0, 0.55));
+          float coreGlow = (uMode > 2.5 && uMode < 3.5) ? (1.05 + 0.32 * pow(ndotv, 2.4)) : 1.0;
+          gl_FragColor = vec4(baseCol * coreGlow, clamp(alpha, 0.0, 0.36));
         }
       }
     `,
@@ -174,9 +185,12 @@ function createGasCloudFilamentPlaneMaterial(
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      varying float vCamDist;
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vCamDist = length(mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -193,11 +207,13 @@ function createGasCloudFilamentPlaneMaterial(
       uniform float uIsDarkLane;
 
       varying vec2 vUv;
+      varying float vCamDist;
 
       ${GLSL_SIMPLEX_NOISE_3D}
 
       void main() {
-        float effOpacity = uOpacity * uProximityFade * uGain * (1.0 + uHover * 0.65);
+        float camFade = smoothstep(14.0, 68.0, vCamDist);
+        float effOpacity = uOpacity * uProximityFade * camFade * uGain * (1.0 + uHover * 0.65);
         if (effOpacity <= 0.0015) discard;
 
         vec2 p2 = (vUv - 0.5) * 2.0;
@@ -205,24 +221,25 @@ function createGasCloudFilamentPlaneMaterial(
         if (r >= 1.0) discard;
 
         float radial = exp(-r * r * 3.1) * smoothstep(1.0, 0.52, r);
+        if (radial * effOpacity < 0.002) discard;
         vec3 np = vec3(p2 * 2.1, uSeed + uTime * 0.006);
         vec3 warp = vec3(
-          fbm3(np + vec3(1.7, 3.2, 0.4)),
-          fbm3(np + vec3(6.1, -1.9, 2.2)),
+          snoise(np + vec3(1.7, 3.2, 0.4)),
+          snoise(np + vec3(6.1, -1.9, 2.2)),
           0.0
-        );
-        float f = fbm3(np * 1.9 + warp * 1.6);
-        float wisps = smoothstep(0.24, 0.84, f);
+        ) * 0.55;
+        float f = clamp(fbm3(np * 1.9 + warp * 1.6) * 0.5 + 0.5, 0.0, 1.0);
+        float wisps = smoothstep(0.32, 0.86, f);
 
-        vec3 col = mix(uSecondaryColor, uPrimaryColor, clamp(f * 1.2 + 0.1, 0.0, 1.0));
+        vec3 col = mix(uSecondaryColor, uPrimaryColor, clamp(f * 1.2 + 0.08, 0.0, 1.0));
         if (uEnhanced > 0.5) col *= 1.25;
 
-        float alpha = radial * wisps * effOpacity * 0.85;
+        float alpha = radial * wisps * effOpacity * 0.78;
         if (uIsDarkLane > 0.5) {
-          gl_FragColor = vec4(mix(vec3(0.02, 0.012, 0.007), col * 0.35, wisps * 0.5), clamp(alpha * 1.4, 0.0, 0.55));
+          gl_FragColor = vec4(mix(vec3(0.02, 0.012, 0.007), col * 0.35, wisps * 0.5), clamp(alpha * 1.35, 0.0, 0.52));
         } else {
           float centerBoost = (uMode > 2.5 && uMode < 3.5) ? exp(-r * r * 10.0) * 0.42 : 0.0;
-          gl_FragColor = vec4(col * (1.0 + centerBoost), clamp(alpha + centerBoost * effOpacity * 0.4, 0.0, 0.52));
+          gl_FragColor = vec4(col * (1.0 + centerBoost), clamp(alpha + centerBoost * effOpacity * 0.36, 0.0, 0.46));
         }
       }
     `,

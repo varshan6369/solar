@@ -52,10 +52,12 @@ function createHeliopauseSheathMaterial(): THREE.ShaderMaterial {
       varying vec3 vNormal;
       varying vec3 vLocalDir;
       varying vec3 vViewDir;
+      varying float vCamDist;
       void main() {
         vLocalDir = normalize(position);
         vNormal = normalize(normalMatrix * normal);
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vCamDist = length(mvPos.xyz);
         vViewDir = normalize(-mvPos.xyz);
         gl_Position = projectionMatrix * mvPos;
       }
@@ -66,9 +68,14 @@ function createHeliopauseSheathMaterial(): THREE.ShaderMaterial {
       varying vec3 vNormal;
       varying vec3 vLocalDir;
       varying vec3 vViewDir;
+      varying float vCamDist;
 
       void main() {
         if (uOpacity <= 0.002) discard;
+
+        // Smoothly dissolve fragments near the camera so crossing the Heliopause wall never clips or flashes
+        float nearFade = smoothstep(32.0, 155.0, vCamDist);
+        if (nearFade <= 0.002) discard;
 
         // Soft Fresnel rim so the Heliopause never forms an opaque sphere wall
         float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
@@ -77,13 +84,13 @@ function createHeliopauseSheathMaterial(): THREE.ShaderMaterial {
         // Interstellar bow nose (+Z in local oriented frame) glows slightly stronger than elongated tail (-Z)
         float bowFocus = smoothstep(-0.75, 0.92, vLocalDir.z);
         float streamlines = 0.72 + 0.28 * sin(acos(clamp(vLocalDir.z, -1.0, 1.0)) * 9.0 - uTime * 0.45);
-        float alpha = (0.14 + 0.86 * fresnel) * (0.34 + 0.66 * bowFocus) * streamlines * uOpacity;
+        float alpha = (0.14 + 0.86 * fresnel) * (0.34 + 0.66 * bowFocus) * streamlines * uOpacity * nearFade;
 
         vec3 noseCol = vec3(0.24, 0.78, 0.98);
         vec3 tailCol = vec3(0.16, 0.56, 0.72);
         vec3 col = mix(tailCol, noseCol, bowFocus);
 
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.34));
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.28));
       }
     `,
     transparent: true,

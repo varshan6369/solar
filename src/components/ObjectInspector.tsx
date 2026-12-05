@@ -2,12 +2,21 @@ import React from 'react';
 import { AlertTriangle, ExternalLink, Navigation, X } from 'lucide-react';
 import { formatLookbackTime, PC_TO_LY } from '../astronomy/coords';
 import { STELLAR_CATALOG_BY_ID } from '../astronomy/stellarCatalog';
+import {
+  formatEffectiveTemp,
+  getStellarPhysics,
+} from '../astronomy/stellarPhysicsConfig';
+import { getAssetsForTarget } from '../astronomy/assetManifest';
+import { NeighborhoodControlsState } from '../three/stellarModels';
 
 interface ObjectInspectorProps {
   stellarId: string;
   selectedLocalBodyId: string | null;
   unitMode: 'ly' | 'pc';
   binaryExaggerated: boolean;
+  controls: NeighborhoodControlsState;
+  onChangeControls: (patch: Partial<NeighborhoodControlsState>) => void;
+  onOpenCredits?: () => void;
   onSelectLocalBody: (localBodyId: string | null) => void;
   onFlyTo: () => void;
   onClose: () => void;
@@ -18,12 +27,20 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
   selectedLocalBodyId,
   unitMode,
   binaryExaggerated,
+  controls,
+  onChangeControls,
+  onOpenCredits,
   onSelectLocalBody,
   onFlyTo,
   onClose,
 }) => {
   const entry = STELLAR_CATALOG_BY_ID[stellarId];
   if (!entry) return null;
+  const phys = getStellarPhysics(stellarId);
+  const targetAssets = getAssetsForTarget(stellarId);
+  const isTrueRatio =
+    controls.scaleMode === 'true-ratio' ||
+    (controls.scaleMode === 'auto' && stellarId !== 'sol');
 
   const formatDistWithUnc = () => {
     if (entry.distanceLy === 0) return `0.00 ${unitMode} (Origin)`;
@@ -119,9 +136,122 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
           </div>
         )}
 
-        {entry.falseColorLabel && (
+        {entry.falseColorLabel && stellarId !== 'wise-0855' && (
           <div className="px-2.5 py-1.5 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 text-[11px] font-mono text-fuchsia-200">
             {entry.falseColorLabel}
+          </div>
+        )}
+
+        {/* WISE 0855-0714 Dual Mode Switcher */}
+        {stellarId === 'wise-0855' && (
+          <div
+            data-testid="wise-dual-mode-panel"
+            className="p-2.5 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 space-y-2"
+          >
+            <div className="text-[10px] font-mono uppercase tracking-wider text-fuchsia-200 font-semibold">
+              {controls.wiseViewMode === 'infrared'
+                ? 'Active: Infrared false-color (JWST view)'
+                : 'Active: Visible (no thermal emission)'}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => onChangeControls({ wiseViewMode: 'infrared' })}
+                className={`px-2 py-1 rounded border text-[10px] font-mono transition-colors ${
+                  controls.wiseViewMode === 'infrared'
+                    ? 'bg-fuchsia-500/30 border-fuchsia-300 text-white'
+                    : 'bg-[#070B14] border-slate-700 text-slate-300 hover:text-white'
+                }`}
+              >
+                Infrared (JWST)
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeControls({ wiseViewMode: 'visible' })}
+                className={`px-2 py-1 rounded border text-[10px] font-mono transition-colors ${
+                  controls.wiseViewMode === 'visible'
+                    ? 'bg-slate-700 border-slate-300 text-white'
+                    : 'bg-[#070B14] border-slate-700 text-slate-300 hover:text-white'
+                }`}
+              >
+                Visible
+              </button>
+            </div>
+            <p className="text-[10px] text-fuchsia-100/80 leading-relaxed">
+              At 276 ± 9 K (water-ice clouds), WISE 0855 emits zero visible thermal light. Visible mode shows a near-black plum sphere (never blackbody-shaded).
+            </p>
+          </div>
+        )}
+
+        {/* Pulsar Real-Period Slow Motion Control */}
+        {phys?.spinPeriodMs && (
+          <div
+            data-testid="pulsar-slowmo-panel"
+            className="p-2.5 rounded-lg border border-sky-500/40 bg-sky-500/10 space-y-1.5"
+          >
+            <div className="flex items-center justify-between text-[10px] font-mono text-sky-200">
+              <span className="uppercase tracking-wider font-semibold">
+                ×{controls.pulsarSlowdown} slow motion
+              </span>
+              <span className="tabular-nums text-sky-100">
+                P = {phys.spinPeriodMs} ms ({(1000 / phys.spinPeriodMs).toFixed(1)} Hz)
+              </span>
+            </div>
+            <input
+              type="range"
+              min={15}
+              max={160}
+              step={5}
+              value={controls.pulsarSlowdown}
+              onChange={(e) => onChangeControls({ pulsarSlowdown: Number(e.target.value) })}
+              className="w-full celestial-slider"
+              aria-label="Pulsar slow motion factor"
+            />
+            <p className="text-[10px] text-sky-100/80">
+              Visual rotation: {((phys.spinPeriodMs / 1000) * controls.pulsarSlowdown).toFixed(2)} s/rev
+              {phys.jetSpeedC ? ` · Relativistic jets ~${phys.jetSpeedC}c` : ' · Radio-quiet gamma beams only'}
+            </p>
+          </div>
+        )}
+
+        {/* Measured Shader Physics & Active Scale Mode Summary */}
+        {phys && (
+          <div className="p-2.5 rounded-lg border border-slate-800 bg-[#0B1220] space-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+              <span>SHADER PHYSICS</span>
+              <span className="text-sky-300">
+                {isTrueRatio ? 'True Ratios' : 'Compressed Scale'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 font-mono text-[10px]">
+              <div>
+                <span className="text-slate-400 block">T_eff</span>
+                <span className="text-slate-100">{formatEffectiveTemp(phys)}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Radius</span>
+                <span className="text-slate-100">{phys.radiusDisplay}</span>
+              </div>
+            </div>
+            <p className="text-[10px] text-slate-300 leading-relaxed">{phys.behaviorNote}</p>
+            {targetAssets.length > 0 && (
+              <div className="pt-1 border-t border-slate-800/80 flex items-center justify-between text-[10px] font-mono">
+                <span className="text-slate-400 truncate">
+                  {targetAssets.filter((a) => a.manualDownload).length > 0
+                    ? `${targetAssets.filter((a) => a.manualDownload).length} local asset hook(s) ready`
+                    : `${targetAssets.length} observational reference(s)`}
+                </span>
+                {onOpenCredits && (
+                  <button
+                    type="button"
+                    onClick={onOpenCredits}
+                    className="text-emerald-300 hover:text-emerald-200 underline shrink-0"
+                  >
+                    Credits
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 

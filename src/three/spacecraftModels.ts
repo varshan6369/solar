@@ -308,13 +308,13 @@ export function buildAllSpacecraftAssemblies(): Record<SpacecraftId, SpacecraftA
     orbitRadius?: number;
     hitRadius: number;
   }> = [
-    { id: 'iss', model: buildIssGroup(), scale: 1.0, glbUrl: '/models/iss.glb', glbNormalizedRadius: 0.28, orbitRadius: 1.18, hitRadius: 0.48 },
-    { id: 'jwst', model: buildJwstGroup(), scale: 1.15, glbUrl: '/models/jwst.glb', glbNormalizedRadius: 0.26, hitRadius: 0.55 },
-    { id: 'juno', model: buildJunoGroup(), scale: 1.35, glbUrl: '/models/juno.glb', glbNormalizedRadius: 0.28, orbitRadius: 2.8, hitRadius: 0.65 },
-    { id: 'voyager1', model: buildVoyagerGroup(), scale: 3.2, glbUrl: '/models/voyager1.glb', glbNormalizedRadius: 0.34, hitRadius: 2.2 },
+    { id: 'iss', model: buildIssGroup(), scale: 1.0, glbUrl: '/models/iss.glb', glbNormalizedRadius: 0.34, orbitRadius: 1.18, hitRadius: 0.48 },
+    { id: 'jwst', model: buildJwstGroup(), scale: 1.15, glbUrl: '/models/jwst.glb', glbNormalizedRadius: 0.32, hitRadius: 0.55 },
+    { id: 'juno', model: buildJunoGroup(), scale: 1.35, glbUrl: '/models/juno.glb', glbNormalizedRadius: 0.36, orbitRadius: 2.8, hitRadius: 0.65 },
+    { id: 'voyager1', model: buildVoyagerGroup(), scale: 3.2, glbUrl: '/models/voyager1.glb', glbNormalizedRadius: 0.42, hitRadius: 2.2 },
   ];
 
-  specs.forEach(({ id, model, scale, glbUrl, glbNormalizedRadius, orbitRadius, hitRadius }) => {
+  specs.forEach(({ id, model, scale, glbUrl, glbNormalizedRadius, orbitRadius, hitRadius }, idx) => {
     const spec = SPACECRAFT_BY_ID[id];
     const root = new THREE.Group();
     root.name = `spacecraft:${id}`;
@@ -322,13 +322,21 @@ export function buildAllSpacecraftAssemblies(): Record<SpacecraftId, SpacecraftA
     model.scale.setScalar(scale);
     root.add(model);
 
-    // Asynchronously upgrade to real NASA 3D Resources GLB (Draco/KTX2 supported) if available
-    loadNormalizedGltfScene(glbUrl).then((glbGroup) => {
-      if (!glbGroup) return;
-      disposeGroupChildren(model);
-      glbGroup.scale.setScalar(glbNormalizedRadius);
-      model.add(glbGroup);
-    });
+    // Stagger heavy NASA GLB upgrades (smallest first or spaced out) so hosted startup stays responsive
+    // while procedural spacecraft models remain immediately visible.
+    const staggerMs = id === 'juno' ? 800 : id === 'iss' ? 1600 : id === 'voyager1' ? 2800 : 3800 + idx * 200;
+    window.setTimeout(() => {
+      loadNormalizedGltfScene(glbUrl)
+        .then((glbGroup) => {
+          if (!glbGroup) return;
+          disposeGroupChildren(model);
+          glbGroup.scale.setScalar(glbNormalizedRadius);
+          model.add(glbGroup);
+        })
+        .catch(() => {
+          // Keep procedural spacecraft assembly visible if GLB decode fails
+        });
+    }, staggerMs);
 
     let orbitRing: THREE.LineLoop | undefined;
     if (orbitRadius) {

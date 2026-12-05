@@ -10,6 +10,7 @@ import {
 } from '../astronomy/stellarCatalog';
 import { GLSL_SIMPLEX_NOISE_3D, GLSL_VORONOI_3D } from './glslNoise';
 import {
+  applySolarTextureResolution,
   createFresnelHaloMaterial,
   createSolarPhotosphereMaterial,
 } from './celestialModels';
@@ -19,6 +20,49 @@ import {
   SOLAR_BRIDGE_FADE_START,
   SOLAR_TO_NB_SCALE,
 } from './solarSkyBridge';
+import {
+  computeTrueRatioRadiusMultiplier,
+  STELLAR_PHYSICS_CONFIG,
+} from '../astronomy/stellarPhysicsConfig';
+import {
+  createBetelgeuseGiantCellMaterial,
+  createBlackbodyConvectiveStarMaterial,
+  createCoolWhiteDwarfMaterial,
+  createHotBlackbodyStarMaterial,
+  createLuhman16BMaterial,
+  createNeutronThermalMaterial,
+  createPwnTailBillboardMaterial,
+  createVegaOblateMaterial,
+  createWise0855DualModeMaterial,
+} from './stellarShaders';
+import {
+  loadFirstAvailableTexture,
+  loadNormalizedGltfScene,
+} from './repoAssets';
+
+function disposeObject3DResources(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry?.dispose();
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) {
+      if (!m) continue;
+      const std = m as THREE.MeshStandardMaterial;
+      std.map?.dispose();
+      std.normalMap?.dispose();
+      std.roughnessMap?.dispose();
+      std.metalnessMap?.dispose();
+      std.emissiveMap?.dispose();
+      std.bumpMap?.dispose();
+      m.dispose();
+    }
+  });
+}
+
+export type StellarScaleMode = 'auto' | 'compressed' | 'true-ratio';
+export type WiseViewMode = 'infrared' | 'visible';
+export type TextureResolutionMode = '2k' | '8k';
 
 export interface NeighborhoodControlsState {
   starGain: number;
@@ -38,6 +82,14 @@ export interface NeighborhoodControlsState {
   showGasClouds: boolean;
   unitMode: 'ly' | 'pc';
   quality: 'high' | 'balanced';
+  /** Default 2K SDO texture with optional lazy-loaded 8K upgrade */
+  textureResolution: TextureResolutionMode;
+  /** WISE 0855-0714 dual mode: default JWST false-color IR vs near-black plum Visible */
+  wiseViewMode: WiseViewMode;
+  /** Overview uses compressed/log radii; focused star switches to true ratios in 'auto' */
+  scaleMode: StellarScaleMode;
+  /** Pulsar spin slowdown divisor (e.g. 40 => Vela 89ms rotates at 3.56s/rev) */
+  pulsarSlowdown: number;
 }
 
 export const DEFAULT_NEIGHBORHOOD_CONTROLS: NeighborhoodControlsState = {
@@ -58,6 +110,10 @@ export const DEFAULT_NEIGHBORHOOD_CONTROLS: NeighborhoodControlsState = {
   showGasClouds: true,
   unitMode: 'ly',
   quality: 'high',
+  textureResolution: '2k',
+  wiseViewMode: 'infrared',
+  scaleMode: 'auto',
+  pulsarSlowdown: 40,
 };
 
 export interface StellarModelCallbacks {
@@ -838,6 +894,7 @@ export function buildStellarNeighborhoodAssemblies(
       opacity: baseOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      fog: false,
     });
     const sprite = new THREE.Sprite(mat);
     disposablesList.push(mat);
@@ -872,7 +929,7 @@ export function buildStellarNeighborhoodAssemblies(
     else if (entry.category === 'neutron') baseVisualRadius = 0.11;
     else if (entry.category === 'dwarf') baseVisualRadius = 0.12;
 
-    const hitRadius = Math.max(0.95, baseVisualRadius * 4.5);
+    const hitRadius = Math.max(0.24, baseVisualRadius * 1.9);
     const hitGeo = new THREE.SphereGeometry(hitRadius, 14, 10);
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
     const hitProxy = new THREE.Mesh(hitGeo, hitMat);
@@ -948,9 +1005,28 @@ export function buildStellarNeighborhoodAssemblies(
     ) => void;
 
     const sig: StellarSignatureKey = entry.signatureKey;
+    const phys = STELLAR_PHYSICS_CONFIG[entry.id];
+    const trueRatioMultTarget = computeTrueRatioRadiusMultiplier(entry.id, baseVisualRadius);
+    let currentScaleMult = 1.0;
+    let isDisposed = false;
+    const loadedExternalObjects: THREE.Object3D[] = [];
+
+    const getDynamicRadius = (
+      controls: NeighborhoodControlsState,
+      isSelected: boolean,
+      rawDt: number
+    ): number => {
+      const wantTrue =
+        controls.scaleMode === 'true-ratio' ||
+        (controls.scaleMode === 'auto' && isSelected);
+      const targetMult = wantTrue ? trueRatioMultTarget : 1.0;
+      currentScaleMult = THREE.MathUtils.damp(currentScaleMult, targetMult, 6, rawDt);
+      return baseVisualRadius * currentScaleMult * controls.starSize;
+    };
 
     if (sig === 'sol-granulation') {
       const photMat = createSolarPhotosphereMaterial();
+      let appliedSolTexRes: TextureResolutionMode = '2k';
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, photMat);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
@@ -978,6 +1054,10 @@ export function buildStellarNeighborhoodAssemblies(
       primaryMesh.renderOrder = 1;
 
       updateBody = (_dtSim, rawDt, ambientTime, camPos, controls, isSelected, isHovered) => {
+        if (controls.textureResolution !== appliedSolTexRes) {
+          appliedSolTexRes = controls.textureResolution;
+          applySolarTextureResolution(photMat, appliedSolTexRes);
+        }
         const camDist = camPos.length();
         const solOrbAlpha = THREE.MathUtils.smoothstep(camDist, solFadeMinLy, solFadeMaxLy);
         primaryGroup.visible = solOrbAlpha > 0.01;
@@ -1011,7 +1091,14 @@ export function buildStellarNeighborhoodAssemblies(
         primaryGroup.rotation.y = ambientTime * 0.18;
       };
     } else if (sig === 'proxima-flare-hz') {
-      const mat = createConvectiveFlareMaterial(entry.trueColorHex, entry.enhancedColorHex);
+      const mat = createBlackbodyConvectiveStarMaterial({
+        teffK: phys?.teffK ?? 3040,
+        limbU: phys?.limbDarkeningU ?? 0.68,
+        hdrIntensity: phys?.hdrIntensity ?? 1.24,
+        enhancedHex: entry.enhancedColorHex,
+        noiseScale: 8.5,
+        spotCoverage: 0.42,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, mat);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
@@ -1151,12 +1238,20 @@ export function buildStellarNeighborhoodAssemblies(
           pb.pAnchor.position.set(x, 0, z);
           pb.pMat.uniforms.uStarDir.value.set(-x, 0, -z).normalize();
         }
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
-        flareArcMesh.scale.setScalar(baseVisualRadius * controls.starSize);
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
+        primaryMesh.scale.setScalar(dynR);
+        flareArcMesh.scale.setScalar(dynR);
         primaryGroup.rotation.y += rawDt * 0.14;
       };
     } else if (sig === 'barnard-proper-motion') {
-      const mat = createCoolPhotosphereMaterial(entry.trueColorHex, entry.enhancedColorHex, 8.2, 0.15);
+      const mat = createBlackbodyConvectiveStarMaterial({
+        teffK: phys?.teffK ?? 3150,
+        limbU: phys?.limbDarkeningU ?? 0.66,
+        hdrIntensity: phys?.hdrIntensity ?? 1.18,
+        enhancedHex: entry.enhancedColorHex,
+        noiseScale: 8.2,
+        spotCoverage: 0.14,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, mat);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
@@ -1232,8 +1327,9 @@ export function buildStellarNeighborhoodAssemblies(
         mat.uniforms.uTime.value = ambientTime;
         mat.uniforms.uGain.value = controls.starGain;
         mat.uniforms.uEnhanced.value = controls.enhancedColor ? 1.0 : 0.0;
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
-        glow.sprite.scale.setScalar(baseVisualRadius * 4.5 * farGlowBoost * controls.starSize);
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
+        primaryMesh.scale.setScalar(dynR);
+        glow.sprite.scale.setScalar(dynR * 4.5 * farGlowBoost);
         glow.mat.opacity = THREE.MathUtils.clamp(0.42 * controls.starGain, 0.1, 0.82);
         primaryGroup.rotation.y += rawDt * 0.12;
 
@@ -1250,7 +1346,12 @@ export function buildStellarNeighborhoodAssemblies(
         }
       };
     } else if (sig === 'sirius-binary-diffraction') {
-      const matA = createHotStarPhotosphereMaterial(entry.trueColorHex, entry.enhancedColorHex, 1.72);
+      const matA = createHotBlackbodyStarMaterial({
+        teffK: phys?.teffK ?? 9940,
+        limbU: phys?.limbDarkeningU ?? 0.45,
+        hdrIntensity: phys?.hdrIntensity ?? 1.72,
+        enhancedHex: entry.enhancedColorHex,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, matA);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
@@ -1265,11 +1366,16 @@ export function buildStellarNeighborhoodAssemblies(
       const spikePlane = new THREE.Mesh(spikeGeo, spikeMat);
       primaryGroup.add(spikePlane);
 
-      // Sirius B (DA2 25,200 K white dwarf companion on 50.13-yr orbit, <= 0.45 ly apastron)
+      // Sirius B (DA2 ~25,000 K Earth-sized white dwarf companion, 0.0084 R☉, intense bloom, ~50 yr orbit)
       const compSpec = entry.companion!;
-      const matB = createHotStarPhotosphereMaterial(compSpec.colorHex, '#67E8F9', 1.48);
+      const matB = createHotBlackbodyStarMaterial({
+        teffK: phys?.companionTeffK ?? 25000,
+        limbU: 0.42,
+        hdrIntensity: phys?.companionHdrIntensity ?? 2.85,
+        enhancedHex: '#67E8F9',
+      });
       const siriusBMesh = new THREE.Mesh(sharedSphereGeometry, matB);
-      const siriusBRadius = 0.048;
+      const siriusBRadius = 0.044;
       siriusBMesh.scale.setScalar(siriusBRadius);
       root.add(siriusBMesh);
 
@@ -1311,14 +1417,28 @@ export function buildStellarNeighborhoodAssemblies(
         matB.uniforms.uGain.value = controls.starGain;
         matB.uniforms.uEnhanced.value = controls.enhancedColor ? 1.0 : 0.0;
 
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
-        glowA.sprite.scale.setScalar(baseVisualRadius * 4.8 * farGlowBoost * controls.starSize);
+        const dynRA = getDynamicRadius(controls, isSelected, rawDt);
+        const wantTrueB =
+          controls.scaleMode === 'true-ratio' ||
+          (controls.scaleMode === 'auto' && isSelected);
+        // Sirius B is Earth-sized (0.0084 R☉ vs 1.711 R☉): tiny pinpoint sphere + strong HDR bloom in true-ratio mode
+        const dynRB = (wantTrueB ? 0.015 : siriusBRadius) * controls.starSize;
+        primaryMesh.scale.setScalar(dynRA);
+        glowA.sprite.scale.setScalar(dynRA * 4.8 * farGlowBoost);
         glowA.mat.opacity = THREE.MathUtils.clamp(0.62 * controls.starGain, 0.2, 0.92);
         siriusBMesh.visible = clusterGain > 0.02;
         glowB.sprite.visible = clusterGain > 0.02;
-        siriusBMesh.scale.setScalar(siriusBRadius * controls.starSize * Math.max(0.01, clusterGain));
-        glowB.sprite.scale.setScalar(siriusBRadius * 4.4 * controls.starSize * Math.max(0.01, clusterGain));
-        glowB.mat.opacity = THREE.MathUtils.clamp(0.56 * controls.starGain * clusterGain, 0, 0.9);
+        siriusBMesh.scale.setScalar(dynRB * Math.max(0.01, clusterGain));
+        glowB.sprite.scale.setScalar(
+          (wantTrueB ? siriusBRadius * 6.2 : siriusBRadius * 4.4) *
+            controls.starSize *
+            Math.max(0.01, clusterGain)
+        );
+        glowB.mat.opacity = THREE.MathUtils.clamp(
+          (wantTrueB ? 0.85 : 0.62) * controls.starGain * clusterGain,
+          0,
+          0.96
+        );
 
         spikeMat.uniforms.uTime.value = ambientTime;
         spikeMat.uniforms.uIntensity.value = 0.88 * controls.starGain;
@@ -1352,19 +1472,33 @@ export function buildStellarNeighborhoodAssemblies(
         siriusBAnchor.position.set(bx, 0, bz);
       };
     } else if (sig === 'vega-oblate-gravity-darkening') {
-      const mat = createVegaGravityDarkeningMaterial();
+      // CHARA/MIRC (Monnier 2012): R_pole = 2.418 R☉, R_eq = 2.726 R☉ (ratio 0.8870),
+      // Teff pole 10,070 K -> eq 8,910 K, T ∝ g^0.231, pole tilted ~6° toward viewer, P_rot = 0.71 d
+      const vegaOblateRatio =
+        (phys?.radiusPoleSolar ?? 2.418) / (phys?.radiusEqSolar ?? 2.726);
+      const mat = createVegaOblateMaterial({
+        teffPoleK: phys?.teffPoleK ?? 10070,
+        teffEqK: phys?.teffEqK ?? 8910,
+        beta: phys?.gravityDarkeningBeta ?? 0.231,
+        limbU: phys?.limbDarkeningU ?? 0.44,
+        hdrIntensity: phys?.hdrIntensity ?? 1.66,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, mat);
-      // Oblate fast rotator (~16.2% polar flattening)
-      primaryMesh.scale.set(baseVisualRadius, baseVisualRadius * 0.838, baseVisualRadius);
+      primaryMesh.scale.set(
+        baseVisualRadius,
+        baseVisualRadius * vegaOblateRatio,
+        baseVisualRadius
+      );
       primaryGroup.add(primaryMesh);
 
       const glow = createCoronaSprite('#BAE6FD', 0.54, disposables);
       glow.sprite.scale.setScalar(baseVisualRadius * 4.6);
       primaryGroup.add(glow.sprite);
 
-      // Orient Vega's spin pole nearly toward Sol (origin)
+      // Orient Vega's spin pole tilted ~6° toward Sol (viewer)
       const dirToSol = new THREE.Vector3(-entry.positionLy.x, -entry.positionLy.y, -entry.positionLy.z).normalize();
       primaryGroup.quaternion.setFromUnitVectors(scratchUp, dirToSol);
+      primaryGroup.rotateX(THREE.MathUtils.degToRad(phys?.polarTiltDeg ?? 6.0));
 
       // Compact icy circumstellar debris disk in Vega's equatorial plane (<= 0.46 ly)
       const diskGeo = new THREE.RingGeometry(0.24, 0.46, 72, 2);
@@ -1428,16 +1562,15 @@ export function buildStellarNeighborhoodAssemblies(
         diskMesh.visible = clusterGain > 0.02;
         debrisPts.visible = clusterGain > 0.02;
 
-        primaryMesh.scale.set(
-          baseVisualRadius * controls.starSize,
-          baseVisualRadius * 0.838 * controls.starSize,
-          baseVisualRadius * controls.starSize
-        );
-        glow.sprite.scale.setScalar(baseVisualRadius * 4.6 * farGlowBoost * controls.starSize);
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
+        primaryMesh.scale.set(dynR, dynR * vegaOblateRatio, dynR);
+        glow.sprite.scale.setScalar(dynR * 4.6 * farGlowBoost);
         glow.mat.opacity = THREE.MathUtils.clamp(0.54 * controls.starGain, 0.16, 0.88);
         diskMesh.scale.setScalar(controls.starSize);
         debrisPts.scale.setScalar(controls.starSize);
-        primaryMesh.rotation.y += rawDt * 1.15;
+        // P_rot = 0.71 d mapped cleanly to accelerated visual spin
+        const vegaSpinRate = (1.0 / (phys?.rotationPeriodDays ?? 0.71)) * 0.85 * (0.4 + controls.timeScale * 0.6);
+        primaryMesh.rotation.y += rawDt * vegaSpinRate;
 
         if (debrisPts.visible) {
           const rateScale = rawDt * (0.28 + controls.timeScale * 0.24);
@@ -1453,7 +1586,14 @@ export function buildStellarNeighborhoodAssemblies(
         }
       };
     } else if (sig === 'trappist-1-transiting-system') {
-      const mat = createCoolPhotosphereMaterial(entry.trueColorHex, entry.enhancedColorHex, 9.5, 0.25);
+      const mat = createBlackbodyConvectiveStarMaterial({
+        teffK: phys?.teffK ?? 2566,
+        limbU: phys?.limbDarkeningU ?? 0.72,
+        hdrIntensity: phys?.hdrIntensity ?? 1.16,
+        enhancedHex: entry.enhancedColorHex,
+        noiseScale: 9.5,
+        spotCoverage: 0.28,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, mat);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
@@ -1461,6 +1601,21 @@ export function buildStellarNeighborhoodAssemblies(
       const glow = createCoronaSprite('#F97316', 0.42, disposables);
       glow.sprite.scale.setScalar(baseVisualRadius * 4.4);
       primaryGroup.add(glow.sprite);
+
+      // Optional manual-download Sketchfab CC BY GLB (/public/assets/models/trappist1_system.glb)
+      let optionalTrapGlb: THREE.Group | null = null;
+      loadNormalizedGltfScene('/assets/models/trappist1_system.glb').then((scene) => {
+        if (!scene) return;
+        if (isDisposed) {
+          disposeObject3DResources(scene);
+          return;
+        }
+        scene.scale.setScalar(0.42);
+        scene.visible = false;
+        root.add(scene);
+        loadedExternalObjects.push(scene);
+        optionalTrapGlb = scene;
+      });
 
       const planetsGroup = new THREE.Group();
       // Tilt edge-on toward Sol so transits across the stellar disk are visually clear
@@ -1510,14 +1665,20 @@ export function buildStellarNeighborhoodAssemblies(
         const proxBloom = 1.0 - THREE.MathUtils.smoothstep(camDist, 1.8, 3.2);
         const clusterGain = isSelected ? 1.0 : isHovered ? Math.max(proxBloom, 0.72) : proxBloom;
 
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
         mat.uniforms.uTime.value = ambientTime;
         mat.uniforms.uGain.value = controls.starGain;
         mat.uniforms.uEnhanced.value = controls.enhancedColor ? 1.0 : 0.0;
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
-        glow.sprite.scale.setScalar(baseVisualRadius * 4.4 * farGlowBoost * controls.starSize);
+        primaryMesh.scale.setScalar(dynR);
+        glow.sprite.scale.setScalar(dynR * 4.4 * farGlowBoost);
         glow.mat.opacity = THREE.MathUtils.clamp(0.42 * controls.starGain, 0.12, 0.82);
         primaryGroup.rotation.y += rawDt * 0.22;
 
+        if (optionalTrapGlb) {
+          optionalTrapGlb.visible = clusterGain > 0.15;
+          optionalTrapGlb.scale.setScalar(0.46 * controls.starSize * clusterGain);
+          optionalTrapGlb.rotation.y += rawDt * 0.08 * controls.timeScale;
+        }
         planetsGroup.visible = clusterGain > 0.015;
         for (const tp of tPlanets) {
           if (dtSim > 0) {
@@ -1536,7 +1697,12 @@ export function buildStellarNeighborhoodAssemblies(
         }
       };
     } else if (sig === 'betelgeuse-convective-dimming') {
-      const mat = createBetelgeuseSupergiantMaterial();
+      // ALMA potw1726a / potw2634a morphology: ~3,600 K, 764 R☉, 2-3 giant convection cells
+      const mat = createBetelgeuseGiantCellMaterial({
+        teffK: phys?.teffK ?? 3600,
+        limbU: phys?.limbDarkeningU ?? 0.78,
+        hdrIntensity: phys?.hdrIntensity ?? 1.38,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, mat);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
@@ -1549,6 +1715,20 @@ export function buildStellarNeighborhoodAssemblies(
       const glow = createCoronaSprite('#FB923C', 0.58, disposables);
       glow.sprite.scale.setScalar(baseVisualRadius * 4.8);
       primaryGroup.add(glow.sprite);
+
+      // Optional manual-download Sketchfab CC BY GLB (/public/assets/models/betelgeuse_artistic.glb)
+      let optionalBetelGlb: THREE.Group | null = null;
+      loadNormalizedGltfScene('/assets/models/betelgeuse_artistic.glb').then((scene) => {
+        if (!scene) return;
+        if (isDisposed) {
+          disposeObject3DResources(scene);
+          return;
+        }
+        primaryGroup.add(scene);
+        loadedExternalObjects.push(scene);
+        optionalBetelGlb = scene;
+        primaryMesh.visible = false;
+      });
 
       // 220 outflowing silicate/circumstellar mass-loss plume dust particles
       const plumeCount = 220;
@@ -1594,7 +1774,7 @@ export function buildStellarNeighborhoodAssemblies(
 
       disposables.push(mat, haloMat, plumeGeo, plumeMat);
 
-      updateBody = (_dtSim, rawDt, ambientTime, camPos, controls) => {
+      updateBody = (_dtSim, rawDt, ambientTime, camPos, controls, isSelected) => {
         const camDist = scratchCamLocal.copy(camPos).sub(root.position).length();
         const farGlowBoost = 1.0 + THREE.MathUtils.smoothstep(camDist, 12, 220) * 1.65;
         const pulse = Math.sin(ambientTime * 0.72);
@@ -1625,18 +1805,28 @@ export function buildStellarNeighborhoodAssemblies(
         }
         plumePosAttr.needsUpdate = true;
 
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
-        haloMesh.scale.setScalar(baseVisualRadius * 1.24 * controls.starSize);
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
+        primaryMesh.scale.setScalar(dynR);
+        if (optionalBetelGlb) {
+          optionalBetelGlb.scale.setScalar(dynR * 1.05);
+        }
+        haloMesh.scale.setScalar(dynR * 1.26);
+        glow.sprite.scale.setScalar(dynR * (4.8 + pulse * 0.22) * farGlowBoost);
         primaryGroup.rotation.y += rawDt * 0.06;
       };
     } else if (sig === 'van-maanen-metal-accretion') {
-      const mat = createMetalWhiteDwarfMaterial();
+      // Featureless cool DZ8 white dwarf (~6,000 K, ~0.011 R☉): tiny sphere + intense bloom in true-ratio mode
+      const mat = createCoolWhiteDwarfMaterial({
+        teffK: phys?.teffK ?? 6000,
+        limbU: phys?.limbDarkeningU ?? 0.56,
+        hdrIntensity: phys?.hdrIntensity ?? 2.35,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, mat);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
 
-      const glow = createCoronaSprite('#93C5FD', 0.44, disposables);
-      glow.sprite.scale.setScalar(baseVisualRadius * 4.6);
+      const glow = createCoronaSprite('#E0F2FE', 0.56, disposables);
+      glow.sprite.scale.setScalar(baseVisualRadius * 5.2);
       primaryGroup.add(glow.sprite);
 
       // Compact spiraling rocky debris accretion stream particles (<= 0.46 ly)
@@ -1684,9 +1874,19 @@ export function buildStellarNeighborhoodAssemblies(
         mat.uniforms.uTime.value = ambientTime;
         mat.uniforms.uGain.value = controls.starGain;
         mat.uniforms.uEnhanced.value = controls.enhancedColor ? 1.0 : 0.0;
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
-        glow.sprite.scale.setScalar(baseVisualRadius * 4.6 * farGlowBoost * controls.starSize);
-        glow.mat.opacity = THREE.MathUtils.clamp(0.44 * controls.starGain, 0.12, 0.85);
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
+        const wantTrueWd =
+          controls.scaleMode === 'true-ratio' ||
+          (controls.scaleMode === 'auto' && isSelected);
+        primaryMesh.scale.setScalar(dynR);
+        glow.sprite.scale.setScalar(
+          (wantTrueWd ? baseVisualRadius * 5.8 : dynR * 4.8) * farGlowBoost * controls.starSize
+        );
+        glow.mat.opacity = THREE.MathUtils.clamp(
+          (wantTrueWd ? 0.78 : 0.48) * controls.starGain,
+          0.14,
+          0.95
+        );
         primaryGroup.rotation.y += rawDt * 0.32;
 
         streamPts.visible = clusterGain > 0.02;
@@ -1707,7 +1907,15 @@ export function buildStellarNeighborhoodAssemblies(
         }
       };
     } else if (sig === 'luhman-16-weather-bands') {
-      const matA = createCoolPhotosphereMaterial(entry.trueColorHex, entry.enhancedColorHex, 7.5, 0.62);
+      // Luhman 16A (~1,350 K, ~1 R_Jup) + Luhman 16B (~1,210 K, ~1 R_Jup, VLT Doppler map)
+      const matA = createBlackbodyConvectiveStarMaterial({
+        teffK: phys?.teffK ?? 1350,
+        limbU: phys?.limbDarkeningU ?? 0.54,
+        hdrIntensity: phys?.hdrIntensity ?? 0.96,
+        enhancedHex: entry.enhancedColorHex,
+        noiseScale: 7.2,
+        spotCoverage: 0.58,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, matA);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
@@ -1717,10 +1925,28 @@ export function buildStellarNeighborhoodAssemblies(
       primaryGroup.add(glowA.sprite);
 
       const compSpec = entry.companion!;
-      const matB = createBrownDwarfStormMaterial();
+      const matB = createLuhman16BMaterial({
+        teffK: phys?.companionTeffK ?? 1210,
+        limbU: phys?.limbDarkeningU ?? 0.54,
+        hdrIntensity: phys?.companionHdrIntensity ?? 0.92,
+      });
       const meshB = new THREE.Mesh(sharedSphereGeometry, matB);
-      meshB.scale.setScalar(baseVisualRadius * 0.92);
+      meshB.scale.setScalar(baseVisualRadius * 0.96);
       root.add(meshB);
+
+      // Lazy-load real VLT/CRIRES Doppler weather map (I. Crossfield / MPIA, ESO eso1404)
+      loadFirstAvailableTexture(
+        ['/assets/textures/luhman16b_map.jpg', '/assets/textures/luhman16b_map.png'],
+        { srgb: true, wrapS: THREE.RepeatWrapping, tryKtx2: false }
+      ).then((tex) => {
+        if (!tex) return;
+        if (isDisposed) {
+          tex.dispose();
+          return;
+        }
+        matB.uniforms.uWeatherMap.value = tex;
+        matB.uniforms.uHasWeatherMap.value = 1.0;
+      });
 
       const glowB = createCoronaSprite('#FDBA74', 0.32, disposables);
       glowB.sprite.scale.setScalar(baseVisualRadius * 3.8);
@@ -1760,12 +1986,13 @@ export function buildStellarNeighborhoodAssemblies(
         matB.uniforms.uGain.value = controls.starGain;
         matB.uniforms.uEnhanced.value = controls.enhancedColor ? 1.0 : 0.0;
 
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
-        glowA.sprite.scale.setScalar(baseVisualRadius * 4.2 * farGlowBoost * controls.starSize);
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
+        primaryMesh.scale.setScalar(dynR);
+        glowA.sprite.scale.setScalar(dynR * 4.2 * farGlowBoost);
         meshB.visible = clusterGain > 0.02;
         glowB.sprite.visible = clusterGain > 0.02;
-        meshB.scale.setScalar(baseVisualRadius * 0.92 * controls.starSize * Math.max(0.01, clusterGain));
-        glowB.sprite.scale.setScalar(baseVisualRadius * 3.8 * controls.starSize * Math.max(0.01, clusterGain));
+        meshB.scale.setScalar(dynR * 0.98 * Math.max(0.01, clusterGain));
+        glowB.sprite.scale.setScalar(dynR * 3.8 * Math.max(0.01, clusterGain));
         glowB.mat.opacity = THREE.MathUtils.clamp(0.32 * controls.starGain * clusterGain, 0, 0.72);
 
         const targetSep = controls.binaryExaggerated ? compSpec.exaggeratedSceneSep : 0.18;
@@ -1787,83 +2014,159 @@ export function buildStellarNeighborhoodAssemblies(
         meshB.rotation.y += rawDt * 0.72;
       };
     } else if (sig === 'wise-0855-cold-ember') {
-      // Strictly non-blooming 250 K IR ember (no additive corona sprite)
-      const mat = createFalseColorIrEmberMaterial();
+      // WISE 0855-0714 (Y4, 276±9 K, water-ice clouds):
+      // DUAL MODE: default 'infrared' (JWST false-color glowing Jupiter bands + patchy ice clouds, non-blooming)
+      // vs 'visible' (near-black plum sphere, ZERO visible thermal emission — NEVER blackbody-shaded!)
+      const mat = createWise0855DualModeMaterial();
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, mat);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
       disposables.push(mat);
 
-      updateBody = (_dtSim, rawDt, ambientTime, _camPos, controls) => {
+      let irBlend = 1.0;
+      updateBody = (_dtSim, rawDt, ambientTime, _camPos, controls, isSelected) => {
+        const targetIr = controls.wiseViewMode === 'visible' ? 0.0 : 1.0;
+        irBlend = THREE.MathUtils.damp(irBlend, targetIr, 8, rawDt);
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
+
         mat.uniforms.uTime.value = ambientTime;
         mat.uniforms.uGain.value = controls.starGain;
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
+        mat.uniforms.uIrMode.value = irBlend;
+        primaryMesh.scale.setScalar(dynR);
         primaryGroup.rotation.y += rawDt * 0.35;
         primaryMesh.rotation.z = Math.sin(ambientTime * 0.6) * 0.04;
       };
     } else if (sig === 'rx-j1856-thermal-only') {
-      // Strictly pure isotropic thermal glow, ZERO relativistic beams
-      const mat = createThermalNeutronMaterial();
+      // RX J1856.5-3754 (~0.7 MK, ~10–14 km): quiet thermal emitter, STRICTLY NO BEAMS
+      const mat = createNeutronThermalMaterial({
+        teffK: phys?.teffK ?? 700_000,
+        limbU: phys?.limbDarkeningU ?? 0.35,
+        hdrIntensity: phys?.hdrIntensity ?? 3.1,
+        tintHex: '#67E8F9',
+        hasPolarCaps: false,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, mat);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
 
-      const haloMat = createFresnelHaloMaterial('#67E8F9', 2.8, 0.52, false);
+      const haloMat = createFresnelHaloMaterial('#67E8F9', 2.8, 0.56, false);
       const haloMesh = new THREE.Mesh(sharedSphereGeometry, haloMat);
       haloMesh.scale.setScalar(baseVisualRadius * 1.45);
       primaryGroup.add(haloMesh);
 
-      const glow = createCoronaSprite('#67E8F9', 0.48, disposables);
-      glow.sprite.scale.setScalar(baseVisualRadius * 6.0);
+      const glow = createCoronaSprite('#67E8F9', 0.62, disposables);
+      glow.sprite.scale.setScalar(baseVisualRadius * 6.4);
       primaryGroup.add(glow.sprite);
 
       disposables.push(mat, haloMat);
 
-      updateBody = (_dtSim, rawDt, ambientTime, camPos, controls) => {
+      updateBody = (_dtSim, rawDt, ambientTime, camPos, controls, isSelected) => {
         const camDist = scratchCamLocal.copy(camPos).sub(root.position).length();
         const farGlowBoost = 1.0 + THREE.MathUtils.smoothstep(camDist, 12, 200) * 1.6;
-        const pulse = 0.92 + 0.08 * Math.sin(ambientTime * ((Math.PI * 2) / 7.055));
+        const pulse = 0.94 + 0.06 * Math.sin(ambientTime * ((Math.PI * 2) / 7.055));
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
+        const wantTrue =
+          controls.scaleMode === 'true-ratio' ||
+          (controls.scaleMode === 'auto' && isSelected);
+
         mat.uniforms.uTime.value = ambientTime;
         mat.uniforms.uGain.value = controls.starGain;
         haloMat.uniforms.uTime.value = ambientTime;
-        haloMat.uniforms.uIntensity.value = 0.52 * pulse * controls.starGain;
-        glow.sprite.scale.setScalar(baseVisualRadius * (5.2 + 0.35 * pulse) * farGlowBoost * controls.starSize);
-        glow.mat.opacity = THREE.MathUtils.clamp(0.48 * pulse * controls.starGain, 0.14, 0.85);
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
-        haloMesh.scale.setScalar(baseVisualRadius * 1.45 * controls.starSize);
+        haloMat.uniforms.uIntensity.value = (wantTrue ? 0.85 : 0.56) * pulse * controls.starGain;
+        glow.sprite.scale.setScalar(
+          (wantTrue ? baseVisualRadius * 7.2 : dynR * 5.6) * farGlowBoost * controls.starSize
+        );
+        glow.mat.opacity = THREE.MathUtils.clamp(
+          (wantTrue ? 0.84 : 0.56) * pulse * controls.starGain,
+          0.16,
+          0.96
+        );
+        primaryMesh.scale.setScalar(dynR);
+        haloMesh.scale.setScalar(dynR * (wantTrue ? 2.4 : 1.45));
         primaryGroup.rotation.y += (rawDt * (Math.PI * 2)) / 7.055;
       };
     } else if (sig === 'vela-fast-pulsar-glitch') {
-      const crustMat = createPulsarCrustMaterial('#38BDF8', '#E0F2FE');
+      // Vela Pulsar (~1 MK, ~12 km, P = 89 ms): tilted lighthouse beams + ~0.7c polar jets
+      // + lazy-loaded Chandra GLB light-year-scale remnant nebula (/public/assets/models/vela_remnant.glb)
+      const crustMat = createNeutronThermalMaterial({
+        teffK: phys?.teffK ?? 1_000_000,
+        limbU: phys?.limbDarkeningU ?? 0.32,
+        hdrIntensity: phys?.hdrIntensity ?? 3.4,
+        tintHex: '#38BDF8',
+        hasPolarCaps: true,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, crustMat);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
 
-      const glow = createCoronaSprite('#38BDF8', 0.52, disposables);
-      glow.sprite.scale.setScalar(baseVisualRadius * 5.2);
+      const glow = createCoronaSprite('#38BDF8', 0.66, disposables);
+      glow.sprite.scale.setScalar(baseVisualRadius * 6.0);
       primaryGroup.add(glow.sprite);
 
       const spinGroup = new THREE.Group();
       root.add(spinGroup);
 
-      // Magnetic dipole tilted 32 degrees from spin axis
+      // Magnetic dipole tilted 32 degrees from spin axis (two lighthouse beam cones)
       const dipoleGroup = new THREE.Group();
       dipoleGroup.rotation.z = THREE.MathUtils.degToRad(32);
       spinGroup.add(dipoleGroup);
 
-      const coneGeo = new THREE.ConeGeometry(0.24, 1.8, 24, 1, true);
+      const coneGeo = new THREE.ConeGeometry(0.24, 1.85, 24, 1, true);
       const beamMat = createPulsarBeamShader('#38BDF8', false);
 
       const northCone = new THREE.Mesh(coneGeo, beamMat);
-      northCone.position.y = 0.9;
+      northCone.position.y = 0.925;
       northCone.rotation.x = Math.PI;
       dipoleGroup.add(northCone);
 
       const southCone = new THREE.Mesh(coneGeo, beamMat);
-      southCone.position.y = -0.9;
+      southCone.position.y = -0.925;
       dipoleGroup.add(southCone);
 
-      // Pulsar Wind Nebula equatorial + polar plasma particle stream
+      // Collimated ~0.7c relativistic polar jets aligned along the spin axis
+      const jetGeo = new THREE.CylinderGeometry(0.012, 0.055, 2.35, 16, 1, true);
+      const jetMat = createPulsarBeamShader('#BAE6FD', false);
+      const northJet = new THREE.Mesh(jetGeo, jetMat);
+      northJet.position.y = 1.25;
+      root.add(northJet);
+      const southJet = new THREE.Mesh(jetGeo, jetMat);
+      southJet.position.y = -1.25;
+      southJet.rotation.x = Math.PI;
+      root.add(southJet);
+
+      // Lazy-load Smithsonian Voyager Chandra Vela Remnant GLB (fallback to stylized GLB, then procedural PWN)
+      let remnantGlb: THREE.Group | null = null;
+      (async () => {
+        const primary = await loadNormalizedGltfScene('/assets/models/vela_remnant.glb');
+        const loaded =
+          primary ?? (await loadNormalizedGltfScene('/assets/models/vela_pulsar_stylized.glb'));
+        if (!loaded) return;
+        if (isDisposed) {
+          disposeObject3DResources(loaded);
+          return;
+        }
+        // Style remnant shell as a translucent light-year-scale Chandra X-ray ejecta nebula
+        loaded.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach((m) => {
+            const std = m as THREE.MeshStandardMaterial;
+            if (!std) return;
+            std.transparent = true;
+            std.opacity = 0.42;
+            std.depthWrite = false;
+            std.blending = THREE.AdditiveBlending;
+            std.needsUpdate = true;
+          });
+        });
+        loaded.scale.setScalar(2.4);
+        root.add(loaded);
+        loadedExternalObjects.push(loaded);
+        remnantGlb = loaded;
+      })();
+
+      // Procedural Pulsar Wind Nebula equatorial plasma stream (also enriches GLB center)
       const pwnCount = 160;
       const pwnPos = new Float32Array(pwnCount * 3);
       const pwnAngles = new Float32Array(pwnCount);
@@ -1896,15 +2199,20 @@ export function buildStellarNeighborhoodAssemblies(
       const pwnPts = new THREE.Points(pwnGeo, pwnMat);
       root.add(pwnPts);
 
-      disposables.push(crustMat, coneGeo, beamMat, pwnGeo, pwnMat);
+      disposables.push(crustMat, coneGeo, beamMat, jetGeo, jetMat, pwnGeo, pwnMat);
 
       let glitchBoost = 0;
       let nextGlitchTimer = 6.5;
       let prevBeamAlign = 0;
+      const velaPeriodSec = (phys?.spinPeriodMs ?? 89) / 1000; // 0.089 s
 
       updateBody = (dtSim, rawDt, ambientTime, cameraPos, controls, isSelected) => {
         const camDist = scratchCamLocal.copy(cameraPos).sub(root.position).length();
         const farGlowBoost = 1.0 + THREE.MathUtils.smoothstep(camDist, 12, 240) * 1.8;
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
+        const wantTrue =
+          controls.scaleMode === 'true-ratio' ||
+          (controls.scaleMode === 'auto' && isSelected);
 
         if (dtSim > 0 || isSelected) {
           nextGlitchTimer -= rawDt * (0.5 + controls.timeScale * 0.5);
@@ -1915,8 +2223,10 @@ export function buildStellarNeighborhoodAssemblies(
         }
         glitchBoost = Math.max(0, glitchBoost - rawDt * 0.85);
 
-        const spinSpeed = (7.2 + glitchBoost * 5.8) * (0.4 + controls.timeScale * 0.6);
-        spinGroup.rotation.y += rawDt * spinSpeed;
+        // Exact real spin period (89 ms) divided by user-selected slowdown factor (no 11 Hz strobe!)
+        const slowdown = Math.max(10, controls.pulsarSlowdown || 40);
+        const omega = ((Math.PI * 2) / velaPeriodSec / slowdown) * (1.0 + glitchBoost * 0.22);
+        spinGroup.rotation.y += rawDt * omega;
         primaryGroup.rotation.y = spinGroup.rotation.y;
 
         crustMat.uniforms.uTime.value = ambientTime;
@@ -1924,12 +2234,33 @@ export function buildStellarNeighborhoodAssemblies(
         crustMat.uniforms.uGain.value = controls.starGain;
 
         beamMat.uniforms.uTime.value = ambientTime;
-        beamMat.uniforms.uIntensity.value = (1.0 + glitchBoost * 0.8) * controls.flareBeamIntensity;
+        beamMat.uniforms.uIntensity.value = (1.0 + glitchBoost * 0.75) * controls.flareBeamIntensity;
+        jetMat.uniforms.uTime.value = ambientTime * 2.2;
+        jetMat.uniforms.uIntensity.value = (0.72 + glitchBoost * 0.45) * controls.flareBeamIntensity;
 
-        glow.sprite.scale.setScalar(baseVisualRadius * (5.2 + glitchBoost * 1.6) * farGlowBoost * controls.starSize);
-        glow.mat.opacity = THREE.MathUtils.clamp((0.5 + glitchBoost * 0.35) * controls.starGain, 0.16, 0.92);
+        northJet.scale.setScalar(controls.starSize);
+        southJet.scale.setScalar(controls.starSize);
+        if (remnantGlb) {
+          remnantGlb.scale.setScalar(2.4 * controls.starSize);
+          remnantGlb.rotation.y += rawDt * 0.015;
+        }
 
-        pwnMat.opacity = THREE.MathUtils.clamp((0.48 + glitchBoost * 0.35) * controls.flareBeamIntensity, 0.15, 0.9);
+        glow.sprite.scale.setScalar(
+          (wantTrue ? baseVisualRadius * 7.6 : dynR * (5.6 + glitchBoost * 1.6)) *
+            farGlowBoost *
+            controls.starSize
+        );
+        glow.mat.opacity = THREE.MathUtils.clamp(
+          ((wantTrue ? 0.82 : 0.56) + glitchBoost * 0.32) * controls.starGain,
+          0.18,
+          0.96
+        );
+
+        pwnMat.opacity = THREE.MathUtils.clamp(
+          (remnantGlb ? 0.28 : 0.48 + glitchBoost * 0.35) * controls.flareBeamIntensity,
+          0.12,
+          0.9
+        );
         pwnPts.scale.setScalar(controls.starSize);
         const pwnStep = rawDt * (0.85 + glitchBoost * 1.2) * (0.4 + controls.timeScale * 0.6);
         for (let i = 0; i < pwnCount; i++) {
@@ -1946,7 +2277,7 @@ export function buildStellarNeighborhoodAssemblies(
         }
         pwnPosAttr.needsUpdate = true;
 
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
+        primaryMesh.scale.setScalar(dynR);
         dipoleGroup.scale.setScalar(controls.starSize);
 
         // Fire audio tick ONLY when beam pole sweeps closest to observer sightline
@@ -1963,14 +2294,22 @@ export function buildStellarNeighborhoodAssemblies(
         }
       };
     } else {
-      // 13. Geminga: Radio-quiet GeV gamma-ray pulsar with wide slot-gap fan beams + gamma-ray wind nebula
-      const crustMat = createPulsarCrustMaterial('#C084FC', '#F5D0FE');
+      // 13. Geminga (~0.5 MK, ~12 km, P = 237 ms):
+      // Radio-quiet gamma-ray pulsar: gamma fan beams ONLY + 3 Chandra PWN tail billboards
+      // (2 lateral tails + 1 axial tail)
+      const crustMat = createNeutronThermalMaterial({
+        teffK: phys?.teffK ?? 500_000,
+        limbU: phys?.limbDarkeningU ?? 0.35,
+        hdrIntensity: phys?.hdrIntensity ?? 3.15,
+        tintHex: '#C084FC',
+        hasPolarCaps: true,
+      });
       primaryMesh = new THREE.Mesh(sharedSphereGeometry, crustMat);
       primaryMesh.scale.setScalar(baseVisualRadius);
       primaryGroup.add(primaryMesh);
 
-      const glow = createCoronaSprite('#E879F9', 0.5, disposables);
-      glow.sprite.scale.setScalar(baseVisualRadius * 5.2);
+      const glow = createCoronaSprite('#E879F9', 0.62, disposables);
+      glow.sprite.scale.setScalar(baseVisualRadius * 5.8);
       primaryGroup.add(glow.sprite);
 
       const spinGroup = new THREE.Group();
@@ -1980,6 +2319,7 @@ export function buildStellarNeighborhoodAssemblies(
       dipoleGroup.rotation.z = THREE.MathUtils.degToRad(48);
       spinGroup.add(dipoleGroup);
 
+      // Radio-quiet wide GeV gamma-ray slot-gap fan beams
       const fanGeo = new THREE.PlaneGeometry(2.2, 1.4, 1, 1);
       const fanMat = createPulsarBeamShader('#E879F9', true);
       const fanA = new THREE.Mesh(fanGeo, fanMat);
@@ -1987,7 +2327,50 @@ export function buildStellarNeighborhoodAssemblies(
       fanB.rotation.y = Math.PI * 0.5;
       dipoleGroup.add(fanA, fanB);
 
-      const gwnCount = 140;
+      // Chandra X-ray Pulsar Wind Nebula tail billboards: 2 lateral tails + 1 central axial tail
+      const pwnTailsGroup = new THREE.Group();
+      root.add(pwnTailsGroup);
+      const tailGeo = new THREE.PlaneGeometry(0.68, 2.25);
+      tailGeo.translate(0, 1.125, 0); // anchor head at pulsar origin
+
+      const latMatL = createPwnTailBillboardMaterial('#A855F7', 0.62);
+      const latMatR = createPwnTailBillboardMaterial('#A855F7', 0.62);
+      const axialMat = createPwnTailBillboardMaterial('#38BDF8', 0.55);
+
+      const makeCrossedTail = (mat: THREE.ShaderMaterial, angleZ: number, lengthScale: number) => {
+        const g = new THREE.Group();
+        g.rotation.z = angleZ;
+        const p1 = new THREE.Mesh(tailGeo, mat);
+        const p2 = new THREE.Mesh(tailGeo, mat);
+        p2.rotation.y = Math.PI * 0.5;
+        g.add(p1, p2);
+        g.scale.set(1, lengthScale, 1);
+        return g;
+      };
+
+      const lateralTailL = makeCrossedTail(latMatL, THREE.MathUtils.degToRad(26), 1.05);
+      const lateralTailR = makeCrossedTail(latMatR, THREE.MathUtils.degToRad(-26), 1.05);
+      const axialTail = makeCrossedTail(axialMat, 0, 0.88);
+      pwnTailsGroup.add(lateralTailL, lateralTailR, axialTail);
+      pwnTailsGroup.rotation.set(0.32, 0.45, -0.55);
+
+      // Lazy-load Chandra Geminga PWN image (/public/assets/textures/geminga_pwn.jpg)
+      loadFirstAvailableTexture(
+        ['/assets/textures/geminga_pwn.jpg', '/assets/textures/geminga_pwn.png'],
+        { srgb: true, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping, tryKtx2: false }
+      ).then((tex) => {
+        if (!tex) return;
+        if (isDisposed) {
+          tex.dispose();
+          return;
+        }
+        for (const m of [latMatL, latMatR, axialMat]) {
+          m.uniforms.uTex.value = tex;
+          m.uniforms.uHasTex.value = 1.0;
+        }
+      });
+
+      const gwnCount = 120;
       const gwnPos = new Float32Array(gwnCount * 3);
       const gwnAngles = new Float32Array(gwnCount);
       const gwnRadii = new Float32Array(gwnCount);
@@ -2010,24 +2393,42 @@ export function buildStellarNeighborhoodAssemblies(
       const gwnMat = new THREE.PointsMaterial({
         map: softGlowTex,
         color: new THREE.Color('#E879F9'),
-        size: 0.075,
+        size: 0.072,
         transparent: true,
-        opacity: 0.54,
+        opacity: 0.48,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
       const gwnPts = new THREE.Points(gwnGeo, gwnMat);
       root.add(gwnPts);
 
-      disposables.push(crustMat, fanGeo, fanMat, gwnGeo, gwnMat);
+      disposables.push(
+        crustMat,
+        fanGeo,
+        fanMat,
+        tailGeo,
+        latMatL,
+        latMatR,
+        axialMat,
+        gwnGeo,
+        gwnMat
+      );
 
       let prevAlign = 0;
+      const gemingaPeriodSec = (phys?.spinPeriodMs ?? 237) / 1000; // 0.237 s
 
       updateBody = (_dtSim, rawDt, ambientTime, cameraPos, controls, isSelected) => {
         const camDist = scratchCamLocal.copy(cameraPos).sub(root.position).length();
         const farGlowBoost = 1.0 + THREE.MathUtils.smoothstep(camDist, 12, 240) * 1.8;
-        const spinSpeed = 3.2 * (0.4 + controls.timeScale * 0.6);
-        spinGroup.rotation.y += rawDt * spinSpeed;
+        const dynR = getDynamicRadius(controls, isSelected, rawDt);
+        const wantTrue =
+          controls.scaleMode === 'true-ratio' ||
+          (controls.scaleMode === 'auto' && isSelected);
+
+        // Exact real spin period (237 ms) divided by user-selected slowdown factor
+        const slowdown = Math.max(10, controls.pulsarSlowdown || 40);
+        const omega = (Math.PI * 2) / gemingaPeriodSec / slowdown;
+        spinGroup.rotation.y += rawDt * omega;
         primaryGroup.rotation.y = spinGroup.rotation.y;
 
         crustMat.uniforms.uTime.value = ambientTime;
@@ -2035,9 +2436,24 @@ export function buildStellarNeighborhoodAssemblies(
         fanMat.uniforms.uTime.value = ambientTime;
         fanMat.uniforms.uIntensity.value = controls.flareBeamIntensity;
 
-        glow.sprite.scale.setScalar(baseVisualRadius * 5.2 * farGlowBoost * controls.starSize);
-        glow.mat.opacity = THREE.MathUtils.clamp(0.5 * controls.starGain, 0.16, 0.88);
-        gwnMat.opacity = THREE.MathUtils.clamp(0.54 * controls.flareBeamIntensity, 0.15, 0.85);
+        latMatL.uniforms.uTime.value = ambientTime;
+        latMatR.uniforms.uTime.value = ambientTime;
+        axialMat.uniforms.uTime.value = ambientTime * 1.3;
+        const tailAlpha = THREE.MathUtils.clamp(0.56 * controls.flareBeamIntensity, 0.12, 0.88);
+        latMatL.uniforms.uOpacity.value = tailAlpha;
+        latMatR.uniforms.uOpacity.value = tailAlpha;
+        axialMat.uniforms.uOpacity.value = tailAlpha * 0.9;
+        pwnTailsGroup.scale.setScalar(controls.starSize);
+
+        glow.sprite.scale.setScalar(
+          (wantTrue ? baseVisualRadius * 7.2 : dynR * 5.6) * farGlowBoost * controls.starSize
+        );
+        glow.mat.opacity = THREE.MathUtils.clamp(
+          (wantTrue ? 0.82 : 0.54) * controls.starGain,
+          0.16,
+          0.95
+        );
+        gwnMat.opacity = THREE.MathUtils.clamp(0.42 * controls.flareBeamIntensity, 0.12, 0.78);
         gwnPts.scale.setScalar(controls.starSize);
 
         const gwnStep = rawDt * 0.68 * (0.4 + controls.timeScale * 0.6);
@@ -2055,7 +2471,7 @@ export function buildStellarNeighborhoodAssemblies(
         }
         gwnPosAttr.needsUpdate = true;
 
-        primaryMesh.scale.setScalar(baseVisualRadius * controls.starSize);
+        primaryMesh.scale.setScalar(dynR);
         dipoleGroup.scale.setScalar(controls.starSize);
 
         if (isSelected) {
@@ -2145,6 +2561,12 @@ export function buildStellarNeighborhoodAssemblies(
         }
       },
       dispose: () => {
+        isDisposed = true;
+        for (const obj of loadedExternalObjects) {
+          disposeObject3DResources(obj);
+          obj.parent?.remove(obj);
+        }
+        loadedExternalObjects.length = 0;
         for (const d of disposables) {
           d.dispose();
         }

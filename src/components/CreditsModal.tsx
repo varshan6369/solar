@@ -1,12 +1,13 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ExternalLink, X } from 'lucide-react';
+import { STELLAR_ASSET_MANIFEST } from '../astronomy/assetManifest';
 
 interface CreditsModalProps {
   open: boolean;
   onClose: () => void;
 }
 
-const CREDIT_ITEMS = [
+const CATALOG_CREDIT_ITEMS = [
   {
     title: 'Planetary & Lunar Surface Textures',
     source: 'Solar System Scope (CC BY 4.0)',
@@ -44,21 +45,23 @@ const CREDIT_ITEMS = [
   },
   {
     title: 'Stellar Neighborhood Astrometry & Parallaxes',
-    source: 'ESA Gaia DR3 · CDS SIMBAD · Hipparcos',
+    source: 'ESA Gaia DR3 · CDS SIMBAD · CHARA/MIRC (Monnier 2012)',
     url: 'https://simbad.cds.unistra.fr/simbad/',
     details:
-      'ICRS J2000 right ascension, declination, trigonometric parallaxes, and proper motions for Sol, Proxima, Barnard’s Star, Sirius A+B, Vega, Van Maanen’s Star, Luhman 16, WISE 0855, and Betelgeuse (Joyce et al. 2020 / Harper et al. 2017).',
+      'ICRS J2000 right ascension, declination, trigonometric parallaxes, Vega gravity darkening (T ∝ g^0.231), and proper motions for all 13 neighborhood targets.',
   },
   {
     title: 'Transiting Exoplanets & Neutron Star Catalogues',
     source: 'NASA Exoplanet Archive · ATNF Pulsar Catalogue',
     url: 'https://www.atnf.csiro.au/research/pulsar/psrcat/',
     details:
-      'TRAPPIST-1 seven-planet orbital periods and habitable zone radii (Agol et al. 2021) plus neutron star spin periods, glitches, and distance uncertainties for RX J1856.5−3754, Vela Pulsar, and Geminga.',
+      'TRAPPIST-1 seven-planet orbital periods (1.5–19 d, Agol et al. 2021) plus neutron star spin periods (Vela 89 ms, Geminga 237 ms) and thermal parameters.',
   },
 ];
 
 export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => {
+  const [tab, setTab] = useState<'assets' | 'catalogs'>('assets');
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -79,12 +82,11 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
       aria-modal="true"
       aria-labelledby="credits-modal-title"
       data-testid="credits-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(3, 5, 11, 0.86)' }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#03050B]/90"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl rounded-xl border border-slate-800 bg-[#0A101D] shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl rounded-xl border border-slate-800 bg-[#0A101D] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
@@ -93,10 +95,10 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
               id="credits-modal-title"
               className="font-display text-base font-semibold text-slate-100"
             >
-              Mission Data, Ephemeris & Asset Credits
+              Mission Data, 3D Models &amp; Asset Credits
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Scientific catalogs, open planetary cartography, and spacecraft models used in Helios.
+              Verified CC0, CC BY 4.0, and public-domain models, textures, and observational references.
             </p>
           </div>
           <button
@@ -110,33 +112,100 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
           </button>
         </div>
 
-        <div className="divide-y divide-slate-800/80 max-h-[68vh] overflow-y-auto px-5 py-2">
-          {CREDIT_ITEMS.map((item) => (
-            <div key={item.title} className="py-3.5">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-xs font-semibold text-slate-100 uppercase tracking-wider">
-                    {item.title}
-                  </h3>
-                  <p className="text-xs text-sky-300 mt-0.5">{item.source}</p>
+        <div className="flex items-center gap-2 px-5 py-2.5 border-b border-slate-800 bg-[#070B14]">
+          <button
+            type="button"
+            onClick={() => setTab('assets')}
+            className={`px-3 py-1 rounded-md text-xs font-mono border transition-colors ${
+              tab === 'assets'
+                ? 'bg-sky-500/20 text-sky-200 border-sky-400/50'
+                : 'bg-[#0B1220] text-slate-400 border-slate-800 hover:text-slate-200'
+            }`}
+          >
+            Stellar Asset Manifest ({STELLAR_ASSET_MANIFEST.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('catalogs')}
+            className={`px-3 py-1 rounded-md text-xs font-mono border transition-colors ${
+              tab === 'catalogs'
+                ? 'bg-sky-500/20 text-sky-200 border-sky-400/50'
+                : 'bg-[#0B1220] text-slate-400 border-slate-800 hover:text-slate-200'
+            }`}
+          >
+            Catalogs &amp; Ephemerides ({CATALOG_CREDIT_ITEMS.length})
+          </button>
+        </div>
+
+        <div className="divide-y divide-slate-800/80 max-h-[64vh] overflow-y-auto px-5 py-2 helios-scroll">
+          {tab === 'assets'
+            ? STELLAR_ASSET_MANIFEST.map((asset) => (
+                <div key={asset.id} className="py-3.5 space-y-1.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded border border-slate-700 bg-[#070B14] text-slate-300">
+                          {asset.kind}
+                        </span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300">
+                          {asset.license}
+                        </span>
+                        {asset.optional && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-slate-700 text-slate-400">
+                            optional
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-xs font-semibold text-slate-100 mt-1">
+                        {asset.targetName} — {asset.name}
+                      </h3>
+                      <p className="text-[11px] text-sky-300 mt-0.5">{asset.author}</p>
+                    </div>
+                    <a
+                      href={asset.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-[#0D1322] text-[11px] font-medium text-slate-200 hover:text-white hover:border-sky-400/50 transition-colors shrink-0"
+                    >
+                      <span>Source</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  </div>
+                  {asset.localPath && (
+                    <p className="text-[10px] font-mono text-amber-200/90 bg-[#070B14] border border-slate-800 rounded px-2 py-1 break-all">
+                      Local path: {asset.localPath}
+                      {asset.optional8kLocalPath ? `  (8K: ${asset.optional8kLocalPath})` : ''}
+                    </p>
+                  )}
+                  <p className="text-[11px] text-slate-400 leading-relaxed">{asset.notes}</p>
                 </div>
-                <a
-                  href={item.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-[#0D1322] text-[11px] font-medium text-slate-200 hover:text-white hover:border-sky-400/50 transition-colors shrink-0"
-                >
-                  <span>Source</span>
-                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                </a>
-              </div>
-              <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">{item.details}</p>
-            </div>
-          ))}
+              ))
+            : CATALOG_CREDIT_ITEMS.map((item) => (
+                <div key={item.title} className="py-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-xs font-semibold text-slate-100 uppercase tracking-wider">
+                        {item.title}
+                      </h3>
+                      <p className="text-xs text-sky-300 mt-0.5">{item.source}</p>
+                    </div>
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-[#0D1322] text-[11px] font-medium text-slate-200 hover:text-white hover:border-sky-400/50 transition-colors shrink-0"
+                    >
+                      <span>Source</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">{item.details}</p>
+                </div>
+              ))}
         </div>
 
         <div className="flex items-center justify-between px-5 py-3 border-t border-slate-800 bg-[#070B14] text-[11px] text-slate-400">
-          <span>Solar System Scope textures attributed under CC BY 4.0.</span>
+          <span>Missing local assets automatically fall back to physics-driven shaders.</span>
           <button
             type="button"
             onClick={onClose}

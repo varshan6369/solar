@@ -103,13 +103,15 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       if (m) return m.mesh.getWorldPosition(out);
     }
     if (isSpacecraftId(id)) {
-      return spacecraft[id].root.getWorldPosition(out);
+      const sc = spacecraft[id];
+      if (sc?.root) return sc.root.getWorldPosition(out);
     }
-    if (isCometId(id)) {
+    if (isCometId(id) && comet?.root) {
       return comet.root.getWorldPosition(out);
     }
     if (id in planets) {
-      return planets[id as keyof typeof planets].root.getWorldPosition(out);
+      const pl = planets[id as keyof typeof planets];
+      if (pl?.root) return pl.root.getWorldPosition(out);
     }
     return out.set(0, 0, 0);
   }
@@ -137,6 +139,74 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     return Math.max(2.8, r * 4.3 * ringBoost);
   }
 
+  const labelStyleCache = new WeakMap<
+    HTMLElement,
+    { visible: boolean; opacity: string; pe: string; x: number; y: number; centered: boolean }
+  >();
+
+  function setLabelHidden(el: HTMLElement | null | undefined, clearPointer = true) {
+    if (!el) return;
+    const prev = labelStyleCache.get(el);
+    if (prev && !prev.visible) return;
+    el.style.opacity = '0';
+    if (clearPointer) el.style.pointerEvents = 'none';
+    if (prev) {
+      prev.visible = false;
+      prev.opacity = '0';
+      if (clearPointer) prev.pe = 'none';
+    } else {
+      labelStyleCache.set(el, {
+        visible: false,
+        opacity: '0',
+        pe: clearPointer ? 'none' : '',
+        x: NaN,
+        y: NaN,
+        centered: false,
+      });
+    }
+  }
+
+  function setLabelShown(
+    el: HTMLElement,
+    px: number,
+    py: number,
+    opacity: string,
+    pointerEvents: string | null,
+    centered = false
+  ) {
+    const rx = Math.round(px * 2) * 0.5;
+    const ry = Math.round(py * 2) * 0.5;
+    const prev = labelStyleCache.get(el);
+    if (!prev || !prev.visible || prev.x !== rx || prev.y !== ry || prev.centered !== centered) {
+      el.style.transform = centered
+        ? `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -50%)`
+        : `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
+    }
+    if (!prev || prev.opacity !== opacity) {
+      el.style.opacity = opacity;
+    }
+    if (pointerEvents !== null && (!prev || prev.pe !== pointerEvents)) {
+      el.style.pointerEvents = pointerEvents;
+    }
+    if (prev) {
+      prev.visible = true;
+      prev.opacity = opacity;
+      if (pointerEvents !== null) prev.pe = pointerEvents;
+      prev.x = rx;
+      prev.y = ry;
+      prev.centered = centered;
+    } else {
+      labelStyleCache.set(el, {
+        visible: true,
+        opacity,
+        pe: pointerEvents ?? '',
+        x: rx,
+        y: ry,
+        centered,
+      });
+    }
+  }
+
   function projectLabel(
     key: string,
     worldPos: THREE.Vector3,
@@ -146,11 +216,10 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     vw: number,
     vh: number
   ) {
-    const el = labelRefs.current[key];
+    const el = labelRefs?.current?.[key];
     if (!el) return;
     if (!visible) {
-      el.style.opacity = '0';
-      el.style.pointerEvents = 'none';
+      setLabelHidden(el, true);
       return;
     }
     scratch.vec.copy(worldPos);
@@ -163,48 +232,35 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     const inBounds = px > 24 && px < vw - 24 && py > 52 && py < vh - 96;
 
     if (inFront && inBounds) {
-      el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
-      el.style.opacity = emphasized ? '1' : '0.86';
-      el.style.pointerEvents = 'auto';
+      setLabelShown(el, px, py, emphasized ? '1' : '0.86', 'auto', false);
     } else {
-      el.style.opacity = '0';
-      el.style.pointerEvents = 'none';
+      setLabelHidden(el, true);
     }
   }
 
   function hideAllStellarBridgeLabels() {
+    if (!stellarBridgeLabelRefs?.current) return;
     for (const entry of STELLAR_CATALOG) {
       if (entry.id === 'sol') continue;
-      const el = stellarBridgeLabelRefs.current[entry.id];
-      if (el) {
-        el.style.opacity = '0';
-        el.style.pointerEvents = 'none';
-      }
+      setLabelHidden(stellarBridgeLabelRefs.current[entry.id], true);
     }
   }
 
   function hideAllGasCloudLabels() {
     if (!gasCloudLabelRefs?.current) return;
     for (const cloud of REAL_GAS_CLOUDS) {
-      const el = gasCloudLabelRefs.current[cloud.id];
-      if (el) {
-        el.style.opacity = '0';
-      }
+      setLabelHidden(gasCloudLabelRefs.current[cloud.id], false);
     }
   }
 
   function hideAllStellarLabels() {
-    for (const entry of STELLAR_CATALOG) {
-      const el = stellarLabelRefs.current[entry.id];
-      if (el) {
-        el.style.opacity = '0';
-        el.style.pointerEvents = 'none';
+    if (stellarLabelRefs?.current) {
+      for (const entry of STELLAR_CATALOG) {
+        setLabelHidden(stellarLabelRefs.current[entry.id], true);
       }
     }
     hideAllGasCloudLabels();
-    if (waypointLabelRef.current) {
-      waypointLabelRef.current.style.opacity = '0';
-    }
+    setLabelHidden(waypointLabelRef?.current, false);
   }
 
   function projectAllLabels(
@@ -223,12 +279,12 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
 
     const mwStage = getMilkyWayStage();
     const showConstellationLabels = mode === 'milkyway' && labelsVis && constellOpacity > 0.12 && mwStage !== null;
-    if (mwStage) {
+    if (mwStage && constellationLabelRefs?.current) {
       for (const anchor of mwStage.constellations.labelAnchors) {
         const el = constellationLabelRefs.current[anchor.id];
         if (!el) continue;
         if (!showConstellationLabels) {
-          el.style.opacity = '0';
+          setLabelHidden(el, false);
           continue;
         }
         scratch.vec.copy(anchor.position).project(camera);
@@ -237,10 +293,9 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
         const py = (-scratch.vec.y * 0.5 + 0.5) * vh;
         const inBounds = px > 48 && px < vw - 48 && py > 58 && py < vh - 98;
         if (inFront && inBounds) {
-          el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%)`;
-          el.style.opacity = (constellOpacity * 0.78).toFixed(2);
+          setLabelShown(el, px, py, (constellOpacity * 0.78).toFixed(2), null, true);
         } else {
-          el.style.opacity = '0';
+          setLabelHidden(el, false);
         }
       }
     }
@@ -264,6 +319,26 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       const curStellar = propsRef.current.selectedStellarId;
       const showTier2 = nbControls.showLabels && (!warpState.active || warpState.progress > 0.72);
 
+      // Collect projected candidates and suppress screen-space overlaps when zoomed far out
+      const placedBoxes: Array<{ x: number; y: number; hw: number; hh: number }> = [];
+      const overlapsPlaced = (px: number, py: number, hw: number, hh: number): boolean => {
+        for (let i = 0; i < placedBoxes.length; i++) {
+          const b = placedBoxes[i];
+          if (Math.abs(px - b.x) < hw + b.hw && Math.abs(py - b.y) < hh + b.hh) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      const starCandidates: Array<{
+        el: HTMLButtonElement;
+        px: number;
+        py: number;
+        isPriority: boolean;
+        rank: number;
+      }> = [];
+
       for (const entry of STELLAR_CATALOG) {
         const el = stellarLabelRefs.current[entry.id];
         if (!el) continue;
@@ -271,8 +346,7 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
         const isHov = hoveredStellarId === entry.id;
         const inRange = entry.distanceLy <= nbControls.labelRangeLy || isSel || isHov;
         if (!showTier2 || !inRange) {
-          el.style.opacity = '0';
-          el.style.pointerEvents = 'none';
+          setLabelHidden(el, true);
           continue;
         }
         const asm = nb?.byId[entry.id];
@@ -282,33 +356,51 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
         } else {
           scratch.vec.set(entry.positionLy.x, entry.positionLy.y, entry.positionLy.z);
         }
+        const camDist = camera.position.distanceTo(scratch.vec);
         scratch.vec.y += yOff;
         scratch.vec.project(camera);
         const inFront = scratch.vec.z >= -1 && scratch.vec.z <= 1;
         const px = (scratch.vec.x * 0.5 + 0.5) * vw;
         const py = (-scratch.vec.y * 0.5 + 0.5) * vh;
         const inBounds = px > 24 && px < vw - 24 && py > 52 && py < vh - 96;
-        if (inFront && inBounds) {
-          el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
-          el.style.opacity = isSel || isHov ? '1' : '0.88';
-          el.style.pointerEvents = 'auto';
-        } else {
-          el.style.opacity = '0';
-          el.style.pointerEvents = 'none';
+        if (!inFront || !inBounds) {
+          setLabelHidden(el, true);
+          continue;
         }
+        const isPriority = isSel || isHov;
+        const rank = isSel
+          ? -3e6
+          : isHov
+            ? -2e6
+            : entry.id === 'sol'
+              ? -1e6 + camDist
+              : camDist;
+        starCandidates.push({ el, px, py, isPriority, rank });
       }
 
+      starCandidates.sort((a, b) => a.rank - b.rank);
+      for (let i = 0; i < starCandidates.length; i++) {
+        const c = starCandidates[i];
+        const cy = c.py - 11; // label is bottom-anchored (-100%)
+        if (!c.isPriority && overlapsPlaced(c.px, cy, 46, 13)) {
+          setLabelHidden(c.el, true);
+          continue;
+        }
+        placedBoxes.push({ x: c.px, y: cy, hw: 46, hh: 13 });
+        setLabelShown(c.el, c.px, c.py, c.isPriority ? '1' : '0.88', 'auto', false);
+      }
+
+      const camDistWorld = camera.position.length();
       for (const cloud of REAL_GAS_CLOUDS) {
         const el = gasCloudLabelRefs.current[cloud.id];
         if (!el) continue;
         const isHov = hoveredCloudId === cloud.id;
-        const camDistWorld = camera.position.length();
         const showCloudLabel =
           showTier2 &&
           nbControls.showGasClouds &&
           (isHov || (cloud.distanceLy > 25 && cloud.distanceLy <= nbControls.labelRangeLy && camDistWorld > 25));
         if (!showCloudLabel) {
-          el.style.opacity = '0';
+          setLabelHidden(el, false);
           continue;
         }
         const cAsm = nb?.gasClouds.byId[cloud.id];
@@ -322,11 +414,11 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
         const px = (scratch.vec.x * 0.5 + 0.5) * vw;
         const py = (-scratch.vec.y * 0.5 + 0.5) * vh;
         const inBounds = px > 32 && px < vw - 32 && py > 56 && py < vh - 98;
-        if (inFront && inBounds) {
-          el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%)`;
-          el.style.opacity = isHov ? '0.96' : '0.68';
+        if (inFront && inBounds && (isHov || !overlapsPlaced(px, py, 76, 14))) {
+          placedBoxes.push({ x: px, y: py, hw: 76, hh: 14 });
+          setLabelShown(el, px, py, isHov ? '0.96' : '0.68', null, true);
         } else {
-          el.style.opacity = '0';
+          setLabelHidden(el, false);
         }
       }
 
@@ -340,13 +432,12 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
           const py = (-scratch.vec.y * 0.5 + 0.5) * vh;
           const inBounds = px > 24 && px < vw - 24 && py > 52 && py < vh - 96;
           if (inFront && inBounds) {
-            waypointLabelRef.current.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
-            waypointLabelRef.current.style.opacity = '0.95';
+            setLabelShown(waypointLabelRef.current, px, py, '0.95', null, false);
           } else {
-            waypointLabelRef.current.style.opacity = '0';
+            setLabelHidden(waypointLabelRef.current, false);
           }
         } else {
-          waypointLabelRef.current.style.opacity = '0';
+          setLabelHidden(waypointLabelRef.current, false);
         }
       }
       return;
@@ -503,8 +594,7 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
           (camDistSun < 440 && entry.apparentMagFromSol > NAKED_EYE_MAG_LIMIT) ||
           entry.distanceLy > Math.min(80, nbControls.labelRangeLy)
         ) {
-          el.style.opacity = '0';
-          el.style.pointerEvents = 'none';
+          setLabelHidden(el, true);
           continue;
         }
         asm.root.getWorldPosition(scratch.vec);
@@ -515,13 +605,16 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
         const py = (-scratch.vec.y * 0.5 + 0.5) * vh;
         const inBounds = px > 24 && px < vw - 24 && py > 52 && py < vh - 96;
         if (inFront && inBounds) {
-          el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
-          el.style.opacity =
-            hoveredBridgeId === entry.id ? '1' : (bridgeVis * 0.9).toFixed(2);
-          el.style.pointerEvents = 'auto';
+          setLabelShown(
+            el,
+            px,
+            py,
+            hoveredBridgeId === entry.id ? '1' : (bridgeVis * 0.9).toFixed(2),
+            'auto',
+            false
+          );
         } else {
-          el.style.opacity = '0';
-          el.style.pointerEvents = 'none';
+          setLabelHidden(el, true);
         }
       }
     }

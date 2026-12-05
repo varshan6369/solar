@@ -93,6 +93,8 @@ export interface SeamlessHandoffState {
   dirVec: { x: number; y: number; z: number };
   targetStellarId: string | null;
   preserveView?: boolean;
+  consumedStage?: 'solar' | 'neighborhood';
+  consumedAt?: number;
 }
 
 export interface SolarSystemCanvasProps {

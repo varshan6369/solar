@@ -52,6 +52,8 @@ export interface InputController {
   getHoveredBridgeId: () => string | null;
   getHoveredGasCloudId: () => string | null;
   getHoveredLocalBodyId: () => string | null;
+  consumeOrbitZoomLog: () => number;
+  clearOrbitZoomLog: () => void;
   dispose: () => void;
 }
 
@@ -141,12 +143,56 @@ export function createInputController(ctx: InputControllerContext): InputControl
   let hoverDirty = false;
   let lastHoverCheck = 0;
   let pointerButtons = 0;
+  const pickWorldScratch = new THREE.Vector3();
 
   const updateRayMouse = (e: PointerEvent) => {
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     scratch.rayMouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     scratch.rayMouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  };
+
+  /**
+   * Projects visible catalog stars into viewport pixel space so distant stars (10–1000 ly)
+   * remain effortlessly clickable and hovering/clicking never gets trapped by the current star's halo.
+   */
+  const pickStellarByScreenPos = (
+    maxRadiusPx: number,
+    excludeId: string | null,
+    solarMagGate: boolean
+  ): string | null => {
+    const nb = getNeighborhoodStage();
+    if (!nb || !nb.root.visible) return null;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (w <= 0 || h <= 0) return null;
+
+    const mx = (scratch.rayMouse.x * 0.5 + 0.5) * w;
+    const my = (-scratch.rayMouse.y * 0.5 + 0.5) * h;
+    let bestId: string | null = null;
+    let bestDistSq = maxRadiusPx * maxRadiusPx;
+
+    for (const asm of nb.assemblies) {
+      const id = asm.entry.id;
+      if (excludeId && id === excludeId) continue;
+      if (!asm.root.visible) continue;
+      if (solarMagGate && asm.entry.apparentMagFromSol > NAKED_EYE_MAG_LIMIT) continue;
+
+      asm.root.getWorldPosition(pickWorldScratch);
+      pickWorldScratch.project(camera);
+      if (pickWorldScratch.z < -1 || pickWorldScratch.z > 1) continue;
+
+      const sx = (pickWorldScratch.x * 0.5 + 0.5) * w;
+      const sy = (-pickWorldScratch.y * 0.5 + 0.5) * h;
+      const dx = sx - mx;
+      const dy = sy - my;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestId = id;
+      }
+    }
+    return bestId;
   };
 
   function getActiveInteractables(): THREE.Object3D[] {
@@ -217,7 +263,9 @@ export function createInputController(ctx: InputControllerContext): InputControl
     prevPointerY = e.clientY;
     pointerButtons = e.buttons;
     suppressLabelClickRef.current = false;
-    canvas.focus({ preventScroll: true });
+    if (e.target === canvas) {
+      canvas.focus({ preventScroll: true });
+    }
 
     if (propsRef.current.cameraMode === 'free' && (e.button === 0 || e.button === 2)) {
       isLookDragging = true;
@@ -283,52 +331,139 @@ export function createInputController(ctx: InputControllerContext): InputControl
     updateRayMouse(e);
     raycaster.setFromCamera(scratch.rayMouse, camera);
     const hits = raycaster.intersectObjects(getActiveInteractables(), false);
-    if (hits.length > 0) {
-      if (propsRef.current.viewMode === 'neighborhood') {
-        const localHit = hits.find((h) => typeof h.object.userData.localBodyId === 'string');
-        if (localHit) {
-          const localId = localHit.object.userData.localBodyId as string;
-          const parentId = localHit.object.userData.stellarId as string;
+
+    if (propsRef.current.viewMode === 'neighborhood') {
+      const curSelected = propsRef.current.selectedStellarId;
+      const localHit = hits.find((h) => typeof h.object.userData.localBodyId === 'string');
+      const otherStarId = pickStellarByScreenPos(28, curSelected, false);
+
+      if (localHit) {
+        const localId = localHit.object.userData.localBodyId as string;
+        const parentId = localHit.object.userData.stellarId as string;
+        if (!otherStarId || localId !== propsRef.current.selectedLocalBodyId) {
           propsRef.current.onSelectLocalBody(localId, parentId);
           return;
         }
-        const stellarHit = hits.find((h) => typeof h.object.userData.stellarId === 'string');
-        if (stellarHit) {
-          propsRef.current.onSelectStellarId(stellarHit.object.userData.stellarId as string);
-        }
-      } else {
-        const stellarHit = hits.find((h) => typeof h.object.userData.stellarId === 'string');
-        const stellarId = stellarHit?.object.userData.stellarId as string | undefined;
-        if (stellarId && stellarId !== 'sol' && propsRef.current.viewMode === 'solar') {
-          scratch.delta.subVectors(camera.position, solarGroup.position);
-          if (scratch.delta.lengthSq() < 1e-4) scratch.delta.set(0.4, 0.35, 0.85);
-          scratch.delta.normalize();
-          const dirVec = { x: scratch.delta.x, y: scratch.delta.y, z: scratch.delta.z };
-          seamlessHandoffRef.current = {
-            active: true,
-            toStage: 'neighborhood',
-            dirVec,
-            targetStellarId: stellarId,
-            preserveView: false,
-          };
-          propsRef.current.onSolarBridgeHandoff?.('neighborhood', dirVec, stellarId, false);
-          return;
-        }
-        const hitId = hits[0].object.userData.bodyId as CelestialBodyId;
-        if (hitId) {
-          propsRef.current.onSelectBody(hitId);
-        }
+      }
+
+      const otherRayHit = hits.find(
+        (h) =>
+          typeof h.object.userData.stellarId === 'string' &&
+          h.object.userData.stellarId !== curSelected
+      );
+      const targetOtherId =
+        otherStarId ?? (otherRayHit?.object.userData.stellarId as string | undefined) ?? null;
+
+      if (targetOtherId) {
+        transitionRef.current = {
+          active: true,
+          targetId: null,
+          stellarTargetId: targetOtherId,
+          localBodyTargetId: null,
+          toOverview: false,
+          customPos: null,
+          customTarget: null,
+          protectUntil: performance.now() + 260,
+        };
+        propsRef.current.onSelectStellarId(targetOtherId);
+        return;
+      }
+
+      const selfHit = hits.find((h) => typeof h.object.userData.stellarId === 'string');
+      if (selfHit) {
+        const sid = selfHit.object.userData.stellarId as string;
+        transitionRef.current = {
+          active: true,
+          targetId: null,
+          stellarTargetId: sid,
+          localBodyTargetId: null,
+          toOverview: false,
+          customPos: null,
+          customTarget: null,
+          protectUntil: performance.now() + 260,
+        };
+        propsRef.current.onSelectStellarId(sid);
+      }
+      return;
+    }
+
+    if (propsRef.current.viewMode === 'solar') {
+      const solarDist = camera.position.distanceTo(solarGroup.position);
+      const stellarRayHit = hits.find(
+        (h) =>
+          typeof h.object.userData.stellarId === 'string' &&
+          h.object.userData.stellarId !== 'sol'
+      );
+      const stellarId =
+        (stellarRayHit?.object.userData.stellarId as string | undefined) ??
+        (solarDist >= 310 ? pickStellarByScreenPos(24, 'sol', solarDist < 430) : null);
+      if (stellarId && stellarId !== 'sol') {
+        scratch.delta.subVectors(camera.position, solarGroup.position);
+        if (scratch.delta.lengthSq() < 1e-4) scratch.delta.set(0.4, 0.35, 0.85);
+        scratch.delta.normalize();
+        const dirVec = { x: scratch.delta.x, y: scratch.delta.y, z: scratch.delta.z };
+        seamlessHandoffRef.current = {
+          active: true,
+          toStage: 'neighborhood',
+          dirVec,
+          targetStellarId: stellarId,
+          preserveView: false,
+        };
+        propsRef.current.onSolarBridgeHandoff?.('neighborhood', dirVec, stellarId, false);
+        return;
+      }
+    }
+
+    if (hits.length > 0) {
+      const hitId = hits[0].object.userData.bodyId as CelestialBodyId;
+      if (hitId) {
+        propsRef.current.onSelectBody(hitId);
       }
     }
   };
 
+  let pendingOrbitWheelLog = 0;
+
   const onWheel = (e: WheelEvent) => {
     if (propsRef.current.cameraMode === 'free') {
       e.preventDefault();
+      e.stopImmediatePropagation();
       const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
       freeFlySpeed = Math.max(0.5, Math.min(240, freeFlySpeed * factor));
       propsRef.current.onFlySpeedChange?.(freeFlySpeed);
+      return;
     }
+
+    // Intercept wheel zoom before OrbitControls to prevent 120Hz trackpad bursts & runaway exponential jumps
+    e.preventDefault();
+    e.stopImmediatePropagation();
+
+    if (seamlessHandoffRef.current.active && seamlessHandoffRef.current.preserveView) {
+      pendingOrbitWheelLog = 0;
+      return;
+    }
+
+    // Cancel active non-protected camera fly-to transitions when the user scrolls
+    if (
+      transitionRef.current.active &&
+      (!transitionRef.current.protectUntil || performance.now() > transitionRef.current.protectUntil)
+    ) {
+      transitionRef.current.active = false;
+      transitionRef.current.toOverview = false;
+    }
+
+    // Normalize across pixel (trackpad), line (mouse wheel), and page delta modes
+    let deltaPx = e.deltaY;
+    if (e.deltaMode === 1) deltaPx *= 18;
+    else if (e.deltaMode === 2) deltaPx *= 120;
+    if (!Number.isFinite(deltaPx) || Math.abs(deltaPx) < 0.01) return;
+
+    const clampedPx = Math.max(-135, Math.min(135, deltaPx));
+    const zoomScale = e.ctrlKey ? 0.0042 : 0.00145; // Support trackpad pinch (ctrlKey + wheel)
+    pendingOrbitWheelLog = Math.max(
+      -0.48,
+      Math.min(0.48, pendingOrbitWheelLog + clampedPx * zoomScale)
+    );
   };
 
   const onContextMenu = (e: MouseEvent) => {
@@ -341,7 +476,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
   viewportEl.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
-  viewportEl.addEventListener('wheel', onWheel, { passive: false });
+  viewportEl.addEventListener('wheel', onWheel, { passive: false, capture: true });
 
   const handleResize = () => {
     const w = container.clientWidth || window.innerWidth;
@@ -350,7 +485,12 @@ export function createInputController(ctx: InputControllerContext): InputControl
     camera.updateProjectionMatrix();
     sceneHandles.renderer.setSize(w, h);
     if (sceneHandles.composer) sceneHandles.composer.setSize(w, h);
-    if (sceneHandles.bloomPass) sceneHandles.bloomPass.resolution.set(w, h);
+    if (sceneHandles.bloomPass) {
+      sceneHandles.bloomPass.resolution.set(
+        Math.max(1, Math.floor(w * 0.5)),
+        Math.max(1, Math.floor(h * 0.5))
+      );
+    }
   };
   const resizeObs = new ResizeObserver(handleResize);
   resizeObs.observe(container);
@@ -366,10 +506,17 @@ export function createInputController(ctx: InputControllerContext): InputControl
       if (isNeighborhood) {
         rayHoveredId = null;
         rayHoveredBridgeId = null;
+        const curSelected = propsRef.current.selectedStellarId;
         const localHit = hits.find((h) => typeof h.object.userData.localBodyId === 'string');
-        const stellarHit = hits.find((h) => typeof h.object.userData.stellarId === 'string');
+        const otherScreenStar = pickStellarByScreenPos(26, curSelected, false);
+        const otherRayHit = hits.find(
+          (h) =>
+            typeof h.object.userData.stellarId === 'string' &&
+            h.object.userData.stellarId !== curSelected
+        );
+        const anyStellarHit = hits.find((h) => typeof h.object.userData.stellarId === 'string');
         const cloudHit = hits.find((h) => typeof h.object.userData.gasCloudId === 'string');
-        if (localHit) {
+        if (localHit && (!otherScreenStar || localHit.object.userData.localBodyId !== propsRef.current.selectedLocalBodyId)) {
           const ud = localHit.object.userData;
           rayHoveredLocalBody = {
             id: ud.localBodyId as string,
@@ -381,8 +528,13 @@ export function createInputController(ctx: InputControllerContext): InputControl
           rayHoveredCloudId = null;
         } else {
           rayHoveredLocalBody = null;
-          rayHoveredStellarId = stellarHit ? (stellarHit.object.userData.stellarId as string) : null;
-          rayHoveredCloudId = !stellarHit && cloudHit ? (cloudHit.object.userData.gasCloudId as string) : null;
+          const resolvedStar =
+            otherScreenStar ??
+            (otherRayHit?.object.userData.stellarId as string | undefined) ??
+            (anyStellarHit?.object.userData.stellarId as string | undefined) ??
+            null;
+          rayHoveredStellarId = resolvedStar;
+          rayHoveredCloudId = !resolvedStar && cloudHit ? (cloudHit.object.userData.gasCloudId as string) : null;
         }
       } else {
         rayHoveredStellarId = null;
@@ -390,8 +542,11 @@ export function createInputController(ctx: InputControllerContext): InputControl
         rayHoveredLocalBody = null;
         const firstHit = hits[0]?.object;
         const bridgeId = firstHit?.userData.stellarId as string | undefined;
-        if (isSolar && bridgeId && bridgeId !== 'sol') {
-          rayHoveredBridgeId = bridgeId;
+        const solarDist = isSolar ? camera.position.distanceTo(solarGroup.position) : 0;
+        const screenBridgeId =
+          isSolar && solarDist >= 310 ? pickStellarByScreenPos(24, 'sol', solarDist < 430) : null;
+        if (isSolar && ((bridgeId && bridgeId !== 'sol') || screenBridgeId)) {
+          rayHoveredBridgeId = (bridgeId && bridgeId !== 'sol' ? bridgeId : screenBridgeId) ?? null;
           rayHoveredId = null;
         } else {
           rayHoveredBridgeId = null;
@@ -456,7 +611,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
     viewportEl.removeEventListener('contextmenu', onContextMenu);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
-    viewportEl.removeEventListener('wheel', onWheel);
+    viewportEl.removeEventListener('wheel', onWheel, true);
   };
 
   return {
@@ -498,6 +653,14 @@ export function createInputController(ctx: InputControllerContext): InputControl
         : null,
     getHoveredLocalBodyId: () =>
       propsRef.current.viewMode === 'neighborhood' ? (rayHoveredLocalBody?.id ?? null) : null,
+    consumeOrbitZoomLog: () => {
+      const v = pendingOrbitWheelLog;
+      pendingOrbitWheelLog = 0;
+      return v;
+    },
+    clearOrbitZoomLog: () => {
+      pendingOrbitWheelLog = 0;
+    },
     dispose,
   };
 }

@@ -296,28 +296,44 @@ export function createSolarPhotosphereMaterial(): THREE.ShaderMaterial {
         vec3 texCol = texture2D(uSunTex, texUv).rgb;
         vec3 col = mix(procCol, texCol * (0.72 + gran * 0.58 + faculae * 0.45 - sunspotUmbra * 0.42), uHasTex * 0.62);
 
-        // Physically calibrated solar limb darkening (Eddington profile I(mu) ~ 0.4 + 0.6*mu^0.55)
+        // Physically calibrated solar linear limb darkening I(mu) = 1 - u * (1 - mu), u = 0.60
         float ndotv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
-        float limb = pow(ndotv, 0.52);
-        vec3 limbTint = mix(vec3(1.0, 0.46, 0.12), vec3(1.0), limb);
-        col *= limbTint * (0.44 + 0.78 * limb);
+        float limb = 1.0 - 0.60 * (1.0 - ndotv);
+        vec3 limbTint = mix(vec3(1.0, 0.50, 0.16), vec3(1.0), pow(ndotv, 0.55));
+        col *= limbTint * limb * 1.16;
 
-        // HDR solar radiance triggers natural UnrealBloomPass above 1.0 threshold
-        gl_FragColor = vec4(col * 1.58 * uAlpha, uAlpha);
+        // HDR solar radiance triggers natural UnrealBloomPass above 1.04 threshold
+        gl_FragColor = vec4(col * 1.55 * uAlpha, uAlpha);
       }
     `,
     transparent: true,
     depthWrite: true,
   });
 
-  loadRepoTexture('/textures/sun.jpg', { srgb: true, wrapS: THREE.RepeatWrapping }).then((tex) => {
-    if (tex) {
+  applySolarTextureResolution(mat, '2k');
+
+  return mat;
+}
+
+export function applySolarTextureResolution(
+  mat: THREE.ShaderMaterial,
+  resolution: '2k' | '8k'
+): void {
+  const candidates =
+    resolution === '8k'
+      ? ['/assets/textures/8k_sun.jpg', '/assets/textures/2k_sun.jpg', '/textures/sun.jpg']
+      : ['/assets/textures/2k_sun.jpg', '/textures/sun.jpg'];
+
+  loadFirstAvailableTexture(candidates, {
+    srgb: true,
+    wrapS: THREE.RepeatWrapping,
+    tryKtx2: false,
+  }).then((tex) => {
+    if (tex && mat.uniforms?.uSunTex && mat.uniforms?.uHasTex) {
       mat.uniforms.uSunTex.value = tex;
       mat.uniforms.uHasTex.value = 1.0;
     }
   });
-
-  return mat;
 }
 
 export function createFresnelHaloMaterial(
@@ -578,7 +594,8 @@ export function createDeepSpaceNebulaDome(): {
       varying vec3 vDir;
       void main() {
         vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position = vec4(clipPos.xy, clipPos.w * 0.9999, clipPos.w);
       }
     `,
     fragmentShader: `
@@ -625,54 +642,61 @@ export function createDeepSpaceNebulaDome(): {
           vDir.z
         );
         float band = exp(-abs(tilted.y) * 9.5);
-        float bulgeMask = exp(-pow(length(tilted.xz - vec2(0.85, 0.25)) * 1.9, 2.0)) * exp(-abs(tilted.y) * 5.0);
+        vec3 mwBandCol = vec3(0.0);
+        float darkRift = 1.0;
 
-        float starCloudA = fbm(tilted * 4.5 + vec3(1.2, 0.4, -0.8));
-        float starCloudB = fbm(tilted * 11.0 + vec3(4.0, -2.0, 1.5));
+        // Skip expensive 3D fbm noise outside the visible Milky Way band (~75% of screen pixels)
+        if (band > 0.004) {
+          float bulgeMask = exp(-pow(length(tilted.xz - vec2(0.85, 0.25)) * 1.9, 2.0)) * exp(-abs(tilted.y) * 5.0);
+          float starCloudA = fbm(tilted * 4.5 + vec3(1.2, 0.4, -0.8));
+          float starCloudB = noise(tilted * 11.0 + vec3(4.0, -2.0, 1.5)) * 0.65
+            + noise(tilted * 22.8 + vec3(7.1, -0.3, 6.7)) * 0.35;
 
-        // Dark Great Rift interstellar dust filaments slicing the Milky Way midplane
-        float riftNoise = fbm(tilted * vec3(5.5, 18.0, 5.5));
-        float darkRift = 1.0 - smoothstep(0.42, 0.68, riftNoise) * exp(-abs(tilted.y) * 16.0) * 0.88;
+          // Dark Great Rift interstellar dust filaments slicing the Milky Way midplane
+          float riftNoise = fbm(tilted * vec3(5.5, 18.0, 5.5));
+          darkRift = 1.0 - smoothstep(0.42, 0.68, riftNoise) * exp(-abs(tilted.y) * 16.0) * 0.88;
 
-        // True pitch-black empty space outside the galactic band
-        vec3 baseVoid = vec3(0.0, 0.0, 0.0);
-        vec3 outerStarHaze = vec3(0.012, 0.015, 0.022);
-        vec3 bulgeStarHaze = vec3(0.036, 0.028, 0.018);
+          vec3 outerStarHaze = vec3(0.012, 0.015, 0.022);
+          vec3 bulgeStarHaze = vec3(0.036, 0.028, 0.018);
+          mwBandCol = mix(outerStarHaze, bulgeStarHaze, clamp(bulgeMask * 1.4, 0.0, 1.0));
+          mwBandCol *= (0.45 + 0.65 * starCloudA * 0.7 + 0.35 * starCloudB);
 
-        vec3 mwBandCol = mix(outerStarHaze, bulgeStarHaze, clamp(bulgeMask * 1.4, 0.0, 1.0));
-        mwBandCol *= (0.45 + 0.65 * starCloudA * 0.7 + 0.35 * starCloudB);
-
-        if (uTintShift > 0.5) {
-          mwBandCol *= vec3(0.9, 1.02, 1.16);
+          if (uTintShift > 0.5) {
+            mwBandCol *= vec3(0.9, 1.02, 1.16);
+          }
         }
 
-        // Ultra-fine unresolved Milky Way pinpoint background stars
+        // Ultra-fine unresolved Milky Way pinpoint background stars (skip jitter hashes for non-star cells)
         vec3 cellCoord = vDir * 240.0;
         vec3 starCell = floor(cellCoord);
-        vec3 cellLocal = fract(cellCoord) - 0.5;
         float starProb = hash(starCell);
-        vec3 jitter = vec3(
-          hash(starCell + vec3(1.3, 0.0, 0.0)) - 0.5,
-          hash(starCell + vec3(0.0, 2.7, 0.0)) - 0.5,
-          hash(starCell + vec3(0.0, 0.0, 4.1)) - 0.5
-        ) * 0.42;
-        vec3 delta = cellLocal - jitter;
-        float radialPinpoint = exp(-dot(delta, delta) * 38.0);
-        float microStar = smoothstep(0.962, 0.9995, starProb) * radialPinpoint * (0.22 + 0.88 * band);
-        float microTwinkle = 0.72 + 0.28 * sin(uTime * 2.1 + starProb * 62.8);
+        float microStar = 0.0;
+        if (starProb > 0.962) {
+          vec3 cellLocal = fract(cellCoord) - 0.5;
+          vec3 jitter = vec3(
+            hash(starCell + vec3(1.3, 0.0, 0.0)) - 0.5,
+            hash(starCell + vec3(0.0, 2.7, 0.0)) - 0.5,
+            hash(starCell + vec3(0.0, 0.0, 4.1)) - 0.5
+          ) * 0.42;
+          vec3 delta = cellLocal - jitter;
+          float radialPinpoint = exp(-dot(delta, delta) * 38.0);
+          float microTwinkle = 0.72 + 0.28 * sin(uTime * 2.1 + starProb * 62.8);
+          microStar = smoothstep(0.962, 0.9995, starProb) * radialPinpoint * (0.22 + 0.88 * band) * microTwinkle;
+        }
 
-        vec3 finalCol = baseVoid
-          + mwBandCol * band * darkRift * (0.65 + 0.35 * uIntensity)
-          + vec3(0.88, 0.91, 0.98) * microStar * microTwinkle * darkRift * 0.75 * uIntensity;
+        vec3 finalCol = mwBandCol * band * darkRift * (0.65 + 0.35 * uIntensity)
+          + vec3(0.88, 0.91, 0.98) * microStar * darkRift * 0.75 * uIntensity;
         gl_FragColor = vec4(finalCol, 1.0);
       }
     `,
     side: THREE.BackSide,
     depthWrite: false,
+    depthTest: false,
   });
 
   const mesh = new THREE.Mesh(geo, material);
   mesh.name = 'deep-space-nebula';
+  mesh.frustumCulled = false;
   mesh.renderOrder = -10;
   return { mesh, material };
 }
@@ -1485,8 +1509,8 @@ export function createPlanetAssembly(
 
   const surfaceMesh = new THREE.Mesh(sphereGeo, surfaceMat);
   surfaceMesh.scale.y = oblatenessScaleY;
-  surfaceMesh.castShadow = !isSoftwareGl;
-  surfaceMesh.receiveShadow = !isSoftwareGl;
+  surfaceMesh.castShadow = false;
+  surfaceMesh.receiveShadow = false;
   axialGroup.add(surfaceMesh);
 
   // Async hydrate NASA/Solar-System-3D/Solar System Scope planetary maps (normal-map preferred with bump fallback)
@@ -1896,23 +1920,26 @@ export function createPlanetAssembly(
       });
     } else if (mSpec.id === 'phobos' || mSpec.id === 'deimos') {
       const glbUrl = mSpec.id === 'phobos' ? '/models/phobos.glb' : '/models/deimos.glb';
-      loadNormalizedGltfParts(glbUrl).then((asset) => {
-        if (asset && asset.parts.length > 0) {
-          const part = asset.parts[0];
-          moonMesh.geometry = part.geometry;
-          if (part.map) {
-            moonMat.map = part.map;
+      const delayMs = mSpec.id === 'phobos' ? 4500 : 6500;
+      window.setTimeout(() => {
+        loadNormalizedGltfParts(glbUrl).then((asset) => {
+          if (asset && asset.parts.length > 0) {
+            const part = asset.parts[0];
+            moonMesh.geometry = part.geometry;
+            if (part.map) {
+              moonMat.map = part.map;
+            }
+            if (part.normalMap) {
+              moonMat.normalMap = part.normalMap;
+              moonMat.bumpMap = null;
+            } else if (part.bumpMap) {
+              moonMat.bumpMap = part.bumpMap;
+            }
+            moonMat.roughness = 0.94;
+            moonMat.needsUpdate = true;
           }
-          if (part.normalMap) {
-            moonMat.normalMap = part.normalMap;
-            moonMat.bumpMap = null;
-          } else if (part.bumpMap) {
-            moonMat.bumpMap = part.bumpMap;
-          }
-          moonMat.roughness = 0.94;
-          moonMat.needsUpdate = true;
-        }
-      });
+        });
+      }, delayMs);
     }
 
     const moonSelectionRing = new THREE.LineLoop(

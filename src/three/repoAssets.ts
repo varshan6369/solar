@@ -4,18 +4,89 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 
 const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('/draco/');
-dracoLoader.preload();
-
 const ktx2Loader = new KTX2Loader();
 ktx2Loader.setTranscoderPath('/basis/');
 
 const textureLoader = new THREE.TextureLoader();
 const gltfLoader = new GLTFLoader();
-gltfLoader.setDRACOLoader(dracoLoader);
-gltfLoader.setKTX2Loader(ktx2Loader);
 
 let ktx2Supported = false;
+let dracoReadyPromise: Promise<boolean> | null = null;
+let dracoAttached = false;
+
+function isWasmMagic(buf: ArrayBuffer): boolean {
+  if (buf.byteLength < 4) return false;
+  const view = new Uint8Array(buf, 0, 4);
+  return view[0] === 0x00 && view[1] === 0x61 && view[2] === 0x73 && view[3] === 0x6d;
+}
+
+function isLikelyHtml(text: string, contentType: string): boolean {
+  const ct = contentType.toLowerCase();
+  if (ct.includes('text/html') || ct.includes('application/xhtml')) return true;
+  const trimmed = text.trimStart();
+  return trimmed.startsWith('<');
+}
+
+async function fetchValidatedDracoBlobs(): Promise<{ js: string; wasm: string } | null> {
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+  const jsUrl = `${base}draco/draco_wasm_wrapper.js`;
+  const wasmUrl = `${base}draco/draco_decoder.wasm`;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const [jsRes, wasmRes] = await Promise.all([fetch(jsUrl), fetch(wasmUrl)]);
+      if (jsRes.ok && wasmRes.ok) {
+        const [jsText, wasmBuf] = await Promise.all([jsRes.text(), wasmRes.arrayBuffer()]);
+        if (
+          jsText.length > 0 &&
+          !isLikelyHtml(jsText, jsRes.headers.get('content-type') || '') &&
+          isWasmMagic(wasmBuf)
+        ) {
+          const jsBlobUrl = URL.createObjectURL(
+            new Blob([jsText], { type: 'text/javascript' })
+          );
+          const wasmBlobUrl = URL.createObjectURL(
+            new Blob([wasmBuf], { type: 'application/wasm' })
+          );
+          return { js: jsBlobUrl, wasm: wasmBlobUrl };
+        }
+      }
+    } catch {
+      // Transient network / server restart error — retry once below
+    }
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  return null;
+}
+
+/**
+ * Lazily validates and attaches DRACOLoader using verified JS + WASM bytes so
+ * a transient HTML fallback (e.g. SPA 200 HTML or dev-server restart) can never
+ * be compiled into DRACOLoader's blob Web Worker and throw `Unexpected token '<'`.
+ */
+function ensureDracoLoaderReady(): Promise<boolean> {
+  if (dracoAttached) return Promise.resolve(true);
+  if (dracoReadyPromise) return dracoReadyPromise;
+
+  dracoReadyPromise = (async () => {
+    const blobs = await fetchValidatedDracoBlobs();
+    if (!blobs) {
+      dracoReadyPromise = null;
+      return false;
+    }
+    // three@0.187 DRACOLoader.setDecoderPath accepts { js, wasm } object URLs
+    (dracoLoader as unknown as { setDecoderPath: (p: { js: string; wasm: string }) => void }).setDecoderPath(
+      blobs
+    );
+    gltfLoader.setDRACOLoader(dracoLoader);
+    dracoAttached = true;
+    return true;
+  })();
+
+  return dracoReadyPromise;
+}
 
 const assetExistsCache = new Map<string, Promise<boolean>>();
 const texturePromiseCache = new Map<string, Promise<THREE.Texture | null>>();
@@ -53,7 +124,14 @@ export interface LoadTextureOptions {
 export function initRepoAssetLoaders(renderer: THREE.WebGLRenderer): void {
   try {
     ktx2Loader.detectSupport(renderer);
-    ktx2Supported = true;
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+    ktx2Loader.setTranscoderPath(`${base}basis/`);
+    checkRepoAssetExists(`${base}basis/basis_transcoder.js`).then((ok) => {
+      if (ok) {
+        gltfLoader.setKTX2Loader(ktx2Loader);
+        ktx2Supported = true;
+      }
+    });
   } catch {
     ktx2Supported = false;
   }
@@ -212,6 +290,7 @@ export function loadNormalizedGltfParts(url: string): Promise<NormalizedGltfAsse
     if (!(await checkRepoAssetExists(url))) {
       return null;
     }
+    await ensureDracoLoaderReady();
 
     return new Promise<NormalizedGltfAsset | null>((resolve) => {
       gltfLoader.load(
@@ -292,6 +371,7 @@ export async function loadNormalizedGltfScene(url: string): Promise<THREE.Group 
   if (!(await checkRepoAssetExists(url))) {
     return null;
   }
+  await ensureDracoLoaderReady();
 
   return new Promise<THREE.Group | null>((resolve) => {
     gltfLoader.load(
@@ -302,17 +382,31 @@ export async function loadNormalizedGltfScene(url: string): Promise<THREE.Group 
         model.updateMatrixWorld(true);
 
         const box = new THREE.Box3().setFromObject(model);
+        if (box.isEmpty()) {
+          resolve(null);
+          return;
+        }
         const center = box.getCenter(new THREE.Vector3());
         const size = box.getSize(new THREE.Vector3());
         const maxHalf = Math.max(size.x, size.y, size.z) * 0.5;
-        const scale = maxHalf > 1e-6 ? 1 / maxHalf : 1;
+        if (!Number.isFinite(maxHalf) || maxHalf <= 1e-6) {
+          resolve(null);
+          return;
+        }
+        const scale = 1 / maxHalf;
 
+        // Center BEFORE uniform scale via a nested pivot so off-origin NASA GLBs
+        // (e.g. iss.glb at y≈+41) land at exact (0,0,0) instead of offsetting by -center.
+        const pivot = new THREE.Group();
         model.position.sub(center);
-        model.scale.multiplyScalar(scale);
+        pivot.scale.setScalar(scale);
+        pivot.add(model);
 
+        let meshCount = 0;
         model.traverse((obj) => {
           const mesh = obj as THREE.Mesh;
           if (!mesh.isMesh) return;
+          meshCount++;
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           mats.forEach((m) => {
             const std = m as THREE.MeshStandardMaterial;
@@ -322,14 +416,25 @@ export async function loadNormalizedGltfScene(url: string): Promise<THREE.Group 
             if (std.normalMap) std.normalMap.colorSpace = THREE.NoColorSpace;
             if (std.roughnessMap) std.roughnessMap.colorSpace = THREE.NoColorSpace;
             if (std.metalnessMap) std.metalnessMap.colorSpace = THREE.NoColorSpace;
-            if (typeof std.metalness === 'number' && std.metalness > 0.35) {
-              std.envMapIntensity = Math.max(std.envMapIntensity ?? 0.5, 0.9);
+            if (typeof std.envMapIntensity === 'number') {
+              std.envMapIntensity = Math.max(std.envMapIntensity, std.metalness > 0.35 ? 1.35 : 0.95);
+            }
+            if (std.emissive && std.emissive.getHex() === 0 && !std.emissiveMap) {
+              // Subtle ambient bounce so dark MLI foils remain visible in outer-system shadow
+              std.emissive.setRGB(0.06, 0.07, 0.09);
+              std.emissiveIntensity = 1.0;
             }
             std.needsUpdate = true;
           });
         });
 
-        root.add(model);
+        if (meshCount === 0) {
+          resolve(null);
+          return;
+        }
+
+        root.add(pivot);
+        root.updateMatrixWorld(true);
         resolve(root);
       },
       undefined,

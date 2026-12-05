@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  BookOpen,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -14,7 +15,8 @@ import {
 } from 'lucide-react';
 import { PC_TO_LY } from '../astronomy/coords';
 import { STELLAR_CATALOG } from '../astronomy/stellarCatalog';
-import { NeighborhoodControlsState } from '../three/stellarModels';
+import { STELLAR_PHYSICS_CONFIG } from '../astronomy/stellarPhysicsConfig';
+import { NeighborhoodControlsState, StellarScaleMode } from '../three/stellarModels';
 
 interface NeighborhoodDockProps {
   controls: NeighborhoodControlsState;
@@ -30,6 +32,7 @@ interface NeighborhoodDockProps {
   onToggleAutoTour: () => void;
   onWarpOut: () => void;
   onExportPng: () => void;
+  onOpenCredits?: () => void;
 }
 
 interface SliderSpec {
@@ -66,6 +69,7 @@ export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
   onToggleAutoTour,
   onWarpOut,
   onExportPng,
+  onOpenCredits,
 }) => {
   const [showSliders, setShowSliders] = useState(
     () => typeof window === 'undefined' || window.innerWidth >= 768
@@ -75,6 +79,14 @@ export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
     controls.unitMode === 'pc'
       ? `${(cameraDistanceLy / PC_TO_LY).toFixed(2)} pc`
       : `${cameraDistanceLy < 100 ? cameraDistanceLy.toFixed(2) : Math.round(cameraDistanceLy)} ly`;
+
+  const isTrueRatioActive =
+    controls.scaleMode === 'true-ratio' ||
+    (controls.scaleMode === 'auto' && Boolean(selectedStellarId) && selectedStellarId !== 'sol');
+  const activeScaleLabel = isTrueRatioActive
+    ? 'Scale: True Ratios (Focused)'
+    : 'Scale: Compressed (Overview)';
+  const selectedPhys = selectedStellarId ? STELLAR_PHYSICS_CONFIG[selectedStellarId] : undefined;
 
   return (
     <section
@@ -124,6 +136,32 @@ export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
             <option value="balanced">Quality: Balanced</option>
           </select>
 
+          <select
+            aria-label="Radius scale mode"
+            data-testid="scale-mode-select"
+            value={controls.scaleMode}
+            onChange={(e) => onChangeControls({ scaleMode: e.target.value as StellarScaleMode })}
+            className="px-2 py-1 rounded-md border border-slate-700 bg-[#030509] text-[11px] font-mono text-slate-200 focus:outline-none focus:border-sky-400"
+          >
+            <option value="auto">{activeScaleLabel}</option>
+            <option value="compressed">Scale: Compressed (Log)</option>
+            <option value="true-ratio">Scale: True Ratios</option>
+          </select>
+
+          <button
+            type="button"
+            data-testid="texture-res-toggle-btn"
+            onClick={() =>
+              onChangeControls({
+                textureResolution: controls.textureResolution === '2k' ? '8k' : '2k',
+              })
+            }
+            title="Toggle Sun SDO texture resolution (2K default / optional 8K)"
+            className="px-2 py-1 rounded-md border border-slate-700 bg-[#070B14] text-[11px] font-mono text-amber-200 hover:border-amber-400/50 whitespace-nowrap"
+          >
+            Tex: {controls.textureResolution.toUpperCase()}
+          </button>
+
           <button
             type="button"
             data-testid="unit-toggle-btn"
@@ -132,6 +170,32 @@ export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
           >
             Units: {controls.unitMode}
           </button>
+
+          {selectedPhys?.spinPeriodMs && (
+            <span
+              data-testid="pulsar-slowmo-badge"
+              className="px-2 py-1 rounded bg-sky-500/15 border border-sky-400/40 text-[11px] font-mono tabular-nums text-sky-200 whitespace-nowrap"
+            >
+              ×{controls.pulsarSlowdown} slow motion ({selectedPhys.spinPeriodMs} ms real)
+            </span>
+          )}
+
+          {selectedStellarId === 'wise-0855' && (
+            <button
+              type="button"
+              data-testid="wise-mode-dock-btn"
+              onClick={() =>
+                onChangeControls({
+                  wiseViewMode: controls.wiseViewMode === 'infrared' ? 'visible' : 'infrared',
+                })
+              }
+              className="px-2 py-1 rounded border border-fuchsia-400/45 bg-fuchsia-500/15 text-[11px] font-mono text-fuchsia-200 hover:bg-fuchsia-500/25 whitespace-nowrap"
+            >
+              {controls.wiseViewMode === 'infrared'
+                ? 'Infrared false-color (JWST view)'
+                : 'Visible (near-black plum)'}
+            </button>
+          )}
         </div>
 
         {/* Scale HUD + Primary Actions */}
@@ -217,6 +281,18 @@ export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
             <Camera className="w-3 h-3 text-sky-400" aria-hidden="true" />
             <span>PNG</span>
           </button>
+
+          {onOpenCredits && (
+            <button
+              type="button"
+              data-testid="neighborhood-credits-btn"
+              onClick={onOpenCredits}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-[#070B14] text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap"
+            >
+              <BookOpen className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+              <span>Credits</span>
+            </button>
+          )}
 
           <button
             type="button"

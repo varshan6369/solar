@@ -37,6 +37,7 @@ import {
   createSunAssembly,
   MoonAssembly,
 } from './celestialModels';
+import { computeDynamicCameraFrustum } from './cameraFrustum';
 import { DistantStarField } from './distantStarField';
 import { initRepoAssetLoaders } from './repoAssets';
 import { buildAllSpacecraftAssemblies } from './spacecraftModels';
@@ -98,10 +99,12 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+  const isMobileDevice = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  const maxDpr = isSoftwareGl ? 1 : isMobileDevice ? 1.25 : Math.min(window.devicePixelRatio, 1.5);
+  renderer.setPixelRatio(maxDpr);
   renderer.setSize(width, height);
-  renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // No light in the scene casts shadow maps; keep shadowMap disabled to avoid dead shader/pass cost
+  renderer.shadowMap.enabled = false;
 
   // Initialize KTX2/Basis transcoder support detection immediately after WebGLRenderer creation
   initRepoAssetLoaders(renderer);
@@ -136,7 +139,23 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   scene.environment = envTex;
   pmremGenerator.dispose();
 
-  const camera = new THREE.PerspectiveCamera(48, width / height, 0.08, 12000);
+  const initialSolarDist = OVERVIEW_CAM_POS.distanceTo(OVERVIEW_TARGET);
+  const initialFrustum = computeDynamicCameraFrustum({
+    viewMode: propsRef.current.viewMode,
+    isWarping: false,
+    showNbInSolar: false,
+    camDistOrigin: OVERVIEW_CAM_POS.length(),
+    solarCamDistSun: initialSolarDist,
+    focusDist: initialSolarDist,
+    nearestSolidDist: Math.max(1, initialSolarDist - 160),
+    hasCloseSelection: propsRef.current.selectedId !== null,
+  });
+  const camera = new THREE.PerspectiveCamera(
+    48,
+    width / height,
+    initialFrustum.near,
+    initialFrustum.far
+  );
   camera.position.copy(OVERVIEW_CAM_POS);
 
   // GPU-only Half-Float HDR UnrealBloomPass + OutputPass post-processing (threshold >= 1.04 so planets never bloom)
@@ -144,13 +163,20 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   let composer: EffectComposer | null = null;
   let bloomPass: UnrealBloomPass | null = null;
   if (!isSoftwareGl) {
+    const hdrSamples = isMobileDevice ? 0 : maxDpr > 1.25 ? 2 : 2;
     hdrTarget = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
-      samples: 4,
+      samples: hdrSamples,
     });
     composer = new EffectComposer(renderer, hdrTarget);
     composer.addPass(new RenderPass(scene, camera));
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.42, 0.6, 1.06);
+    // Half-resolution bloom cuts Gaussian blur GPU fill-rate by 4x with identical soft glow
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+      0.42,
+      0.6,
+      1.06
+    );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
   }
@@ -180,7 +206,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const nebulaDome = createDeepSpaceNebulaDome();
   scene.add(nebulaDome.mesh);
 
-  const starfield = new DistantStarField(56_000);
+  const starfield = new DistantStarField(isMobileDevice ? 14_000 : 24_000);
   scene.add(starfield.points);
 
   // =========================================================================
@@ -225,11 +251,12 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
 
   for (const id of PLANET_ORDER) {
     const p = planets[id];
+    if (!p) continue;
     solarGroup.add(p.orbitLine);
     solarGroup.add(p.root);
     planetInteractables.push(p.hitProxy);
-    for (const m of p.moons) {
-      moonMap.set(m.id, m);
+    for (const m of p.moons ?? []) {
+      if (m) moonMap.set(m.id, m);
     }
   }
 
@@ -243,18 +270,22 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
 
   // Artificial Satellites & Deep Space Probes
   const spacecraft = buildAllSpacecraftAssemblies();
-  if (spacecraft.iss.orbitRing) {
+  if (spacecraft.iss?.orbitRing && planets.earth?.axialGroup) {
     planets.earth.axialGroup.add(spacecraft.iss.orbitRing);
   }
-  planets.earth.root.add(spacecraft.iss.root);
+  if (spacecraft.iss?.root && planets.earth?.root) {
+    planets.earth.root.add(spacecraft.iss.root);
+  }
 
-  solarGroup.add(spacecraft.jwst.root);
+  if (spacecraft.jwst?.root) {
+    solarGroup.add(spacecraft.jwst.root);
+  }
 
   const junoOrbitGroup = new THREE.Group();
   junoOrbitGroup.rotation.x = Math.PI * 0.44;
-  if (spacecraft.juno.orbitRing) junoOrbitGroup.add(spacecraft.juno.orbitRing);
-  junoOrbitGroup.add(spacecraft.juno.root);
-  planets.jupiter.root.add(junoOrbitGroup);
+  if (spacecraft.juno?.orbitRing) junoOrbitGroup.add(spacecraft.juno.orbitRing);
+  if (spacecraft.juno?.root) junoOrbitGroup.add(spacecraft.juno.root);
+  planets.jupiter?.root.add(junoOrbitGroup);
 
   const voyagerBasePos = new THREE.Vector3(145, 58, -92);
   spacecraft.voyager1.root.position.copy(voyagerBasePos);
@@ -354,29 +385,40 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const massInputs: Array<{ x: number; z: number; massWeight: number }> = [];
 
   for (const id of PLANET_ORDER) {
+    const p = planets[id];
     const st = computePlanetState(id, initialJd);
+    if (!st || !Number.isFinite(st.sceneX) || !Number.isFinite(st.sceneY) || !Number.isFinite(st.sceneZ)) {
+      continue;
+    }
     latestStates[id] = st;
-    planets[id].root.position.set(st.sceneX, st.sceneY, st.sceneZ);
-    massInputs.push({ x: st.sceneX, z: st.sceneZ, massWeight: PLANET_MASS_WEIGHTS[id] });
+    if (p?.root) {
+      p.root.position.set(st.sceneX, st.sceneY, st.sceneZ);
+    }
+    massInputs.push({ x: st.sceneX, z: st.sceneZ, massWeight: PLANET_MASS_WEIGHTS[id] ?? 1 });
   }
   const initCometSt = computeCometState('comet', initialJd);
   const initCometAhead = computeCometState('comet', initialJd + 0.05);
-  latestStates.comet = initCometSt;
-  comet.updateComet(
-    initCometSt,
-    initCometAhead,
-    0,
-    0,
-    1.0,
-    renderer.getPixelRatio(),
-    propsRef.current.showOrbits,
-    false,
-    0.016
-  );
+  if (initCometSt && initCometAhead) {
+    latestStates.comet = initCometSt;
+    comet.updateComet(
+      initCometSt,
+      initCometAhead,
+      0,
+      0,
+      1.0,
+      renderer.getPixelRatio(),
+      propsRef.current.showOrbits,
+      false,
+      0.016
+    );
+  }
 
   const latestBarycenter = computeSolarBarycenterOffset(latestStates);
   for (const id of PLANET_ORDER) {
-    latestPhysics[id] = computeBodyAstrophysics(id, latestStates[id], latestStates);
+    const st = latestStates[id];
+    if (st) {
+      latestPhysics[id] = computeBodyAstrophysics(id, st, latestStates);
+    }
   }
   latestPhysics.comet = computeBodyAstrophysics('comet', initCometSt, latestStates);
   gravityWell.updateGravityWell(massInputs, 1.0);

@@ -533,7 +533,12 @@ export class DistantStarField {
             1.1,
             22.0
           );
-          gl_Position = projectionMatrix * mvPosition;
+          vec4 clipPos = projectionMatrix * mvPosition;
+          if (mvPosition.z < 0.0) {
+            // Skybox infinity depth: stays occluded behind opaque planets/stars but never far-plane clipped
+            clipPos.z = clipPos.w * 0.9998;
+          }
+          gl_Position = clipPos;
         }
       `,
       fragmentShader: /* glsl */ `
@@ -553,11 +558,14 @@ export class DistantStarField {
           float core = exp(-d * d * 24.0);
           float halo = exp(-d * 4.8) * 0.46 * edgeFade;
 
-          float ax = abs(uv.x);
-          float ay = abs(uv.y);
-          float spikeX = exp(-ay * 34.0) * exp(-ax * 6.2);
-          float spikeY = exp(-ax * 34.0) * exp(-ay * 6.2);
-          float spikes = (spikeX + spikeY) * 0.52 * vFlare * edgeFade;
+          float spikes = 0.0;
+          if (vFlare > 0.001) {
+            float ax = abs(uv.x);
+            float ay = abs(uv.y);
+            float spikeX = exp(-ay * 34.0) * exp(-ax * 6.2);
+            float spikeY = exp(-ax * 34.0) * exp(-ay * 6.2);
+            spikes = (spikeX + spikeY) * 0.52 * vFlare * edgeFade;
+          }
 
           vec3 scintTint = vColor * vec3(1.0 + vChromaShift * 0.35, 1.0, 1.0 - vChromaShift * 0.35);
           float lum = (core + halo + spikes) * vTwinkle * vMag;

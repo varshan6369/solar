@@ -66,6 +66,7 @@ export interface NeighborhoodStageHandles {
   gasCloudInteractables: THREE.Object3D[];
   setWaypoint: (raHours: number, decDeg: number, distanceLy: number) => THREE.Vector3;
   clearWaypoint: () => void;
+  setLightsEnabled: (enabled: boolean) => void;
   getRecommendedFocusDistance: (id: string) => number;
   getLocalMemberWorldPos: (stellarId: string, localBodyId: string, out: THREE.Vector3) => boolean;
   getLocalMemberFocusDistance: (stellarId: string, localBodyId: string) => number;
@@ -93,12 +94,16 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
   root.rotation.x = -OBLIQUITY_J2000_RAD;
   root.visible = false;
 
-  // Calibrated subtle scene lights scoped exclusively to Tier 2
+  // Calibrated subtle scene lights scoped exclusively to full Tier 2 mode.
+  // Kept hidden while previewed inside Solar mode so Three.js never recompiles all Solar PBR shaders on zoom-out.
   const keyLight = new THREE.DirectionalLight(0xfff4ea, 0.9);
   keyLight.position.set(120, 180, 90);
+  keyLight.visible = false;
   const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.45);
   rimLight.position.set(-140, -60, -120);
+  rimLight.visible = false;
   const fillLight = new THREE.AmbientLight(0x1e293b, 0.35);
+  fillLight.visible = false;
   root.add(keyLight, rimLight, fillLight);
 
   // Subtle Equatorial Distance Scale Rings (OFF by default — whisper-faint astrometry guides when enabled)
@@ -325,6 +330,13 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
     clearWaypoint: () => {
       waypointGroup.visible = false;
     },
+    setLightsEnabled: (enabled: boolean) => {
+      if (keyLight.visible !== enabled) {
+        keyLight.visible = enabled;
+        rimLight.visible = enabled;
+        fillLight.visible = enabled;
+      }
+    },
     getRecommendedFocusDistance,
     getLocalMemberWorldPos,
     getLocalMemberFocusDistance,
@@ -342,20 +354,33 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
       hoveredLocalBodyId = null,
       solarCamDistSun = undefined
     ) => {
-      scaleRingsGroup.visible = controls.showScaleRings && visibilityGain > 0.15;
-      decorativeBackdropPoints.visible = controls.decorativeBackdrop && visibilityGain > 0.25;
-      gasClouds.update(ambientTime, localCameraPos, controls, visibilityGain, hoveredCloudId);
+      scaleRingsGroup.visible =
+        solarCamDistSun === undefined && controls.showScaleRings && visibilityGain > 0.15;
+      decorativeBackdropPoints.visible =
+        solarCamDistSun === undefined && controls.decorativeBackdrop && visibilityGain > 0.25;
+      // Keep volumetric interstellar gas clouds exclusively in 1:1 Neighborhood space (they are gated past 14 ly anyway)
+      const cloudGain = solarCamDistSun === undefined ? visibilityGain : 0;
+      gasClouds.root.visible = controls.showGasClouds && cloudGain > 0.005;
+      if (gasClouds.root.visible) {
+        gasClouds.update(ambientTime, localCameraPos, controls, cloudGain, hoveredCloudId);
+      }
       if (waypointGroup.visible) {
         waypointGroup.rotation.y += rawDt * 0.9;
       }
 
       for (const asm of assemblies) {
+        // In 500x-scaled outer Solar preview, keep assemblies <= 90 ly (<= 45,000 units) for sharp depth precision;
+        // bright distant anchors like Betelgeuse are already rendered at exact J2000 RA/Dec by DistantStarField.
+        if (solarCamDistSun !== undefined && asm.entry.distanceLy > 90) {
+          asm.root.visible = false;
+          continue;
+        }
         const entryGain =
           solarCamDistSun === undefined || asm.entry.id === 'sol'
             ? 1.0
             : asm.entry.apparentMagFromSol <= NAKED_EYE_MAG_LIMIT
-              ? THREE.MathUtils.smoothstep(solarCamDistSun, 295, 620)
-              : THREE.MathUtils.smoothstep(solarCamDistSun, 360, 700);
+              ? THREE.MathUtils.smoothstep(solarCamDistSun, 285, 580)
+              : THREE.MathUtils.smoothstep(solarCamDistSun, 340, 660);
         asm.update(
           dtSim,
           rawDt,

@@ -654,6 +654,9 @@ export default function App() {
               selectedLocalBodyId={selectedLocalBodyId}
               unitMode={neighborhoodControls.unitMode}
               binaryExaggerated={neighborhoodControls.binaryExaggerated}
+              controls={neighborhoodControls}
+              onChangeControls={handleChangeNeighborhoodControls}
+              onOpenCredits={() => setShowCredits(true)}
               onSelectLocalBody={(localId) => handleSelectLocalBody(localId, selectedStellarId)}
               onFlyTo={() => setNeighborhoodFlyNonce((n) => n + 1)}
               onClose={handleReturnOverview}
@@ -674,6 +677,7 @@ export default function App() {
             onToggleAutoTour={() => setAutoTourActive((a) => !a)}
             onWarpOut={() => handleChangeViewMode('solar')}
             onExportPng={() => setExportPngNonce((n) => n + 1)}
+            onOpenCredits={() => setShowCredits(true)}
           />
         </>
       )}
