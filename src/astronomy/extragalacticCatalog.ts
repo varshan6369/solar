@@ -501,11 +501,11 @@ export interface CosmicCheckpoint {
 /** 7 inside-out milestones matching the continuous logarithmic slider (u in [0, 1]). */
 export const COSMIC_CHECKPOINTS: CosmicCheckpoint[] = [
   { id: 'earth', label: 'Earth', u: 0.0, viewMode: 'solar', distUnits: 3.6, focusEarth: true },
-  { id: 'solar', label: 'Solar', u: 0.14, viewMode: 'solar', distUnits: 92 },
-  { id: 'neighborhood', label: 'Stars', u: 0.34, viewMode: 'neighborhood', distUnits: 24 },
-  { id: 'milkyway', label: 'Milky Way', u: 0.54, viewMode: 'milkyway', distUnits: 165 },
-  { id: 'localgroup', label: 'Local Group', u: 0.70, viewMode: 'localgroup', distUnits: 95 },
-  { id: 'supercluster', label: 'Laniakea', u: 0.85, viewMode: 'supercluster', distUnits: 155 },
+  { id: 'solar', label: 'Solar', u: 0.13, viewMode: 'solar', distUnits: 92 },
+  { id: 'neighborhood', label: 'Stars', u: 0.31, viewMode: 'neighborhood', distUnits: 24 },
+  { id: 'milkyway', label: 'Milky Way', u: 0.52, viewMode: 'milkyway', distUnits: 145 },
+  { id: 'localgroup', label: 'Local Group', u: 0.72, viewMode: 'localgroup', distUnits: 95 },
+  { id: 'supercluster', label: 'Laniakea', u: 0.86, viewMode: 'supercluster', distUnits: 155 },
   { id: 'universe', label: 'Universe', u: 1.0, viewMode: 'universe', distUnits: 520 },
 ];
 
@@ -519,12 +519,12 @@ interface LadderSegment {
 }
 
 export const COSMIC_LADDER_SEGMENTS: LadderSegment[] = [
-  { mode: 'solar', uMin: 0.0, uMax: 0.24, dMin: 3.4, dMax: 760, tierTitle: 'Solar System' },
-  { mode: 'neighborhood', uMin: 0.24, uMax: 0.44, dMin: 1.52, dMax: 2250, tierTitle: 'Stellar Neighborhood' },
-  { mode: 'milkyway', uMin: 0.44, uMax: 0.61, dMin: 24, dMax: 620, tierTitle: 'Milky Way Galaxy' },
-  { mode: 'localgroup', uMin: 0.61, uMax: 0.76, dMin: 11.5, dMax: 330, tierTitle: 'Local Group' },
-  { mode: 'supercluster', uMin: 0.76, uMax: 0.90, dMin: 13.5, dMax: 390, tierTitle: 'Laniakea Supercluster' },
-  { mode: 'universe', uMin: 0.90, uMax: 1.0, dMin: 18, dMax: 560, tierTitle: 'Observable Universe' },
+  { mode: 'solar', uMin: 0.0, uMax: 0.22, dMin: 3.4, dMax: 760, tierTitle: 'Solar System' },
+  { mode: 'neighborhood', uMin: 0.22, uMax: 0.40, dMin: 1.55, dMax: 2200, tierTitle: 'Stellar Neighborhood' },
+  { mode: 'milkyway', uMin: 0.40, uMax: 0.65, dMin: 34, dMax: 540, tierTitle: 'Milky Way Galaxy' },
+  { mode: 'localgroup', uMin: 0.65, uMax: 0.78, dMin: 12.5, dMax: 325, tierTitle: 'Local Group' },
+  { mode: 'supercluster', uMin: 0.78, uMax: 0.90, dMin: 14.5, dMax: 385, tierTitle: 'Laniakea Supercluster' },
+  { mode: 'universe', uMin: 0.90, uMax: 1.0, dMin: 19, dMax: 560, tierTitle: 'Observable Universe' },
 ];
 
 function clamp01(v: number): number {

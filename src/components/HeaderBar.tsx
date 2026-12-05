@@ -6,6 +6,7 @@ import {
   Navigation,
   Orbit,
   Palette,
+  Radio,
   RotateCcw,
   Sparkles,
   Stars,
@@ -43,6 +44,8 @@ interface HeaderBarProps {
   onToggleConstellations: () => void;
   onToggleAudioMute: () => void;
   onReturnOverview: () => void;
+  liveFeedsOpen: boolean;
+  onToggleLiveFeeds: () => void;
   onSyncLive: () => void;
   onOpenCredits: () => void;
 }
@@ -86,6 +89,8 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
   onToggleConstellations,
   onToggleAudioMute,
   onReturnOverview,
+  liveFeedsOpen,
+  onToggleLiveFeeds,
   onSyncLive,
   onOpenCredits,
 }) => {
@@ -460,6 +465,22 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
         >
           {formatUtcTimestamp(utcDate)}
         </span>
+
+        <button
+          type="button"
+          data-testid="live-feeds-btn"
+          onClick={onToggleLiveFeeds}
+          aria-pressed={liveFeedsOpen}
+          title="Live NASA NeoWs, JPL Horizons missions, Eclipses, APOD & EPIC Earth"
+          className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            liveFeedsOpen
+              ? 'bg-sky-500/25 text-sky-100 border-sky-400/55'
+              : 'bg-[#0D1322] text-slate-200 border-slate-700 hover:border-sky-400/45 hover:text-white'
+          }`}
+        >
+          <Radio className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+          <span className="hidden sm:inline">Live Feeds</span>
+        </button>
 
         <button
           type="button"

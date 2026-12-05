@@ -1,3 +1,4 @@
+import * as Astronomy from 'astronomy-engine';
 import {
   CELESTIAL_BODIES,
   CometId,
@@ -9,6 +10,34 @@ import {
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
+const J2000_OBLIQUITY_RAD = 23.4392911 * DEG2RAD;
+const COS_OBL = Math.cos(J2000_OBLIQUITY_RAD);
+const SIN_OBL = Math.sin(J2000_OBLIQUITY_RAD);
+/** Safe high-precision VSOP87 epoch window in astronomy-engine (~1750 to ~2250 CE) */
+const ASTRONOMY_MIN_JD = 2360234.5;
+const ASTRONOMY_MAX_JD = 2542854.5;
+
+const PLANET_TO_ASTRONOMY_BODY: Record<PlanetId, Astronomy.Body> = {
+  mercury: Astronomy.Body.Mercury,
+  venus: Astronomy.Body.Venus,
+  earth: Astronomy.Body.Earth,
+  mars: Astronomy.Body.Mars,
+  jupiter: Astronomy.Body.Jupiter,
+  saturn: Astronomy.Body.Saturn,
+  uranus: Astronomy.Body.Uranus,
+  neptune: Astronomy.Body.Neptune,
+};
+
+export interface EclipsePrediction {
+  type: 'solar' | 'lunar';
+  kind: string;
+  peakDate: Date;
+  peakJd: number;
+  peakUtcLabel: string;
+  obscuration?: number;
+  magnitude?: number;
+  durationMin?: number;
+}
 const AU_KM = 149_597_870.7;
 const AU_METERS = 149_597_870_700;
 const SOLAR_RADIUS_KM = 696_340;
@@ -207,13 +236,132 @@ export function computeStateFromElements(
 
 /**
  * Computes the J2000.0 heliocentric state of a planet at a given Julian Date.
+ * Uses astronomy-engine (VSOP87/NOVAS-grade) inside 1750–2250 CE and falls back
+ * seamlessly to J2000 secular Keplerian elements for deep-time epochs.
  */
 export function computePlanetState(planetId: PlanetId, jd: number): HeliocentricState {
   const el = CELESTIAL_BODIES[planetId].elements;
   if (!el) {
     throw new Error(`Missing orbital elements for ${planetId}`);
   }
+
+  if (jd >= ASTRONOMY_MIN_JD && jd <= ASTRONOMY_MAX_JD) {
+    try {
+      const body = PLANET_TO_ASTRONOMY_BODY[planetId];
+      const astroTime = Astronomy.MakeTime(julianDateToDate(jd));
+      const eqj = Astronomy.HelioVector(body, astroTime);
+      // Rotate J2000 mean equatorial (EQJ) -> J2000 mean ecliptic (ECL)
+      const xAU = eqj.x;
+      const yAU = eqj.y * COS_OBL + eqj.z * SIN_OBL;
+      const zAU = -eqj.y * SIN_OBL + eqj.z * COS_OBL;
+      const distanceAU = Math.hypot(xAU, yAU, zAU);
+      const eclipticLongitudeDeg = normalizeDeg(Math.atan2(yAU, xAU) * RAD2DEG);
+      const T = (jd - 2451545.0) / 36525.0;
+      const a = el.a + el.aDot * T;
+      const varpiDeg = el.varpi + el.varpiDot * T;
+      const trueAnomalyDeg = normalizeDeg(eclipticLongitudeDeg - varpiDeg);
+      const vAuPerDay = Math.sqrt(Math.max(0, GM_SUN_AU_DAY * (2 / distanceAU - 1 / a)));
+      const orbitalVelocityKmS = (vAuPerDay * AU_KM) / SECONDS_PER_DAY;
+      const { sceneX, sceneY, sceneZ } = eclipticAuToScenePosition(xAU, yAU, zAU);
+      return {
+        xAU,
+        yAU,
+        zAU,
+        sceneX,
+        sceneY,
+        sceneZ,
+        distanceAU,
+        distanceMillionKm: (distanceAU * AU_KM) / 1_000_000,
+        eclipticLongitudeDeg,
+        orbitalVelocityKmS,
+        trueAnomalyDeg,
+      };
+    } catch {
+      // Fall through to analytical J2000 elements on any range issue
+    }
+  }
+
   return computeStateFromElements(el, jd);
+}
+
+/**
+ * Returns the geocentric Moon vector rotated to J2000 ecliptic coordinates (AU)
+ * using astronomy-engine's ELP/MPP02-derived GeoMoon solver.
+ */
+export function computeMoonGeocentricEclipticAU(jd: number): {
+  xAU: number;
+  yAU: number;
+  zAU: number;
+  distanceKm: number;
+} | null {
+  if (jd < ASTRONOMY_MIN_JD || jd > ASTRONOMY_MAX_JD) return null;
+  try {
+    const astroTime = Astronomy.MakeTime(julianDateToDate(jd));
+    const eqj = Astronomy.GeoMoon(astroTime);
+    const xAU = eqj.x;
+    const yAU = eqj.y * COS_OBL + eqj.z * SIN_OBL;
+    const zAU = -eqj.y * SIN_OBL + eqj.z * COS_OBL;
+    return {
+      xAU,
+      yAU,
+      zAU,
+      distanceKm: Math.hypot(xAU, yAU, zAU) * AU_KM,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function formatUtcCompact(d: Date): string {
+  return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+}
+
+/**
+ * Predicts the next global Solar Eclipse after the given Julian Date via astronomy-engine.
+ */
+export function searchNextSolarEclipse(afterJd: number): EclipsePrediction | null {
+  try {
+    // Advance slightly past current peak so repeated clicks step to the following eclipse
+    const start = Astronomy.MakeTime(julianDateToDate(afterJd + 1.5));
+    const info = Astronomy.SearchGlobalSolarEclipse(start);
+    const peakDate = info.peak.date;
+    return {
+      type: 'solar',
+      kind: String(info.kind),
+      peakDate,
+      peakJd: dateToJulianDate(peakDate),
+      peakUtcLabel: formatUtcCompact(peakDate),
+      obscuration: typeof info.obscuration === 'number' ? info.obscuration : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Predicts the next Lunar Eclipse after the given Julian Date via astronomy-engine.
+ */
+export function searchNextLunarEclipse(afterJd: number): EclipsePrediction | null {
+  try {
+    const start = Astronomy.MakeTime(julianDateToDate(afterJd + 1.5));
+    const info = Astronomy.SearchLunarEclipse(start);
+    const peakDate = info.peak.date;
+    const sdTotal = typeof info.sd_total === 'number' ? info.sd_total : 0;
+    const sdPartial = typeof info.sd_partial === 'number' ? info.sd_partial : 0;
+    const sdPenum = typeof info.sd_penum === 'number' ? info.sd_penum : 0;
+    const durationMin = Math.round((sdTotal > 0 ? sdTotal : sdPartial > 0 ? sdPartial : sdPenum) * 2);
+    return {
+      type: 'lunar',
+      kind: String(info.kind),
+      peakDate,
+      peakJd: dateToJulianDate(peakDate),
+      peakUtcLabel: formatUtcCompact(peakDate),
+      magnitude: typeof info.obscuration === 'number' ? info.obscuration : undefined,
+      durationMin: durationMin > 0 ? durationMin : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

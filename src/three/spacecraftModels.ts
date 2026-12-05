@@ -309,8 +309,11 @@ export function buildAllSpacecraftAssemblies(): Record<SpacecraftId, SpacecraftA
     hitRadius: number;
   }> = [
     { id: 'iss', model: buildIssGroup(), scale: 1.0, glbUrl: '/models/iss.glb', glbNormalizedRadius: 0.34, orbitRadius: 1.18, hitRadius: 0.48 },
+    { id: 'hubble', model: buildIssGroup(), scale: 0.72, glbUrl: '/models/hubble.glb', glbNormalizedRadius: 0.30, orbitRadius: 1.38, hitRadius: 0.44 },
     { id: 'jwst', model: buildJwstGroup(), scale: 1.15, glbUrl: '/models/jwst.glb', glbNormalizedRadius: 0.32, hitRadius: 0.55 },
+    { id: 'parker', model: buildJunoGroup(), scale: 1.15, glbUrl: '/models/parker.glb', glbNormalizedRadius: 0.38, orbitRadius: 8.6, hitRadius: 0.9 },
     { id: 'juno', model: buildJunoGroup(), scale: 1.35, glbUrl: '/models/juno.glb', glbNormalizedRadius: 0.36, orbitRadius: 2.8, hitRadius: 0.65 },
+    { id: 'cassini', model: buildVoyagerGroup(), scale: 1.05, glbUrl: '/models/cassini.glb', glbNormalizedRadius: 0.36, orbitRadius: 3.35, hitRadius: 0.7 },
     { id: 'voyager1', model: buildVoyagerGroup(), scale: 3.2, glbUrl: '/models/voyager1.glb', glbNormalizedRadius: 0.42, hitRadius: 2.2 },
   ];
 
@@ -324,7 +327,14 @@ export function buildAllSpacecraftAssemblies(): Record<SpacecraftId, SpacecraftA
 
     // Stagger heavy NASA GLB upgrades (smallest first or spaced out) so hosted startup stays responsive
     // while procedural spacecraft models remain immediately visible.
-    const staggerMs = id === 'juno' ? 800 : id === 'iss' ? 1600 : id === 'voyager1' ? 2800 : 3800 + idx * 200;
+    const staggerMs =
+      id === 'juno' ? 600
+      : id === 'cassini' ? 900
+      : id === 'parker' ? 1200
+      : id === 'iss' ? 1600
+      : id === 'hubble' ? 2200
+      : id === 'voyager1' ? 2800
+      : 3600 + idx * 200;
     window.setTimeout(() => {
       loadNormalizedGltfScene(glbUrl)
         .then((glbGroup) => {

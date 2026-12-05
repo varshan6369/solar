@@ -151,7 +151,7 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
 
   return (
     <div
-      className="pointer-events-none fixed bottom-[68px] left-1/2 z-20 w-[min(1080px,95vw)] md:w-[min(960px,calc(100vw-290px))] lg:w-[min(1080px,calc(100vw-300px))] transition-transform duration-300 ease-out"
+      className="pointer-events-none fixed bottom-[88px] left-1/2 z-20 w-[min(1080px,95vw)] md:w-[min(960px,calc(100vw-290px))] lg:w-[min(1080px,calc(100vw-300px))] transition-transform duration-300 ease-out"
       style={{
         transform: collapsed ? 'translate(-50%, calc(100% + 16px))' : 'translate(-50%, 0)',
       }}

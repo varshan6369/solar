@@ -21,7 +21,7 @@ export type MoonId =
   | 'titania'
   | 'triton';
 
-export type SpacecraftId = 'iss' | 'jwst' | 'juno' | 'voyager1';
+export type SpacecraftId = 'iss' | 'hubble' | 'jwst' | 'parker' | 'juno' | 'cassini' | 'voyager1';
 
 export type RegionId =
   | 'asteroid-belt'
@@ -423,6 +423,60 @@ export const SPACECRAFT_BY_ID: Record<SpacecraftId, SpacecraftSpec> = {
     highlights: [
       'First solar-powered spacecraft operating as far out as 5.2 AU.',
       'Reaches ~58 km/s during close polar perijove passes.',
+    ],
+  },
+  hubble: {
+    id: 'hubble',
+    name: 'Hubble Telescope',
+    operator: 'NASA / ESA',
+    classification: 'Optical / UV Space Observatory (LEO)',
+    parentId: 'earth',
+    diameterMeters: 13.2,
+    distanceLabel: '535 km altitude',
+    orbitalPeriodLabel: '95.4 min',
+    velocityKmS: 7.59,
+    accentColor: '#38BDF8',
+    summary:
+      'Orbiting above Earth’s atmosphere since 1990, Hubble’s 2.4 m mirror has captured over 1.6 million observations from planetary storms to the Hubble Ultra Deep Field.',
+    highlights: [
+      'Pinned down the expansion rate of the universe and supermassive black holes.',
+      'Serviced five times by Space Shuttle crews in low Earth orbit.',
+    ],
+  },
+  parker: {
+    id: 'parker',
+    name: 'Parker Solar Probe',
+    operator: 'NASA / JHUAPL',
+    classification: 'Heliophysics Inner-Corona Probe',
+    parentId: 'sun',
+    diameterMeters: 3.0,
+    distanceLabel: '0.046 AU perihelion (~6.9M km)',
+    orbitalPeriodLabel: '88 days (resonant)',
+    velocityKmS: 191.0,
+    accentColor: '#F59E0B',
+    summary:
+      'Shielded by an 11.4 cm carbon-composite heat shield, Parker dips directly through the Sun’s corona as the fastest human-made object in history.',
+    highlights: [
+      'First spacecraft to cross the Alfvén critical surface and touch the solar corona.',
+      'Reaches ~692,000 km/h (~192 km/s) at closest solar perihelion.',
+    ],
+  },
+  cassini: {
+    id: 'cassini',
+    name: 'Cassini–Huygens',
+    operator: 'NASA / ESA / ASI',
+    classification: 'Saturn System Orbiter (1997–2017)',
+    parentId: 'saturn',
+    diameterMeters: 6.7,
+    distanceLabel: 'Saturn polar ring-grazing orbit',
+    orbitalPeriodLabel: '6.5 days (Grand Finale)',
+    velocityKmS: 34.0,
+    accentColor: '#EAB308',
+    summary:
+      'Orbited Saturn for 13 years, discovering Enceladus’s subsurface hydrothermal plumes, mapping Titan’s methane seas, and deploying the ESA Huygens lander.',
+    highlights: [
+      'Executed 22 Grand Finale dives inside the gap between Saturn and its D ring.',
+      'Collected the high-resolution mosaics powering modern Saturn maps.',
     ],
   },
   voyager1: {
@@ -988,7 +1042,7 @@ export const COMETS_BY_ID: Record<CometId, CometSpec> = {
 
 export const COMET_ORDER: CometId[] = ['comet'];
 
-export const SPACECRAFT_ORDER: SpacecraftId[] = ['iss', 'jwst', 'juno', 'voyager1'];
+export const SPACECRAFT_ORDER: SpacecraftId[] = ['iss', 'hubble', 'jwst', 'parker', 'juno', 'cassini', 'voyager1'];
 
 export function isPlanetOrSun(id: CelestialBodyId): id is 'sun' | PlanetId {
   return id === 'sun' || (PLANET_ORDER as string[]).includes(id);

@@ -38,6 +38,7 @@ import {
 import {
   loadFirstAvailableTexture,
   loadNormalizedGltfScene,
+  loadRepoTexture,
 } from './repoAssets';
 
 function disposeObject3DResources(root: THREE.Object3D): void {
@@ -107,7 +108,7 @@ export const DEFAULT_NEIGHBORHOOD_CONTROLS: NeighborhoodControlsState = {
   enhancedColor: false,
   binaryExaggerated: true,
   decorativeBackdrop: false,
-  showGasClouds: true,
+  showGasClouds: false,
   unitMode: 'ly',
   quality: 'high',
   textureResolution: '2k',
@@ -503,20 +504,211 @@ function createVegaDebrisDiskMaterial(): THREE.ShaderMaterial {
   });
 }
 
+interface ExoplanetVisualPreset {
+  albedoUrl: string;
+  bumpUrl?: string;
+  tintHex: string;
+  roughness: number;
+  hasClouds: boolean;
+  cloudOpacity?: number;
+  atmoHex?: string;
+  atmoStrength?: number;
+  lavaHeat?: number;
+  oblateness?: number;
+  hasRing?: boolean;
+  spinRate: number;
+  seed: number;
+}
+
+function resolveExoplanetPreset(id: string, fallbackHex: string, inHz: boolean): ExoplanetVisualPreset {
+  const key = id.toLowerCase();
+  if (key.includes('proxima') && key.endsWith('d')) {
+    return {
+      albedoUrl: '/textures/mercury.jpg',
+      bumpUrl: '/textures/mercurybump.jpg',
+      tintHex: '#c8b8a8',
+      roughness: 0.96,
+      hasClouds: false,
+      lavaHeat: 0.22,
+      spinRate: 0.05,
+      seed: 11.3,
+    };
+  }
+  if (key.includes('proxima') && key.endsWith('b')) {
+    return {
+      albedoUrl: '/textures/marsmap.jpg',
+      bumpUrl: '/textures/marsbump.jpg',
+      tintHex: '#c7a48a',
+      roughness: 0.86,
+      hasClouds: true,
+      cloudOpacity: 0.42,
+      atmoHex: '#93c5fd',
+      atmoStrength: 0.22,
+      spinRate: 0.06,
+      seed: 23.7,
+    };
+  }
+  if (key.includes('proxima') && key.endsWith('c')) {
+    return {
+      albedoUrl: '/textures/eris.jpg',
+      tintHex: '#cbd5e1',
+      roughness: 0.78,
+      hasClouds: false,
+      atmoHex: '#a5b4fc',
+      atmoStrength: 0.14,
+      oblateness: 0.955,
+      hasRing: true,
+      spinRate: 0.14,
+      seed: 37.1,
+    };
+  }
+  if (key === 'trappist-1b') {
+    return {
+      albedoUrl: '/textures/jupiterIo.jpg',
+      tintHex: '#b89474',
+      roughness: 0.95,
+      hasClouds: false,
+      lavaHeat: 0.36,
+      spinRate: 0.04,
+      seed: 41.2,
+    };
+  }
+  if (key === 'trappist-1c') {
+    return {
+      albedoUrl: '/textures/venusmap.jpg',
+      bumpUrl: '/textures/venusbump.jpg',
+      tintHex: '#c9a882',
+      roughness: 0.93,
+      hasClouds: false,
+      atmoHex: '#f59e0b',
+      atmoStrength: 0.12,
+      lavaHeat: 0.1,
+      spinRate: 0.045,
+      seed: 53.8,
+    };
+  }
+  if (key === 'trappist-1d') {
+    return {
+      albedoUrl: '/textures/makemake.jpg',
+      tintHex: '#c4a693',
+      roughness: 0.84,
+      hasClouds: true,
+      cloudOpacity: 0.32,
+      atmoHex: '#bae6fd',
+      atmoStrength: 0.18,
+      spinRate: 0.055,
+      seed: 67.4,
+    };
+  }
+  if (key === 'trappist-1e') {
+    return {
+      albedoUrl: '/textures/earth_daymap.jpg',
+      bumpUrl: '/textures/earth_normalmap.jpg',
+      tintHex: '#d8e4ec',
+      roughness: 0.76,
+      hasClouds: true,
+      cloudOpacity: 0.52,
+      atmoHex: '#60a5fa',
+      atmoStrength: 0.26,
+      spinRate: 0.08,
+      seed: 79.1,
+    };
+  }
+  if (key === 'trappist-1f') {
+    return {
+      albedoUrl: '/textures/jupiterEuropa.jpg',
+      tintHex: '#cbd9e6',
+      roughness: 0.72,
+      hasClouds: true,
+      cloudOpacity: 0.26,
+      atmoHex: '#93c5fd',
+      atmoStrength: 0.16,
+      spinRate: 0.065,
+      seed: 89.6,
+    };
+  }
+  if (key === 'trappist-1g') {
+    return {
+      albedoUrl: '/textures/haumea.jpg',
+      tintHex: '#bfc8d4',
+      roughness: 0.78,
+      hasClouds: false,
+      atmoHex: '#a5b4fc',
+      atmoStrength: 0.12,
+      oblateness: 0.97,
+      spinRate: 0.09,
+      seed: 101.5,
+    };
+  }
+  if (key === 'trappist-1h') {
+    return {
+      albedoUrl: '/textures/ceres.jpg',
+      tintHex: '#b4bcc6',
+      roughness: 0.94,
+      hasClouds: false,
+      spinRate: 0.05,
+      seed: 113.9,
+    };
+  }
+  return {
+    albedoUrl: inHz ? '/textures/marsmap.jpg' : '/textures/ceres.jpg',
+    tintHex: fallbackHex,
+    roughness: 0.88,
+    hasClouds: inHz,
+    cloudOpacity: 0.3,
+    atmoHex: inHz ? '#93c5fd' : undefined,
+    atmoStrength: inHz ? 0.18 : 0.0,
+    spinRate: 0.06,
+    seed: 127.0,
+  };
+}
+
 /**
- * 6. TRAPPIST-1 planets shader (no MeshStandardMaterial).
+ * 6. Realistic textured exoplanet 3D assembly (replaces flat marble-like spheres).
+ * Uses real 2K NASA/Solar System Scope planetary maps, rough matte Lommel-Seeliger
+ * terrain shading with 3D micro-relief gradients, optional rotating cloud deck,
+ * subtle Rayleigh scattering limb, and icy ring system (Proxima c).
  */
-function createExoplanetThermalMaterial(baseHex: string, inHz: boolean): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+function buildRealisticExoplanetAssembly(
+  id: string,
+  baseHex: string,
+  inHz: boolean,
+  starLightHex: string,
+  sphereGeo: THREE.BufferGeometry,
+  disposables: Array<{ dispose: () => void }>
+): {
+  group: THREE.Group;
+  surfaceMat: THREE.ShaderMaterial;
+  cloudMesh: THREE.Mesh | null;
+  spinRate: number;
+  updateStarDir: (x: number, y: number, z: number) => void;
+} {
+  const preset = resolveExoplanetPreset(id, baseHex, inHz);
+  const group = new THREE.Group();
+  group.name = `exoplanet-${id}`;
+
+  const surfaceMat = new THREE.ShaderMaterial({
     uniforms: {
       uStarDir: { value: new THREE.Vector3(1, 0, 0) },
-      uColor: { value: new THREE.Color(baseHex) },
-      uInHz: { value: inHz ? 1.0 : 0.0 },
+      uStarLight: { value: new THREE.Color(starLightHex) },
+      uTint: { value: new THREE.Color(preset.tintHex) },
+      uAlbedoMap: { value: null as THREE.Texture | null },
+      uHasAlbedo: { value: 0.0 },
+      uBumpMap: { value: null as THREE.Texture | null },
+      uHasBump: { value: 0.0 },
+      uAtmoColor: { value: new THREE.Color(preset.atmoHex ?? '#000000') },
+      uAtmoStrength: { value: preset.atmoStrength ?? 0.0 },
+      uLavaHeat: { value: preset.lavaHeat ?? 0.0 },
+      uSeed: { value: preset.seed },
     },
     vertexShader: /* glsl */ `
+      varying vec2 vUv;
       varying vec3 vWorldNormal;
+      varying vec3 vLocalDir;
       varying vec3 vViewDir;
       void main() {
+        vUv = uv;
+        vLocalDir = normalize(position);
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         vViewDir = normalize(-mvPos.xyz);
@@ -525,20 +717,192 @@ function createExoplanetThermalMaterial(baseHex: string, inHz: boolean): THREE.S
     `,
     fragmentShader: /* glsl */ `
       uniform vec3 uStarDir;
-      uniform vec3 uColor;
-      uniform float uInHz;
+      uniform vec3 uStarLight;
+      uniform vec3 uTint;
+      uniform sampler2D uAlbedoMap;
+      uniform float uHasAlbedo;
+      uniform sampler2D uBumpMap;
+      uniform float uHasBump;
+      uniform vec3 uAtmoColor;
+      uniform float uAtmoStrength;
+      uniform float uLavaHeat;
+      uniform float uSeed;
+      varying vec2 vUv;
       varying vec3 vWorldNormal;
+      varying vec3 vLocalDir;
       varying vec3 vViewDir;
+      ${GLSL_SIMPLEX_NOISE_3D}
+
       void main() {
-        float ndotl = dot(normalize(vWorldNormal), normalize(uStarDir));
-        float day = smoothstep(-0.18, 0.75, ndotl);
-        float rim = pow(1.0 - max(0.0, dot(normalize(vWorldNormal), normalize(vViewDir))), 2.2);
-        vec3 col = mix(uColor * 0.22, uColor * 1.15, day);
-        col += mix(vec3(1.0, 0.42, 0.22), vec3(0.18, 0.85, 0.76), uInHz) * rim * 0.55;
-        gl_FragColor = vec4(col, 1.0);
+        vec3 N = normalize(vWorldNormal);
+        vec3 L = normalize(uStarDir);
+        vec3 V = normalize(vViewDir);
+
+        // Multi-octave rocky/continental relief for authentic matte planetary micro-texture
+        vec3 p = vLocalDir * 5.2 + vec3(uSeed, -uSeed * 0.6, uSeed * 0.35);
+        float n1 = snoise(p);
+        float n2 = snoise(p * 2.4 + 7.1) * 0.5;
+        float n3 = snoise(p * 5.6 - 3.4) * 0.25;
+        float fbm = n1 + n2 + n3;
+
+        // Perturb surface normal subtly using finite-difference height or bump map
+        float eps = 0.035;
+        float gx = snoise(p + vec3(eps, 0.0, 0.0)) - n1;
+        float gy = snoise(p + vec3(0.0, eps, 0.0)) - n1;
+        float gz = snoise(p + vec3(0.0, 0.0, eps)) - n1;
+        vec3 bumpN = normalize(N - vec3(gx, gy, gz) * 0.65);
+
+        vec3 albedo = uTint * (0.76 + 0.28 * fbm);
+        if (uHasAlbedo > 0.5) {
+          vec3 texCol = texture2D(uAlbedoMap, vUv).rgb;
+          // Mild tint harmonization so real mission maps match exoplanet astrophysics
+          albedo = texCol * mix(vec3(1.0), uTint * 1.15, 0.28);
+        }
+        if (uHasBump > 0.5) {
+          float bC = texture2D(uBumpMap, vUv).r;
+          float bR = texture2D(uBumpMap, vUv + vec2(0.0025, 0.0)).r;
+          float bU = texture2D(uBumpMap, vUv + vec2(0.0, 0.004)).r;
+          float micro = clamp(1.0 + (bR - bC) * 4.2 + (bU - bC) * 4.2, 0.62, 1.38);
+          albedo *= micro;
+        }
+
+        // Lommel-Seeliger / Oren-Nayar rough planetary diffuse lighting (matte, zero marble gloss)
+        float ndotlRaw = dot(bumpN, L);
+        float ndotlMacro = dot(N, L);
+        float ndotv = max(0.04, dot(N, V));
+        float lambert = max(0.0, ndotlRaw);
+        float lommel = lambert / max(0.28, lambert + ndotv * 0.62);
+        float terminator = smoothstep(-0.14, 0.16, ndotlMacro);
+        float lit = mix(lambert, lommel, 0.52) * terminator;
+
+        // Subtle warm twilight band only on planets with atmospheres
+        float twilight = exp(-pow((ndotlMacro + 0.02) / 0.14, 2.0)) * uAtmoStrength * 0.9;
+        vec3 twilightCol = vec3(0.85, 0.42, 0.24) * twilight;
+
+        // Crisp dark nightside (minimal starlight scatter so planets feel massive and 3D)
+        vec3 nightCol = albedo * 0.032;
+        vec3 dayCol = albedo * uStarLight * (lit * 1.18);
+
+        // Optional tectonic lava fissures on hot airless inner rocky worlds (e.g. TRAPPIST-1b, Proxima d)
+        vec3 lavaCol = vec3(0.0);
+        if (uLavaHeat > 0.01) {
+          float crack = 1.0 - abs(snoise(vLocalDir * 11.5 + uSeed));
+          float fissure = smoothstep(0.89, 0.985, crack) * smoothstep(-0.2, 0.7, ndotlMacro);
+          lavaCol = vec3(1.0, 0.34, 0.08) * fissure * uLavaHeat * 2.2;
+        }
+
+        // Delicate dayside-gated Rayleigh atmospheric limb (never a bright neon marble ring)
+        float limb = pow(1.0 - max(0.0, dot(N, V)), 3.6);
+        vec3 atmoRim = uAtmoColor * limb * uAtmoStrength * smoothstep(-0.25, 0.35, ndotlMacro);
+
+        gl_FragColor = vec4(nightCol + dayCol + twilightCol + lavaCol + atmoRim, 1.0);
       }
     `,
   });
+
+  const surfaceMesh = new THREE.Mesh(sphereGeo, surfaceMat);
+  if (preset.oblateness && preset.oblateness !== 1.0) {
+    surfaceMesh.scale.y = preset.oblateness;
+  }
+  group.add(surfaceMesh);
+  disposables.push(surfaceMat);
+
+  void loadRepoTexture(preset.albedoUrl, { srgb: true, maxAnisotropy: 4 }).then((tex) => {
+    if (tex) {
+      surfaceMat.uniforms.uAlbedoMap.value = tex;
+      surfaceMat.uniforms.uHasAlbedo.value = 1.0;
+    }
+  });
+  if (preset.bumpUrl) {
+    void loadRepoTexture(preset.bumpUrl, { srgb: false, maxAnisotropy: 4 }).then((tex) => {
+      if (tex) {
+        surfaceMat.uniforms.uBumpMap.value = tex;
+        surfaceMat.uniforms.uHasBump.value = 1.0;
+      }
+    });
+  }
+
+  let cloudMesh: THREE.Mesh | null = null;
+  let cloudMat: THREE.ShaderMaterial | null = null;
+  if (preset.hasClouds) {
+    cloudMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uCloudMap: { value: null as THREE.Texture | null },
+        uHasCloud: { value: 0.0 },
+        uStarDir: { value: new THREE.Vector3(1, 0, 0) },
+        uStarLight: { value: new THREE.Color(starLightHex) },
+        uOpacity: { value: preset.cloudOpacity ?? 0.38 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        void main() {
+          vUv = uv;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uCloudMap;
+        uniform float uHasCloud;
+        uniform vec3 uStarDir;
+        uniform vec3 uStarLight;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        void main() {
+          if (uHasCloud < 0.5) discard;
+          float c = texture2D(uCloudMap, vUv).r;
+          float ndotl = smoothstep(-0.12, 0.35, dot(normalize(vWorldNormal), normalize(uStarDir)));
+          float alpha = smoothstep(0.22, 0.82, c) * uOpacity * (0.08 + 0.92 * ndotl);
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(uStarLight * (0.12 + 0.95 * ndotl), alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+    });
+    cloudMesh = new THREE.Mesh(sphereGeo, cloudMat);
+    cloudMesh.scale.setScalar(1.022);
+    group.add(cloudMesh);
+    disposables.push(cloudMat);
+
+    void loadRepoTexture('/textures/earth_atmosphere.jpg', { srgb: true, maxAnisotropy: 4 }).then((tex) => {
+      if (tex && cloudMat) {
+        cloudMat.uniforms.uCloudMap.value = tex;
+        cloudMat.uniforms.uHasCloud.value = 1.0;
+      }
+    });
+  }
+
+  if (preset.hasRing) {
+    const ringGeo = new THREE.RingGeometry(1.38, 2.18, 64);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xb6c4d6,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+    ringMesh.rotation.z = 0.38;
+    group.add(ringMesh);
+    disposables.push(ringGeo, ringMat);
+  }
+
+  return {
+    group,
+    surfaceMat,
+    cloudMesh,
+    spinRate: preset.spinRate,
+    updateStarDir: (x: number, y: number, z: number) => {
+      surfaceMat.uniforms.uStarDir.value.set(x, y, z).normalize();
+      if (cloudMat) {
+        cloudMat.uniforms.uStarDir.value.set(x, y, z).normalize();
+      }
+    },
+  };
 }
 
 /**
@@ -1133,10 +1497,16 @@ export function buildStellarNeighborhoodAssemblies(
         proxPlanetsGroup.add(ring);
         const ringMat = ring.material as THREE.LineBasicMaterial;
 
-        const pMat = createExoplanetThermalMaterial(spec.colorHex, spec.inHabitableZone);
-        const pMesh = new THREE.Mesh(sharedSphereGeometry, pMat);
-        pMesh.scale.setScalar(pRadius);
-        proxPlanetsGroup.add(pMesh);
+        const exo = buildRealisticExoplanetAssembly(
+          spec.id,
+          spec.colorHex,
+          spec.inHabitableZone,
+          '#ffd6b0',
+          sharedSphereGeometry,
+          disposables
+        );
+        exo.group.scale.setScalar(pRadius);
+        proxPlanetsGroup.add(exo.group);
 
         // NOTE: mHit attached to pMesh gets parent scale pRadius, so create dedicated anchor node for unscaled proxy + reticle
         const pAnchor = new THREE.Group();
@@ -1151,8 +1521,8 @@ export function buildStellarNeighborhoodAssemblies(
           0.55
         );
 
-        disposables.push(ring.geometry, ringMat, pMat);
-        return { spec, orbitR, pRadius, ringMat, pMat, pMesh, pAnchor, phase: idx * 2.1 + 0.5 };
+        disposables.push(ring.geometry, ringMat);
+        return { spec, orbitR, pRadius, ringMat, exo, pAnchor, phase: idx * 2.1 + 0.5 };
       });
 
       // Coronal flare shockwave ring that expands outward during stochastic flares
@@ -1239,10 +1609,12 @@ export function buildStellarNeighborhoodAssemblies(
           const r = pb.orbitR * controls.starSize;
           const x = Math.cos(pb.phase) * r;
           const z = Math.sin(pb.phase) * r;
-          pb.pMesh.position.set(x, 0, z);
-          pb.pMesh.scale.setScalar(pb.pRadius * Math.max(0.01, clusterGain) * controls.starSize);
+          pb.exo.group.position.set(x, 0, z);
+          pb.exo.group.scale.setScalar(pb.pRadius * Math.max(0.01, clusterGain) * controls.starSize);
+          pb.exo.group.rotation.y += rawDt * pb.exo.spinRate;
+          if (pb.exo.cloudMesh) pb.exo.cloudMesh.rotation.y += rawDt * 0.045;
           pb.pAnchor.position.set(x, 0, z);
-          pb.pMat.uniforms.uStarDir.value.set(-x, 0, -z).normalize();
+          pb.exo.updateStarDir(-x, 0, -z);
         }
         const dynR = getDynamicRadius(controls, isSelected, rawDt);
         primaryMesh.scale.setScalar(dynR);
@@ -1641,11 +2013,17 @@ export function buildStellarNeighborhoodAssemblies(
         planetsGroup.add(ring);
         const ringMat = ring.material as THREE.LineBasicMaterial;
 
-        const pMat = createExoplanetThermalMaterial(spec.colorHex, spec.inHabitableZone);
-        const pMesh = new THREE.Mesh(sharedSphereGeometry, pMat);
         const pRadius = 0.014 + spec.radiusEarth * 0.0045;
-        pMesh.scale.setScalar(pRadius);
-        planetsGroup.add(pMesh);
+        const exo = buildRealisticExoplanetAssembly(
+          `trappist-1${spec.letter}`,
+          spec.colorHex,
+          spec.inHabitableZone,
+          '#ffcca3',
+          sharedSphereGeometry,
+          disposables
+        );
+        exo.group.scale.setScalar(pRadius);
+        planetsGroup.add(exo.group);
 
         const pAnchor = new THREE.Group();
         planetsGroup.add(pAnchor);
@@ -1659,8 +2037,8 @@ export function buildStellarNeighborhoodAssemblies(
           0.50
         );
 
-        disposables.push(ring.geometry, ringMat, pMat);
-        return { spec, orbitR, pRadius, ringMat, pMat, pMesh, pAnchor, phase: idx * 1.1 };
+        disposables.push(ring.geometry, ringMat);
+        return { spec, orbitR, pRadius, ringMat, exo, pAnchor, phase: idx * 1.1 };
       });
 
       disposables.push(mat);
@@ -1696,10 +2074,12 @@ export function buildStellarNeighborhoodAssemblies(
           const r = tp.orbitR * controls.starSize;
           const x = Math.cos(tp.phase) * r;
           const z = Math.sin(tp.phase) * r;
-          tp.pMesh.position.set(x, 0, z);
-          tp.pMesh.scale.setScalar(tp.pRadius * Math.max(0.01, clusterGain) * controls.starSize);
+          tp.exo.group.position.set(x, 0, z);
+          tp.exo.group.scale.setScalar(tp.pRadius * Math.max(0.01, clusterGain) * controls.starSize);
+          tp.exo.group.rotation.y += rawDt * tp.exo.spinRate;
+          if (tp.exo.cloudMesh) tp.exo.cloudMesh.rotation.y += rawDt * 0.05;
           tp.pAnchor.position.set(x, 0, z);
-          tp.pMat.uniforms.uStarDir.value.set(-x, 0, -z).normalize();
+          tp.exo.updateStarDir(-x, 0, -z);
         }
       };
     } else if (sig === 'betelgeuse-convective-dimming') {

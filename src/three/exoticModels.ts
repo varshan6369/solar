@@ -16,6 +16,7 @@ import {
 } from '../astronomy/galactic';
 import { GLSL_SIMPLEX_NOISE_3D, GLSL_VORONOI_3D } from './glslNoise';
 import { createSoftGlowSpriteTexture } from './proceduralTextures';
+import { loadNormalizedGltfScene } from './repoAssets';
 
 export interface ExoticBodyAssembly {
   id: ExoticBodyId;
@@ -543,6 +544,60 @@ export function buildExoticAssemblies(): ExoticSystemAssemblies {
       const spinAxisGroup = new THREE.Group();
       spinAxisGroup.rotation.z = THREE.MathUtils.degToRad(16);
       heroCoreGroup.add(spinAxisGroup);
+
+      // Official NASA Chandra X-Ray Observatory 3D Crab Nebula (M1) shell (strictly inside hero view)
+      const chandraShellMat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uInnerColor: { value: new THREE.Color(0x38bdf8) },
+          uOuterColor: { value: new THREE.Color(0xf97316) },
+          uOpacity: { value: 0.24 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vNormalView;
+          varying vec3 vViewDir;
+          varying float vRad;
+          void main() {
+            vRad = length(position);
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vNormalView = normalize(normalMatrix * normal);
+            vViewDir = normalize(-mv.xyz);
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uInnerColor;
+          uniform vec3 uOuterColor;
+          uniform float uOpacity;
+          varying vec3 vNormalView;
+          varying vec3 vViewDir;
+          varying float vRad;
+          void main() {
+            float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+            float fresnel = pow(1.0 - ndv, 1.85);
+            float t = smoothstep(0.18, 0.92, vRad);
+            vec3 col = mix(uInnerColor, uOuterColor, t);
+            float a = (0.08 + 0.92 * fresnel) * uOpacity;
+            gl_FragColor = vec4(col * a, a);
+          }
+        `,
+      });
+      void loadNormalizedGltfScene('/models/crab_nebula.glb').then((crabGroup) => {
+        if (!crabGroup) return;
+        crabGroup.name = 'chandra-crab-nebula-m1';
+        crabGroup.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.material = chandraShellMat;
+          m.renderOrder = 2;
+        });
+        crabGroup.scale.setScalar(26.5);
+        crabGroup.rotation.set(0.28, -0.4, 0.14);
+        heroCoreGroup.add(crabGroup);
+      });
 
       // Spins around physical spin axis Ω
       const spinRotorGroup = new THREE.Group();

@@ -1295,22 +1295,28 @@ export function createPlanetAssembly(
   const segs = 72;
   const sphereGeo = new THREE.SphereGeometry(r, segs, segs);
 
+  // Exact IAU 2015 rotational flattening (1 - f, where f = (R_eq - R_pol) / R_eq)
   const oblatenessScaleY =
     id === 'saturn'
-      ? 0.902
+      ? 0.90204
       : id === 'jupiter'
-        ? 0.935
+        ? 0.93513
         : id === 'uranus'
-          ? 0.977
+          ? 0.97707
           : id === 'neptune'
-            ? 0.983
-            : 1.0;
+            ? 0.98292
+            : id === 'mars'
+              ? 0.99411
+              : id === 'earth'
+                ? 0.99665
+                : 1.0;
 
   const isGasOrIceGiant = id === 'jupiter' || id === 'saturn' || id === 'uranus' || id === 'neptune';
   const isRegolithWorld = id === 'mercury' || id === 'mars';
   const hasRings = id === 'saturn' || id === 'uranus';
-  const ringInnerR = id === 'saturn' ? r * 1.28 : r * 1.48;
-  const ringOuterR = id === 'saturn' ? r * 2.46 : r * 1.98;
+  // Exact IAU main ring radial spans (Saturn C-to-A outer edge: 1.24–2.27 R_s; Uranus 6-to-epsilon: 1.50–2.00 R_u)
+  const ringInnerR = id === 'saturn' ? r * 1.24 : r * 1.50;
+  const ringOuterR = id === 'saturn' ? r * 2.27 : r * 2.00;
 
   const planetShaderUniforms: NonNullable<PlanetAssembly['planetShaderUniforms']> = {
     uSunPos: { value: new THREE.Vector3(0, 0, 0) },
@@ -1966,9 +1972,25 @@ export function createPlanetAssembly(
       loadRepoTexture('/textures/jupiterCallisto.jpg', { ...mAniso, srgb: true }).then((t) => {
         if (t) { moonMat.map = t; moonMat.needsUpdate = true; }
       });
+    } else if (mSpec.id === 'enceladus') {
+      loadRepoTexture('/textures/haumea.jpg', { ...mAniso, srgb: true }).then((t) => {
+        if (t) { moonMat.map = t; moonMat.roughness = 0.58; moonMat.needsUpdate = true; }
+      });
+    } else if (mSpec.id === 'titan') {
+      loadRepoTexture('/textures/venus_atmosphere.jpg', { ...mAniso, srgb: true }).then((t) => {
+        if (t) { moonMat.map = t; moonMat.color.set('#e8b86d'); moonMat.roughness = 0.88; moonMat.needsUpdate = true; }
+      });
+    } else if (mSpec.id === 'titania') {
+      loadRepoTexture('/textures/ceres.jpg', { ...mAniso, srgb: true }).then((t) => {
+        if (t) { moonMat.map = t; moonMat.roughness = 0.92; moonMat.needsUpdate = true; }
+      });
+    } else if (mSpec.id === 'triton') {
+      loadRepoTexture('/textures/eris.jpg', { ...mAniso, srgb: true }).then((t) => {
+        if (t) { moonMat.map = t; moonMat.roughness = 0.74; moonMat.needsUpdate = true; }
+      });
     } else if (mSpec.id === 'phobos' || mSpec.id === 'deimos') {
       const glbUrl = mSpec.id === 'phobos' ? '/models/phobos.glb' : '/models/deimos.glb';
-      const delayMs = mSpec.id === 'phobos' ? 4500 : 6500;
+      const delayMs = mSpec.id === 'phobos' ? 350 : 650;
       window.setTimeout(() => {
         loadNormalizedGltfParts(glbUrl).then((asset) => {
           if (asset && asset.parts.length > 0) {
@@ -2408,9 +2430,16 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
   fallbackMesh.frustumCulled = false;
   group.add(fallbackMesh);
 
-  loadNormalizedGltfParts('/models/asteroidPack.glb').then((asset) => {
-    if (!asset || asset.parts.length === 0) return;
-    const variantCount = Math.min(6, asset.parts.length);
+  Promise.all([
+    loadNormalizedGltfParts('/models/asteroidPack.glb'),
+    loadNormalizedGltfParts('/models/bennu.glb'),
+  ]).then(([packAsset, bennuAsset]) => {
+    const combinedParts = [
+      ...(bennuAsset?.parts ?? []),
+      ...(packAsset?.parts ?? []),
+    ];
+    if (combinedParts.length === 0) return;
+    const variantCount = Math.min(7, combinedParts.length);
     const buckets: number[][] = Array.from({ length: variantCount }, () => []);
     for (let i = 0; i < count; i++) {
       buckets[i % variantCount].push(i);
@@ -2423,7 +2452,7 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
     const composed = new THREE.Matrix4();
 
     for (let v = 0; v < variantCount; v++) {
-      const part = asset.parts[v];
+      const part = combinedParts[v];
       const indices = buckets[v];
       if (indices.length === 0) continue;
 
@@ -2513,9 +2542,16 @@ export function createKuiperBeltInstanced(count = 520): THREE.Group {
   fallbackMesh.frustumCulled = false;
   group.add(fallbackMesh);
 
-  loadNormalizedGltfParts('/models/asteroidPack.glb').then((asset) => {
-    if (!asset || asset.parts.length === 0) return;
-    const variantCount = Math.min(4, asset.parts.length);
+  Promise.all([
+    loadNormalizedGltfParts('/models/asteroidPack.glb'),
+    loadNormalizedGltfParts('/models/bennu.glb'),
+  ]).then(([packAsset, bennuAsset]) => {
+    const combinedParts = [
+      ...(bennuAsset?.parts ?? []),
+      ...(packAsset?.parts ?? []),
+    ];
+    if (combinedParts.length === 0) return;
+    const variantCount = Math.min(5, combinedParts.length);
     const buckets: number[][] = Array.from({ length: variantCount }, () => []);
     for (let i = 0; i < count; i++) {
       buckets[i % variantCount].push(i);
@@ -2528,7 +2564,7 @@ export function createKuiperBeltInstanced(count = 520): THREE.Group {
     const composed = new THREE.Matrix4();
 
     for (let v = 0; v < variantCount; v++) {
-      const part = asset.parts[v];
+      const part = combinedParts[v];
       const indices = buckets[v];
       if (indices.length === 0) continue;
 

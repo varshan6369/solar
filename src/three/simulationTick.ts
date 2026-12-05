@@ -515,11 +515,13 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
               : 0.36;
     }
 
-    // Hold camera safely at the boundary while waiting for React to commit a seamless stage handoff
+    // Hold camera safely at the boundary while waiting for React to commit AND on the landing frame
+    // before line 868 consumes `pendingHandoff`, so Auto-Zoom and wheel zoom never compute `curU`
+    // from the previous tier's raw camera distance (which caused skipping past the Milky Way).
     const awaitingPreserveHandoff =
       seamlessHandoffRef.current.active &&
-      seamlessHandoffRef.current.preserveView &&
-      seamlessHandoffRef.current.toStage !== curViewMode;
+      (seamlessHandoffRef.current.preserveView ||
+        typeof seamlessHandoffRef.current.targetDistUnits === 'number');
 
     // Handle interactive Zoom Handle clicks + normalized capture-phase mouse/trackpad wheel zoom
     if (zoomRequestRef.current && zoomRequestRef.current.nonce !== lastZoomHandled) {
@@ -690,16 +692,25 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           ? camera.position.distanceTo(controls.target)
           : camera.position.distanceTo(anchor);
       const curU = cameraToCosmicLogU(curViewMode, curD);
-      const deltaU = (activeTour.direction === 'out' ? 1 : -1) * activeTour.speed * 0.028 * rawDt;
+      const tierPace =
+        curViewMode === 'milkyway'
+          ? 0.45
+          : curViewMode === 'localgroup'
+            ? 0.76
+            : curViewMode === 'supercluster' || curViewMode === 'universe'
+              ? 0.84
+              : 0.94;
+      const dirSign = activeTour.direction === 'out' ? 1 : -1;
+      const deltaU = dirSign * activeTour.speed * 0.026 * tierPace * rawDt;
       const nextU = THREE.MathUtils.clamp(curU + deltaU, 0, 1);
-      appliedZoomRate = Math.max(appliedZoomRate, activeTour.speed * 1.15);
+      appliedZoomRate = Math.max(appliedZoomRate, activeTour.speed * tierPace * 0.95);
 
       if ((activeTour.direction === 'out' && nextU >= 0.999) || (activeTour.direction === 'in' && nextU <= 0.001)) {
         propsRef.current.onUserInterruptTour?.();
       } else {
         const nextTarget = cosmicLogUToTarget(nextU);
         // Gentle orbital rotation so 3D depth reads continuously during the tour
-        const orbitAngle = rawDt * 0.055 * (activeTour.direction === 'out' ? 1 : -1);
+        const orbitAngle = rawDt * 0.048 * dirSign;
         scratch.delta.subVectors(camera.position, controls.target);
         if (scratch.delta.lengthSq() < 1e-4) scratch.delta.set(0.38, 0.36, 0.85);
         const cosA = Math.cos(orbitAngle);
@@ -712,30 +723,43 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           if (curViewMode === 'solar' && nextTarget.distUnits > 16 && propsRef.current.selectedId === 'earth') {
             propsRef.current.onSelectBody(null);
           }
-          controls.target.lerp(anchor, 1 - Math.exp(-3.5 * rawDt));
+          controls.target.lerp(anchor, 1 - Math.exp(-4.2 * rawDt));
           camera.position.copy(controls.target).addScaledVector(scratch.delta, nextTarget.distUnits);
+          // Sync OrbitControls internal spherical state cleanly so damping never fights the tour
+          const prevDamp = controls.enableDamping;
+          controls.enableDamping = false;
+          controls.update();
+          controls.enableDamping = prevDamp;
         } else {
+          // Nudge landing safely inside the destination tier so it never oscillates across a boundary
+          const safeLandingU = THREE.MathUtils.clamp(nextU + dirSign * 0.007, 0.002, 0.998);
+          const safeTarget = cosmicLogUToTarget(safeLandingU);
+          const landingMode = safeTarget.mode === nextTarget.mode ? safeTarget.mode : nextTarget.mode;
+          const landingDist = safeTarget.mode === nextTarget.mode ? safeTarget.distUnits : nextTarget.distUnits;
           const dirVec = { x: scratch.delta.x, y: scratch.delta.y, z: scratch.delta.z };
           seamlessHandoffRef.current = {
             active: true,
-            toStage: nextTarget.mode,
+            toStage: landingMode,
             dirVec,
             targetStellarId: null,
-            targetDistUnits: nextTarget.distUnits,
+            targetDistUnits: landingDist,
             preserveView: true,
           };
-          handoffCooldownUntil = now + 260;
-          propsRef.current.onCosmicTierHandoff?.(nextTarget.mode, nextTarget.distUnits, dirVec);
+          pendingZoomLog = 0;
+          inputController.clearOrbitZoomLog();
+          handoffCooldownUntil = now + 560;
+          postHandoffCushionUntil = now + 620;
+          propsRef.current.onCosmicTierHandoff?.(landingMode, landingDist, dirVec);
         }
       }
     }
 
-    // Subtle dynamic FOV breathing during rapid zoom (48 -> 52.5 deg; skipped when reduced motion)
-    if (!prefersReducedMotion && !warpState.active) {
-      const fovBoost = THREE.MathUtils.clamp(appliedZoomRate * 1.4, 0, 4.5);
+    // Subtle dynamic FOV breathing during rapid zoom (48 -> 51.5 deg; paused across tier handoffs to avoid pop)
+    if (!prefersReducedMotion && !warpState.active && now >= handoffCooldownUntil) {
+      const fovBoost = THREE.MathUtils.clamp(appliedZoomRate * 1.15, 0, 3.5);
       const targetFov = 48 + fovBoost;
-      const nextFov = THREE.MathUtils.damp(currentFov, targetFov, 6.0, rawDt);
-      if (Math.abs(nextFov - currentFov) > 0.03) {
+      const nextFov = THREE.MathUtils.damp(currentFov, targetFov, 5.2, rawDt);
+      if (Math.abs(nextFov - currentFov) > 0.04) {
         currentFov = nextFov;
         camera.fov = currentFov;
         camera.updateProjectionMatrix();
@@ -860,9 +884,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       nbFlyTargetKey = '';
       trackedId = null;
       trackedLocalBodyKey = null;
-      pendingZoomLog = THREE.MathUtils.clamp(pendingZoomLog * 0.45, -0.25, 0.25);
-      handoffCooldownUntil = now + 260;
-      postHandoffCushionUntil = now + 420;
+      pendingZoomLog = THREE.MathUtils.clamp(pendingZoomLog * 0.2, -0.14, 0.14);
+      inputController.clearOrbitZoomLog();
+      handoffCooldownUntil = now + 560;
+      postHandoffCushionUntil = now + 620;
 
       const prevDamping = controls.enableDamping;
       controls.enableDamping = false;
@@ -883,9 +908,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         inputController.syncLookAnglesFromCamera();
       }
       controls.enableDamping = prevDamping;
-      prevSolarCamDist = camera.position.distanceTo(solarGroup.position);
-      prevNbCamDist = camera.position.length();
-      prevLadderCamDist = camera.position.length();
+      // Reset previous distance trackers so the very next frame never sees a spurious jump delta
+      prevSolarCamDist = 0;
+      prevNbCamDist = 0;
+      prevLadderCamDist = 0;
       lastCamNear = -1;
       lastCamFar = -1;
     } else if (
@@ -1239,9 +1265,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
     // (Seamless Solar <-> Neighborhood handoff now executes atomically before frustum calculation above)
 
-    // Preserve deep-space starfield & cosmic nebula dome across all views including Stellar Neighborhood
-    starfield.points.visible = true;
-    nebulaDome.mesh.visible = true;
+    // Real Hipparcos/HYG starfield is visible only inside the Milky Way; extragalactic space has no surrounding foreground stars.
+    // Synthetic procedural nebula dome is disabled for scientific accuracy (true black deep space).
+    starfield.points.visible = !isExtragalactic;
+    nebulaDome.mesh.visible = false;
 
     if (mwStage) {
       mwStage.milkyWay.root.visible =
@@ -1521,12 +1548,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           ) * sunHaloFade;
       }
 
-      // Solar wind particles (GPU-animated shader)
-      solarWind.points.visible = orbitsVis && solarDetailAlpha > 0.02;
-      solarWind.setOpacity(0.45 * solarDetailAlpha);
-      if (solarWind.points.visible) {
-        solarWind.updateSolarWind(dtSim, renderer.getPixelRatio());
-      }
+      // Solar wind is an invisible ultra-tenuous ionized plasma (~5 protons/cm^3 at 1 AU); disable decorative dot particles
+      solarWind.points.visible = false;
 
       // Belts & Ecliptic
       eclipticGrid.visible = orbitsVis && solarDetailAlpha > 0.02;
@@ -1767,6 +1790,38 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       planets.jupiter.root.getWorldPosition(junoFocusScratch);
       spacecraft.juno.modelGroup.lookAt(junoFocusScratch);
       spacecraft.juno.modelGroup.rotateZ(elapsedVisual * 0.45);
+
+      // Hubble Space Telescope in 28.5-deg inclined low Earth orbit
+      if (spacecraft.hubble) {
+        const hAng = elapsedVisual * 1.18 + 2.1;
+        const hR = 1.38;
+        const hInc = THREE.MathUtils.degToRad(28.5);
+        spacecraft.hubble.root.position.set(
+          Math.cos(hAng) * hR,
+          Math.sin(hAng) * hR * Math.sin(hInc),
+          Math.sin(hAng) * hR * Math.cos(hInc)
+        );
+        spacecraft.hubble.modelGroup.rotation.y = -hAng + Math.PI * 0.5;
+      }
+
+      // Parker Solar Probe sweeping fast inside Mercury's orbit with heat shield facing the Sun
+      if (spacecraft.parker) {
+        const pAng = elapsedVisual * 0.92;
+        const pEcc = 0.28;
+        const pE = pAng + pEcc * Math.sin(pAng);
+        const pR = (8.6 * (1 - pEcc * pEcc)) / (1 + pEcc * Math.cos(pE));
+        spacecraft.parker.root.position.set(Math.cos(pE) * pR, 0, Math.sin(pE) * pR);
+        spacecraft.parker.modelGroup.lookAt(scratch.vec2);
+      }
+
+      // Cassini in Grand Finale polar ring-grazing orbit around Saturn
+      if (spacecraft.cassini) {
+        const cAng = elapsedVisual * 0.54 + 0.9;
+        const cR = 3.35;
+        spacecraft.cassini.root.position.set(Math.cos(cAng) * cR, 0, Math.sin(cAng) * cR);
+        planets.saturn.root.getWorldPosition(junoFocusScratch);
+        spacecraft.cassini.modelGroup.lookAt(junoFocusScratch);
+      }
 
       // Voyager 1 spin-stabilized roll & interstellar drift
       spacecraft.voyager1.modelGroup.rotation.z = elapsedVisual * 0.14;
@@ -2690,7 +2745,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           controls.target.lerp(solarGroup.position, 1 - Math.exp(-5.0 * rawDt));
         }
 
-        if (movingOutward && camDistToSun >= SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD) {
+        if (!propsRef.current.cosmicTour?.playing && movingOutward && camDistToSun >= SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD) {
           if (handoffDirScratch.lengthSq() < 1e-4) handoffDirScratch.set(0.4, 0.35, 0.85);
           handoffDirScratch.normalize();
           const maxEntryDist = SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD * 1.12;
@@ -2719,6 +2774,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
         const nearSolAnchor = curCamMode === 'free' || controls.target.length() < 1.6;
         if (
+          !propsRef.current.cosmicTour?.playing &&
           movingInwardToSol &&
           nearSolAnchor &&
           camDistSol < NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD
@@ -2803,9 +2859,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           prevClusterDist = 0;
         }
         if (
+          !propsRef.current.cosmicTour?.playing &&
           movingOutFromSol &&
           !curStellar &&
-          camDistSol >= 2250
+          camDistSol >= 2200
         ) {
           handoffDirScratch.copy(camera.position);
           if (handoffDirScratch.lengthSq() < 1e-4) handoffDirScratch.set(0.38, 0.36, 0.85);
@@ -2816,16 +2873,18 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             toStage: 'milkyway',
             dirVec,
             targetStellarId: null,
-            targetDistUnits: 28,
+            targetDistUnits: 44,
             preserveView: true,
           };
-          handoffCooldownUntil = now + 260;
-          propsRef.current.onCosmicTierHandoff?.('milkyway', 28, dirVec);
+          pendingZoomLog = 0;
+          inputController.clearOrbitZoomLog();
+          handoffCooldownUntil = now + 560;
+          propsRef.current.onCosmicTierHandoff?.('milkyway', 44, dirVec);
         }
-      } else if (curViewMode === 'milkyway' || isExtragalactic) {
+      } else if ((curViewMode === 'milkyway' || isExtragalactic) && !propsRef.current.cosmicTour?.playing) {
         const dOrig = camera.position.length();
-        const movingOut = prevLadderCamDist > 0 && dOrig > prevLadderCamDist + 0.05;
-        const movingIn = prevLadderCamDist > 0 && dOrig < prevLadderCamDist - 0.05;
+        const movingOut = prevLadderCamDist > 0 && dOrig > prevLadderCamDist + 0.08;
+        const movingIn = prevLadderCamDist > 0 && dOrig < prevLadderCamDist - 0.08;
         prevLadderCamDist = dOrig;
         prevSolarCamDist = 0;
         prevNbCamDist = 0;
@@ -2839,34 +2898,35 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         let nextDist = 0;
         const nearOrigin = curCamMode === 'free' || controls.target.length() < 18;
 
+        // Generous hysteresis separation between entry and exit radii prevents oscillation/flicker
         if (curViewMode === 'milkyway') {
-          if (movingIn && nearOrigin && dOrig < 21) {
+          if (movingIn && nearOrigin && dOrig < 30) {
             nextStage = 'neighborhood';
-            nextDist = 2050;
-          } else if (movingOut && dOrig >= 620) {
+            nextDist = 1850;
+          } else if (movingOut && dOrig >= 540) {
             nextStage = 'localgroup';
-            nextDist = 14;
+            nextDist = 18;
           }
         } else if (curViewMode === 'localgroup') {
-          if (movingIn && nearOrigin && dOrig < 10.5) {
+          if (movingIn && nearOrigin && dOrig < 11.5) {
             nextStage = 'milkyway';
-            nextDist = 560;
-          } else if (movingOut && dOrig >= 330) {
+            nextDist = 470;
+          } else if (movingOut && dOrig >= 325) {
             nextStage = 'supercluster';
-            nextDist = 16;
+            nextDist = 20;
           }
         } else if (curViewMode === 'supercluster') {
-          if (movingIn && nearOrigin && dOrig < 12.2) {
+          if (movingIn && nearOrigin && dOrig < 13.0) {
             nextStage = 'localgroup';
-            nextDist = 295;
-          } else if (movingOut && dOrig >= 390) {
+            nextDist = 275;
+          } else if (movingOut && dOrig >= 385) {
             nextStage = 'universe';
-            nextDist = 22;
+            nextDist = 26;
           }
         } else if (curViewMode === 'universe') {
-          if (movingIn && nearOrigin && dOrig < 16) {
+          if (movingIn && nearOrigin && dOrig < 17) {
             nextStage = 'supercluster';
-            nextDist = 350;
+            nextDist = 330;
           }
         }
 
@@ -2883,7 +2943,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             targetDistUnits: nextDist,
             preserveView: true,
           };
-          handoffCooldownUntil = now + 260;
+          pendingZoomLog = 0;
+          inputController.clearOrbitZoomLog();
+          handoffCooldownUntil = now + 560;
           propsRef.current.onCosmicTierHandoff?.(nextStage, nextDist, dirVec);
         }
       } else {

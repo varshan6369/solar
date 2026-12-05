@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Compass,
   Pause,
   Play,
@@ -12,6 +13,7 @@ import {
   CosmicCheckpoint,
   formatCosmicReadout,
 } from '../astronomy/extragalacticCatalog';
+import { getScaleStoryForLogU } from '../astronomy/scaleStory';
 import type { ViewMode } from '../three/solarTypes';
 
 export interface CosmicTourState {
@@ -56,10 +58,14 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
     [isOnLadder, viewMode, cameraDistanceUnits]
   );
 
+  const [showStory, setShowStory] = useState(true);
+
   const readout = useMemo(
     () => formatCosmicReadout(viewMode, cameraDistanceUnits, selectedId),
     [viewMode, cameraDistanceUnits, selectedId]
   );
+
+  const story = useMemo(() => getScaleStoryForLogU(logU), [logU]);
 
   const activeCheckpointId = useMemo(() => {
     if (!isOnLadder) return '';
@@ -83,9 +89,24 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
   return (
     <div
       data-testid="cosmic-scale-bar"
-      className="fixed bottom-0 inset-x-0 z-30 pointer-events-auto bg-[#060911]/90 backdrop-blur-md border-t border-white/10 px-3 sm:px-5 py-1.5 select-none"
+      className="fixed bottom-0 inset-x-0 z-30 pointer-events-auto bg-[#060911]/92 backdrop-blur-md border-t border-white/10 px-3 sm:px-5 py-1.5 select-none"
     >
       <div className="max-w-[1440px] mx-auto flex flex-col gap-1">
+        {isOnLadder && showStory && (
+          <div
+            data-testid="scale-story-caption"
+            className="hidden md:flex items-baseline justify-between gap-4 pb-1 border-b border-white/[0.06] text-[11px] leading-snug transition-opacity duration-200"
+          >
+            <div className="min-w-0 truncate text-slate-300">
+              <span className="font-display font-medium text-white">{story.title}</span>
+              <span className="mx-2 text-slate-600" aria-hidden="true">·</span>
+              <span className="text-slate-400">{story.comparison}</span>
+            </div>
+            <span className="font-mono tabular-nums text-[10px] text-slate-500 whitespace-nowrap shrink-0">
+              {story.scaleLabel}
+            </span>
+          </div>
+        )}
         {/* Top micro-row: tour controls + unboxed tabular-nums cosmic readout */}
         <div className="flex items-center justify-between gap-2 text-[11px] leading-none">
           <div className="flex items-center gap-1.5">
@@ -140,6 +161,21 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
             >
               <Compass className="w-2.5 h-2.5 text-sky-400" />
               <span>Earth</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowStory((s) => !s)}
+              aria-pressed={showStory}
+              className={`hidden md:inline-flex items-center gap-1 px-2 py-1 rounded border text-[10px] tracking-wide transition-colors cursor-pointer ${
+                showStory
+                  ? 'bg-white/[0.07] border-sky-400/35 text-sky-200'
+                  : 'bg-white/[0.03] border-white/10 text-slate-400 hover:text-slate-100'
+              }`}
+              title="Toggle Scale-of-the-Universe narrative captions"
+            >
+              <BookOpen className="w-2.5 h-2.5" />
+              <span>Story</span>
             </button>
           </div>
 

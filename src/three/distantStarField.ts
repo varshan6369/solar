@@ -6,13 +6,6 @@ const J2000_OBLIQUITY_RAD = THREE.MathUtils.degToRad(23.4392911);
 const COS_OBL = Math.cos(J2000_OBLIQUITY_RAD);
 const SIN_OBL = Math.sin(J2000_OBLIQUITY_RAD);
 
-// IAU 1958 / J2000 Galactic pole & ascending node constants for accurate Milky Way band orientation
-const NGP_RA_RAD = THREE.MathUtils.degToRad(192.85948);
-const NGP_DEC_RAD = THREE.MathUtils.degToRad(27.12825);
-const SIN_NGP_DEC = Math.sin(NGP_DEC_RAD);
-const COS_NGP_DEC = Math.cos(NGP_DEC_RAD);
-const NCP_LON_RAD = THREE.MathUtils.degToRad(122.93192);
-
 /**
  * Bright J2000 Hipparcos / Yale anchor catalog ([raHours, decDeg, vMag, bvColorIndex]).
  * Covers all first- to third-magnitude naked-eye stars visible accurately from the Solar System,
@@ -190,38 +183,6 @@ function equatorialToEclipticScene(
 }
 
 /**
- * Exact IAU 1958 Galactic (l, b) -> Equatorial J2000 -> Solar Ecliptic J2000 scene vector.
- * Ensures the unresolved Milky Way stellar band aligns astrometrically with real constellations.
- */
-function galacticToEclipticScene(
-  lRad: number,
-  bRad: number,
-  radius: number,
-  out: THREE.Vector3
-): THREE.Vector3 {
-  const sinB = Math.sin(bRad);
-  const cosB = Math.cos(bRad);
-  const dl = NCP_LON_RAD - lRad;
-  const cosDl = Math.cos(dl);
-  const sinDl = Math.sin(dl);
-
-  const sinDec = SIN_NGP_DEC * sinB + COS_NGP_DEC * cosB * cosDl;
-  const dec = Math.asin(Math.max(-1, Math.min(1, sinDec)));
-  const y = cosB * sinDl;
-  const x = COS_NGP_DEC * sinB - SIN_NGP_DEC * cosB * cosDl;
-  const ra = NGP_RA_RAD + Math.atan2(y, x);
-
-  const cosDec = Math.cos(dec);
-  const xEq = cosDec * Math.cos(ra);
-  const yEq = cosDec * Math.sin(ra);
-  const zEq = Math.sin(dec);
-
-  const yEcl = yEq * COS_OBL + zEq * SIN_OBL;
-  const zEcl = -yEq * SIN_OBL + zEq * COS_OBL;
-  return out.set(xEq * radius, zEcl * radius, -yEcl * radius);
-}
-
-/**
  * Converts an astronomical B-V color index (range -0.35 O/B hot blue .. +1.85 M cool red-orange)
  * into a physically calibrated linear-sRGB star chromaticity using Ballesteros' Planckian formula.
  */
@@ -272,7 +233,7 @@ export class DistantStarField {
   private readonly _parallaxDelta = new THREE.Vector3();
   private disposed = false;
 
-  constructor(starCount = 56_000, minRadius = 1150, maxRadius = 2850) {
+  constructor(starCount = 56_000, _minRadius = 1150, maxRadius = 2850) {
     this.starCount = starCount;
 
     const positions = new Float32Array(starCount * 3);
@@ -287,12 +248,6 @@ export class DistantStarField {
 
     const tempPos = new THREE.Vector3();
     const tempCol = new THREE.Color();
-
-    let seed = 42197;
-    const rand = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
 
     const writeCatalogStar = (
       slot: number,
@@ -341,65 +296,9 @@ export class DistantStarField {
       }
     }
 
-    // Background unresolved faint telescopic stars (V = 5.6..9.2 ONLY; zero fake bright foreground stars)
-    for (let i = 0; i < starCount; i++) {
-      const depth = 0.35 + Math.pow(rand(), 0.72) * 0.65;
-      depths[i] = depth;
-
-      const dist = minRadius + depth * (maxRadius - minRadius);
-      const lRad = rand() * Math.PI * 2;
-      const uBand = rand();
-      let bRad: number;
-      if (uBand < 0.48) {
-        // Real IAU Galactic plane unresolved Milky Way star density enhancement toward b = 0
-        bRad = (rand() + rand() - 1) * 0.24;
-      } else {
-        bRad = Math.asin(2 * rand() - 1);
-      }
-
-      galacticToEclipticScene(lRad, bRad, dist, tempPos);
-      positions[i * 3] = tempPos.x;
-      positions[i * 3 + 1] = tempPos.y;
-      positions[i * 3 + 2] = tempPos.z;
-
-      const magRoll = rand();
-      let appMag: number;
-      let starSize: number;
-      if (magRoll > 0.88) {
-        appMag = 5.6 + rand() * 1.1;
-        starSize = 1.75 + rand() * 0.55;
-      } else {
-        appMag = 6.7 + Math.pow(rand(), 0.85) * 2.6;
-        starSize = 1.0 + Math.pow(rand(), 1.45) * 0.95;
-      }
-
-      sizes[i] = starSize;
-      magnitudes[i] = Math.max(0.09, Math.min(0.32, Math.pow(10, -0.17 * (appMag - 4.0))));
-
-      const popRoll = rand();
-      let bvIndex: number;
-      if (popRoll < 0.24) {
-        bvIndex = -0.25 + rand() * 0.45;
-      } else if (popRoll < 0.65) {
-        bvIndex = 0.25 + rand() * 0.52;
-      } else {
-        bvIndex = 0.78 + Math.pow(rand(), 1.15) * 0.78;
-      }
-
-      bvIndexToLinearRgb(bvIndex, tempCol);
-      const lumScale = (0.42 + 0.36 * magnitudes[i]) * (0.82 + (1.0 - depth) * 0.14);
-      colors[i * 3] = tempCol.r * lumScale;
-      colors[i * 3 + 1] = tempCol.g * lumScale;
-      colors[i * 3 + 2] = tempCol.b * lumScale;
-
-      phases[i] = rand() * Math.PI * 2;
-      twinkleSpeeds[i] = 0.65 + rand() * 2.1;
-      seeds[i] = rand() * 997.3;
-      scintAmps[i] = 0.04 + rand() * 0.07;
-    }
-
-    // Seed exact J2000 bright navigation & constellation stars into the leading catalog slots
-    for (let k = 0; k < brightCatalog.length && k < starCount; k++) {
+    // Reserve slots strictly for verified J2000 catalog stars (zero synthetic random particles)
+    const initialCatalogCount = Math.min(brightCatalog.length, starCount);
+    for (let k = 0; k < initialCatalogCount; k++) {
       const [ra, dec, mag, bv] = brightCatalog[k];
       writeCatalogStar(k, ra, dec, mag, bv);
     }
@@ -421,8 +320,10 @@ export class DistantStarField {
     this.geometry.setAttribute('aTwinkleSpeed', new THREE.BufferAttribute(twinkleSpeeds, 1));
     this.geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
     this.geometry.setAttribute('aScintAmp', scintAttr);
+    const geom = this.geometry;
+    geom.setDrawRange(0, initialCatalogCount);
 
-    // Optional HYG bright-star catalog layer (~5,000 real stars if `/public/data/hyg_bright.json` is supplied)
+    // Load real J2000 Hipparcos / HYG naked-eye star catalog (~5,044 stars, V <= 6.0)
     void (async () => {
       if (!(await checkRepoAssetExists('/data/hyg_bright.json'))) return;
       try {
@@ -433,7 +334,7 @@ export class DistantStarField {
         const rows = (await res.json()) as HygCatalogRow[];
         if (!Array.isArray(rows) || this.disposed) return;
 
-        const maxCatalog = Math.min(5000, rows.length, starCount);
+        const maxCatalog = Math.min(rows.length, starCount);
         for (let i = 0; i < maxCatalog; i++) {
           const row = rows[i];
           if (Array.isArray(row)) {
@@ -449,6 +350,7 @@ export class DistantStarField {
             );
           }
         }
+        geom.setDrawRange(0, maxCatalog);
         posAttr.needsUpdate = true;
         colAttr.needsUpdate = true;
         sizeAttr.needsUpdate = true;
@@ -506,20 +408,10 @@ export class DistantStarField {
         void main() {
           vColor = aColor;
           vMag = aMag;
-
-          float t = uTime * aTwinkleSpeed;
-          float irrWave = 0.58 * sin(t + aPhase) + 0.42 * sin(t * 1.61803 + aPhase * 2.71828);
-          float stochastic = irrWave;
-          if (aSize >= 2.2) {
-            float nSlow = valueNoise1D(t * 0.52 + aSeed) * 2.0 - 1.0;
-            float nFast = valueNoise1D(t * 1.43 + aSeed * 2.17) * 2.0 - 1.0;
-            stochastic = 0.6 * (0.65 * nSlow + 0.35 * nFast) + 0.4 * irrWave;
-          }
-
-          float shimmer = 1.0 + stochastic * aScintAmp;
-          vTwinkle = clamp(shimmer, 0.78, 1.32);
-          vChromaShift = stochastic * 0.09;
-          vFlare = clamp(smoothstep(7.8, 13.5, aSize), 0.0, 1.1);
+          // In the vacuum of outer space stars do not undergo atmospheric scintillation
+          vTwinkle = 1.0;
+          vChromaShift = 0.0;
+          vFlare = 0.0;
 
           float rawShiftMag = length(uParallaxDelta);
           vec3 boundedDelta = rawShiftMag > 1e-4
@@ -529,12 +421,10 @@ export class DistantStarField {
 
           vec4 mvPosition = modelViewMatrix * vec4(shiftedPos, 1.0);
           float viewDist = max(140.0, -mvPosition.z);
-          float sizePulse = 0.94 + 0.06 * shimmer;
-          float depthSizeBoost = 1.18 - aDepth * 0.32;
           gl_PointSize = clamp(
-            aSize * depthSizeBoost * uPixelRatio * (1180.0 / viewDist) * sizePulse,
+            aSize * 0.72 * uPixelRatio * (1180.0 / viewDist),
             1.1,
-            16.5
+            7.5
           );
           vec4 clipPos = projectionMatrix * mvPosition;
           if (mvPosition.z < 0.0) {
@@ -557,22 +447,13 @@ export class DistantStarField {
           float d = length(uv) * 2.0;
           if (d > 1.0) discard;
 
-          float edgeFade = smoothstep(1.0, 0.65, d);
-          float core = exp(-d * d * 24.0);
-          float halo = exp(-d * 4.8) * 0.46 * edgeFade;
+          float edgeFade = smoothstep(1.0, 0.55, d);
+          // Crisp Airy-disk optical point spread function (zero artificial diffraction spikes)
+          float core = exp(-d * d * 28.0);
+          float halo = exp(-d * 6.2) * 0.24 * edgeFade;
 
-          float spikes = 0.0;
-          if (vFlare > 0.001) {
-            float ax = abs(uv.x);
-            float ay = abs(uv.y);
-            float spikeX = exp(-ay * 34.0) * exp(-ax * 6.2);
-            float spikeY = exp(-ax * 34.0) * exp(-ay * 6.2);
-            spikes = (spikeX + spikeY) * 0.52 * vFlare * edgeFade;
-          }
-
-          vec3 scintTint = vColor * vec3(1.0 + vChromaShift * 0.35, 1.0, 1.0 - vChromaShift * 0.35);
-          float lum = (core + halo + spikes) * vTwinkle * vMag;
-          vec3 col = mix(scintTint, vec3(1.0), clamp(core * 0.5 + spikes * 0.42, 0.0, 0.85)) * uThemeIntensity;
+          float lum = (core + halo) * vMag * 0.88;
+          vec3 col = mix(vColor, vec3(1.0), clamp(core * 0.45, 0.0, 0.75)) * uThemeIntensity;
           gl_FragColor = vec4(col * lum, clamp(lum, 0.0, 1.0));
         }
       `,

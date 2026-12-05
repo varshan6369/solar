@@ -16,6 +16,7 @@ import {
   SPACECRAFT_BY_ID,
   SPACECRAFT_ORDER,
 } from '../astronomy/planetsData';
+import { getProvenanceForBody } from '../astronomy/provenanceCatalog';
 import {
   BodyAstrophysicsTelemetry,
   computeCometTailActivity,
@@ -1003,6 +1004,20 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             <li key={idx}>{item}</li>
           ))}
         </ul>
+
+        {(() => {
+          const prov = getProvenanceForBody(body.id);
+          if (!prov) return null;
+          return (
+            <div className="pt-2.5 border-t border-slate-800/80 text-[10px] text-slate-500 leading-relaxed">
+              <span className="text-slate-400">{prov.modelSource || prov.textureSource}</span>
+              <span className="mx-1.5" aria-hidden="true">·</span>
+              <span>{prov.missionOrCatalog}</span>
+              <span className="mx-1.5" aria-hidden="true">·</span>
+              <span className="font-mono">{prov.license}</span>
+            </div>
+          );
+        })()}
 
         <div className="pt-1 flex items-center gap-2">
           <button

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CelestialBodyId, isCometId, isExoticBodyId, isPlanetOrSun } from './astronomy/planetsData';
+import { CelestialBodyId, isCometId, isExoticBodyId, isPlanetOrSun, SpacecraftId } from './astronomy/planetsData';
 import { dateToJulianDate } from './astronomy/ephemeris';
 import { computeSolarGalacticPosition } from './astronomy/galactic';
 import { STELLAR_CATALOG, STELLAR_CATALOG_BY_ID } from './astronomy/stellarCatalog';
@@ -32,6 +32,7 @@ import { ObjectInspector } from './components/ObjectInspector';
 import { NeighborhoodDock } from './components/NeighborhoodDock';
 import { CosmicScaleBar, CosmicTourState } from './components/CosmicScaleBar';
 import { ExtragalacticInspector } from './components/ExtragalacticInspector';
+import { LiveFeedsDrawer } from './components/LiveFeedsDrawer';
 import { CosmicCheckpoint, ExtragalacticTier } from './astronomy/extragalacticCatalog';
 import { CosmicScaleSeekRequest } from './three/SolarSystemCanvas';
 
@@ -103,6 +104,7 @@ export default function App() {
   const [showSolarFlares, setShowSolarFlares] = useState<boolean>(true);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [showCredits, setShowCredits] = useState<boolean>(false);
+  const [showLiveFeeds, setShowLiveFeeds] = useState<boolean>(false);
 
   const [overviewNonce, setOverviewNonce] = useState<number>(0);
   const [flyToNonce, setFlyToNonce] = useState<number>(0);
@@ -228,7 +230,7 @@ export default function App() {
   const handleCosmicTierHandoff = useCallback(
     (
       toStage: 'solar' | 'neighborhood' | 'milkyway' | ExtragalacticTier,
-      _targetDistUnits: number,
+      targetDistUnits: number,
       _dirVec: { x: number; y: number; z: number }
     ) => {
       setAutoTourActive(false);
@@ -236,6 +238,7 @@ export default function App() {
       setSelectedStellarId(null);
       setSelectedLocalBodyId(null);
       setSelectedExtragalacticId(null);
+      setSnapshot((prev) => ({ ...prev, cameraDistanceUnits: targetDistUnits }));
       setViewMode(toStage);
     },
     []
@@ -684,6 +687,8 @@ export default function App() {
         onToggleConstellations={handleToggleConstellations}
         onToggleAudioMute={handleToggleAudioMute}
         onReturnOverview={handleReturnOverview}
+        liveFeedsOpen={showLiveFeeds}
+        onToggleLiveFeeds={() => setShowLiveFeeds((v) => !v)}
         onSyncLive={handleSyncLive}
         onOpenCredits={handleOpenCredits}
       />
@@ -866,6 +871,28 @@ export default function App() {
         onCycleSpeed={handleCycleTourSpeed}
         onSeekLogU={handleSeekCosmicLogU}
         onSelectCheckpoint={handleSelectCosmicCheckpoint}
+      />
+
+      <LiveFeedsDrawer
+        open={showLiveFeeds}
+        simJd={snapshot.julianDate}
+        onClose={() => setShowLiveFeeds(false)}
+        onFocusSpacecraft={(craftId: SpacecraftId) => {
+          setShowLiveFeeds(false);
+          setViewMode('solar');
+          setSelectedId(craftId);
+          setFlyToNonce((n) => n + 1);
+        }}
+        onFocusBody={(bodyId: CelestialBodyId) => {
+          setShowLiveFeeds(false);
+          setViewMode('solar');
+          setSelectedId(bodyId);
+          setFlyToNonce((n) => n + 1);
+        }}
+        onJumpToJd={(jd: number) => {
+          setIsPlaying(false);
+          handleScrubEpoch(jd);
+        }}
       />
 
       <CreditsModal open={showCredits} onClose={handleCloseCredits} />

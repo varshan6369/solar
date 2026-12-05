@@ -282,15 +282,35 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     planets.earth.root.add(spacecraft.iss.root);
   }
 
+  if (spacecraft.hubble?.orbitRing && planets.earth?.root) {
+    spacecraft.hubble.orbitRing.rotation.x = THREE.MathUtils.degToRad(28.5);
+    planets.earth.root.add(spacecraft.hubble.orbitRing);
+  }
+  if (spacecraft.hubble?.root && planets.earth?.root) {
+    planets.earth.root.add(spacecraft.hubble.root);
+  }
+
   if (spacecraft.jwst?.root) {
     solarGroup.add(spacecraft.jwst.root);
   }
+
+  const parkerOrbitGroup = new THREE.Group();
+  parkerOrbitGroup.rotation.set(THREE.MathUtils.degToRad(3.4), 0.4, THREE.MathUtils.degToRad(-2.5));
+  if (spacecraft.parker?.orbitRing) parkerOrbitGroup.add(spacecraft.parker.orbitRing);
+  if (spacecraft.parker?.root) parkerOrbitGroup.add(spacecraft.parker.root);
+  solarGroup.add(parkerOrbitGroup);
 
   const junoOrbitGroup = new THREE.Group();
   junoOrbitGroup.rotation.x = Math.PI * 0.44;
   if (spacecraft.juno?.orbitRing) junoOrbitGroup.add(spacecraft.juno.orbitRing);
   if (spacecraft.juno?.root) junoOrbitGroup.add(spacecraft.juno.root);
   planets.jupiter?.root.add(junoOrbitGroup);
+
+  const cassiniOrbitGroup = new THREE.Group();
+  cassiniOrbitGroup.rotation.set(THREE.MathUtils.degToRad(62), 0.35, 0);
+  if (spacecraft.cassini?.orbitRing) cassiniOrbitGroup.add(spacecraft.cassini.orbitRing);
+  if (spacecraft.cassini?.root) cassiniOrbitGroup.add(spacecraft.cassini.root);
+  planets.saturn?.root.add(cassiniOrbitGroup);
 
   const voyagerBasePos = new THREE.Vector3(145, 58, -92);
   spacecraft.voyager1.root.position.copy(voyagerBasePos);
