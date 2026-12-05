@@ -94,7 +94,7 @@ function formatSpeedLabel(daysPerSec: number): string {
   return `${(daysPerSec / 365.25).toFixed(2)} yr/s`;
 }
 
-export const ControlDock: React.FC<ControlDockProps> = ({
+const ControlDockInner: React.FC<ControlDockProps> = ({
   viewMode,
   cameraMode,
   flySpeed,
@@ -151,7 +151,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
 
   return (
     <div
-      className="pointer-events-none fixed bottom-3 sm:bottom-4 left-1/2 z-20 w-[min(1080px,95vw)] md:w-[min(960px,calc(100vw-290px))] lg:w-[min(1080px,calc(100vw-300px))] transition-transform duration-300 ease-out"
+      className="pointer-events-none fixed bottom-[68px] left-1/2 z-20 w-[min(1080px,95vw)] md:w-[min(960px,calc(100vw-290px))] lg:w-[min(1080px,calc(100vw-300px))] transition-transform duration-300 ease-out"
       style={{
         transform: collapsed ? 'translate(-50%, calc(100% + 16px))' : 'translate(-50%, 0)',
       }}
@@ -736,3 +736,5 @@ export const ControlDock: React.FC<ControlDockProps> = ({
     </div>
   );
 };
+
+export const ControlDock = React.memo(ControlDockInner);

@@ -49,9 +49,11 @@ import { buildExoticAssemblies } from './exoticModels';
 import { createSpacetimeMatrixAssembly, SpacetimeMassWell } from './spacetimeMatrix';
 import { createNeighborhoodStage, NeighborhoodStageHandles } from './neighborhoodTier';
 import { createSolarSkyBridge } from './solarSkyBridge';
+import { createExtragalacticStage, ExtragalacticStageHandles } from './extragalacticModels';
 import {
   CanvasRuntimeProps,
   HELICAL_TRAIL_LEN,
+  isExtragalacticView,
   MilkyWayStageHandles,
   OVERVIEW_CAM_POS,
   OVERVIEW_TARGET,
@@ -93,7 +95,8 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const height = container.clientHeight || window.innerHeight;
 
   const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl,
+    // EffectComposer renders into its own HDR target on GPU; skip redundant backbuffer MSAA resolve
+    antialias: false,
     powerPreference: 'high-performance',
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -163,16 +166,18 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   let composer: EffectComposer | null = null;
   let bloomPass: UnrealBloomPass | null = null;
   if (!isSoftwareGl) {
-    const hdrSamples = isMobileDevice ? 0 : maxDpr > 1.25 ? 2 : 2;
+    const hdrSamples = isMobileDevice || maxDpr > 1.25 ? 0 : 2;
     hdrTarget = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
       samples: hdrSamples,
     });
     composer = new EffectComposer(renderer, hdrTarget);
     composer.addPass(new RenderPass(scene, camera));
-    // Half-resolution bloom cuts Gaussian blur GPU fill-rate by 4x with identical soft glow
+    // Capped bloom buffer (max 640x360) cuts GPU Gaussian fill-rate dramatically on 1440p/4K screens
+    const bloomW = Math.min(640, Math.max(1, Math.floor(width * 0.5)));
+    const bloomH = Math.min(360, Math.max(1, Math.floor(height * 0.5)));
     bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+      new THREE.Vector2(bloomW, bloomH),
       0.42,
       0.6,
       1.06
@@ -206,7 +211,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const nebulaDome = createDeepSpaceNebulaDome();
   scene.add(nebulaDome.mesh);
 
-  const starfield = new DistantStarField(isMobileDevice ? 14_000 : 24_000);
+  const starfield = new DistantStarField(isMobileDevice ? 9_000 : 16_000);
   scene.add(starfield.points);
 
   // =========================================================================
@@ -431,6 +436,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   let milkyWayStage: MilkyWayStageHandles | null = null;
   let ton618Stage: Ton618StageHandles | null = null;
   let neighborhoodStage: NeighborhoodStageHandles | null = null;
+  let extragalacticStage: ExtragalacticStageHandles | null = null;
 
   const ensureNeighborhoodStage = (): NeighborhoodStageHandles => {
     if (neighborhoodStage) return neighborhoodStage;
@@ -438,6 +444,15 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     scene.add(nb.root);
     neighborhoodStage = nb;
     return nb;
+  };
+
+  const ensureExtragalacticStage = (): ExtragalacticStageHandles => {
+    if (extragalacticStage) return extragalacticStage;
+    const eg = createExtragalacticStage(isMobileDevice);
+    eg.root.visible = false;
+    scene.add(eg.root);
+    extragalacticStage = eg;
+    return eg;
   };
 
   const ensureMilkyWayStage = (): MilkyWayStageHandles => {
@@ -510,9 +525,11 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     return ton618Stage;
   };
 
-  // Pre-build Stage 2/3 immediately if initial viewMode already targets them
+  // Pre-build Stage 2/3/5+ immediately if initial viewMode already targets them
   if (propsRef.current.viewMode === 'neighborhood') {
     ensureNeighborhoodStage();
+  } else if (isExtragalacticView(propsRef.current.viewMode)) {
+    ensureExtragalacticStage();
   } else if (propsRef.current.viewMode !== 'solar') {
     ensureMilkyWayStage();
     if (propsRef.current.viewMode === 'ton618') {
@@ -538,13 +555,43 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     renderer.compile(scene, camera);
   }
 
+  let prewarmTimerId = 0;
+  let sceneDisposed = false;
+  if (!isSoftwareGl && propsRef.current.viewMode === 'solar') {
+    prewarmTimerId = window.setTimeout(() => {
+      if (sceneDisposed || neighborhoodStage) return;
+      const nb = ensureNeighborhoodStage();
+      const wasVis = nb.root.visible;
+      nb.root.visible = true;
+      renderer.compile(nb.root, camera, scene);
+      nb.root.visible = wasVis;
+    }, 350);
+  }
+
+  const setHdrMsaaSamplesZero = () => {
+    if (!hdrTarget || !composer || hdrTarget.samples === 0) return;
+    const prevTarget = hdrTarget;
+    const nextW = prevTarget.width;
+    const nextH = prevTarget.height;
+    const nextTarget = new THREE.WebGLRenderTarget(nextW, nextH, {
+      type: THREE.HalfFloatType,
+      samples: 0,
+    });
+    composer.reset(nextTarget);
+    prevTarget.dispose();
+    hdrTarget = nextTarget;
+  };
+
   const disposeScene = () => {
+    sceneDisposed = true;
+    window.clearTimeout(prewarmTimerId);
     canvas.removeEventListener('webglcontextlost', onContextLost);
     canvas.removeEventListener('webglcontextrestored', onContextRestored);
     controls.dispose();
     starfield.dispose();
     solarSkyBridge.dispose();
     neighborhoodStage?.dispose();
+    extragalacticStage?.dispose();
     envTex.dispose();
     hdrTarget?.dispose();
     composer?.dispose();
@@ -618,6 +665,9 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     ensureTon618Stage,
     getNeighborhoodStage: () => neighborhoodStage,
     ensureNeighborhoodStage,
+    getExtragalacticStage: () => extragalacticStage,
+    ensureExtragalacticStage,
+    setHdrMsaaSamplesZero,
     disposeScene,
   };
 }

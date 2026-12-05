@@ -210,7 +210,8 @@ export interface GravityWellAssembly {
 
 export interface SolarWindAssembly {
   points: THREE.Points;
-  updateSolarWind: (dt: number) => void;
+  updateSolarWind: (dt: number, pixelRatio?: number) => void;
+  setOpacity: (opacity: number) => void;
 }
 
 export interface SolarFlaresAssembly {
@@ -302,8 +303,8 @@ export function createSolarPhotosphereMaterial(): THREE.ShaderMaterial {
         vec3 limbTint = mix(vec3(1.0, 0.50, 0.16), vec3(1.0), pow(ndotv, 0.55));
         col *= limbTint * limb * 1.16;
 
-        // HDR solar radiance triggers natural UnrealBloomPass above 1.04 threshold
-        gl_FragColor = vec4(col * 1.55 * uAlpha, uAlpha);
+        // HDR solar radiance triggers natural UnrealBloomPass above 1.04 threshold; avoid uAlpha^2 darkening under NormalBlending
+        gl_FragColor = vec4(col * 1.55, uAlpha);
       }
     `,
     transparent: true,
@@ -707,9 +708,8 @@ export function createDeepSpaceNebulaDome(): {
 export function createSolarWindParticles(count = 520): SolarWindAssembly {
   const sprite = createSoftGlowSpriteTexture(32, 2.2);
   const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
   const angles = new Float32Array(count);
-  const radii = new Float32Array(count);
+  const radii0 = new Float32Array(count);
   const yOffsets = new Float32Array(count);
   const speeds = new Float32Array(count);
 
@@ -721,65 +721,98 @@ export function createSolarWindParticles(count = 520): SolarWindAssembly {
 
   for (let i = 0; i < count; i++) {
     angles[i] = rand() * Math.PI * 2;
-    radii[i] = 6.0 + rand() * 140;
+    radii0[i] = 6.0 + rand() * 146;
     yOffsets[i] = (rand() - 0.5) * 4.5;
     speeds[i] = 9.0 + rand() * 14.0;
-    positions[i * 3] = Math.cos(angles[i]) * radii[i];
+    positions[i * 3] = Math.cos(angles[i]) * radii0[i];
     positions[i * 3 + 1] = yOffsets[i];
-    positions[i * 3 + 2] = Math.sin(angles[i]) * radii[i];
-
-    const warm = Math.max(0, 1 - radii[i] / 65);
-    colors[i * 3] = 0.35 + warm * 0.65;
-    colors[i * 3 + 1] = 0.72 + warm * 0.2;
-    colors[i * 3 + 2] = 1.0 - warm * 0.45;
+    positions[i * 3 + 2] = Math.sin(angles[i]) * radii0[i];
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aAngle', new THREE.BufferAttribute(angles, 1));
+  geo.setAttribute('aRadius0', new THREE.BufferAttribute(radii0, 1));
+  geo.setAttribute('aYOffset', new THREE.BufferAttribute(yOffsets, 1));
+  geo.setAttribute('aSpeed', new THREE.BufferAttribute(speeds, 1));
 
-  const mat = new THREE.PointsMaterial({
-    size: 0.72,
-    map: sprite,
-    vertexColors: true,
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0.45 },
+      uPixelRatio: { value: 1.0 },
+      uSprite: { value: sprite },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aAngle;
+      attribute float aRadius0;
+      attribute float aYOffset;
+      attribute float aSpeed;
+
+      uniform float uTime;
+      uniform float uPixelRatio;
+
+      varying vec3 vColor;
+      varying float vFade;
+
+      void main() {
+        float r = 5.6 + mod((aRadius0 - 5.6) + uTime * aSpeed, 149.4);
+        vec3 pos = vec3(
+          cos(aAngle) * r,
+          aYOffset * (0.25 + r / 120.0),
+          sin(aAngle) * r
+        );
+
+        float warm = clamp(1.0 - r / 55.0, 0.0, 1.0);
+        vColor = vec3(0.28 + warm * 0.72, 0.72 + warm * 0.16, 1.0 - warm * 0.55);
+        vFade = smoothstep(5.6, 10.5, r) * (1.0 - smoothstep(138.0, 155.0, r));
+
+        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+        float dist = max(8.0, -mvPosition.z);
+        gl_PointSize = clamp(0.72 * uPixelRatio * (340.0 / dist), 1.0, 14.0);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uOpacity;
+      uniform sampler2D uSprite;
+
+      varying vec3 vColor;
+      varying float vFade;
+
+      void main() {
+        vec4 tex = texture2D(uSprite, gl_PointCoord);
+        float alpha = tex.a * uOpacity * vFade;
+        if (alpha <= 0.002) discard;
+        gl_FragColor = vec4(vColor * tex.rgb * alpha, alpha);
+      }
+    `,
     transparent: true,
-    opacity: 0.45,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    sizeAttenuation: true,
   });
   const points = new THREE.Points(geo, mat);
   points.name = 'solar-wind';
   points.frustumCulled = false;
 
-  function updateSolarWind(dt: number) {
+  let simTime = 0;
+  function updateSolarWind(dt: number, pixelRatio = 1) {
+    mat.uniforms.uPixelRatio.value = pixelRatio;
     if (dt <= 0) return;
-    for (let i = 0; i < count; i++) {
-      let r = radii[i] + speeds[i] * dt;
-      if (r > 155) {
-        r = 5.6 + (r - 155);
-      }
-      radii[i] = r;
-      const a = angles[i];
-      positions[i * 3] = Math.cos(a) * r;
-      positions[i * 3 + 1] = yOffsets[i] * (0.25 + r / 120);
-      positions[i * 3 + 2] = Math.sin(a) * r;
-
-      const warm = Math.max(0, 1 - r / 55);
-      colors[i * 3] = 0.28 + warm * 0.72;
-      colors[i * 3 + 1] = 0.72 + warm * 0.16;
-      colors[i * 3 + 2] = 1.0 - warm * 0.55;
-    }
-    geo.attributes.position.needsUpdate = true;
-    geo.attributes.color.needsUpdate = true;
+    simTime += dt;
+    mat.uniforms.uTime.value = simTime;
   }
 
-  return { points, updateSolarWind };
+  function setOpacity(opacity: number) {
+    mat.uniforms.uOpacity.value = opacity;
+  }
+
+  return { points, updateSolarWind, setOpacity };
 }
 
 /**
  * Builds an animated Solar Flare Ribbon particle system around the Sun's photosphere.
- * Emits randomized magnetic plasma ribbons that erupt, curl along twisted coronal loops, and dissipate.
+ * Computes randomized magnetic plasma ribbons entirely on the GPU (zero CPU loop or buffer uploads/frame).
  */
 export function createSolarFlareParticles(
   ribbonCount = 22,
@@ -789,129 +822,122 @@ export function createSolarFlareParticles(
   const totalCount = ribbonCount * particlesPerRibbon;
 
   const positions = new Float32Array(totalCount * 3);
-  const colors = new Float32Array(totalCount * 3);
-  const sizes = new Float32Array(totalCount);
-  const alphas = new Float32Array(totalCount);
+  const ribParams0 = new Float32Array(totalCount * 4); // (ribbonIdx, pFrac, initPhase, duration)
 
-  // Per-ribbon randomized magnetic loop parameters (flat typed arrays -> zero GC in tick)
-  const ribAz = new Float32Array(ribbonCount);
-  const ribLat = new Float32Array(ribbonCount);
-  const ribTilt = new Float32Array(ribbonCount);
-  const ribSpan = new Float32Array(ribbonCount);
-  const ribHeight = new Float32Array(ribbonCount);
-  const ribCurl = new Float32Array(ribbonCount);
-  const ribAge = new Float32Array(ribbonCount);
-  const ribDuration = new Float32Array(ribbonCount);
-  const ribColorShift = new Float32Array(ribbonCount);
-
-  const seedRibbon = (rIdx: number, randomAge: boolean) => {
-    ribAz[rIdx] = Math.random() * Math.PI * 2;
-    // Solar active belts concentrate between ±42° solar latitude
-    ribLat[rIdx] = (Math.random() - 0.5) * 1.48;
-    ribTilt[rIdx] = (Math.random() - 0.5) * 1.35;
-    ribSpan[rIdx] = 0.24 + Math.random() * 0.36;
-    ribHeight[rIdx] = sunRadius * (0.12 + Math.random() * 0.32);
-    ribCurl[rIdx] = (Math.random() - 0.5) * 0.36;
-    ribDuration[rIdx] = 2.8 + Math.random() * 3.2;
-    ribAge[rIdx] = randomAge ? Math.random() * ribDuration[rIdx] : 0;
-    ribColorShift[rIdx] = Math.random();
+  let seed = 77321;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
   };
 
   for (let r = 0; r < ribbonCount; r++) {
-    seedRibbon(r, true);
-  }
-
-  const updateRibbonParticles = () => {
-    for (let r = 0; r < ribbonCount; r++) {
-      const az0 = ribAz[r];
-      const lat0 = ribLat[r];
-      const tilt = ribTilt[r];
-      const span = ribSpan[r];
-      const maxH = ribHeight[r];
-      const curl = ribCurl[r];
-      const progress = ribAge[r] / ribDuration[r];
-      const cShift = ribColorShift[r];
-
-      const cosTilt = Math.cos(tilt);
-      const sinTilt = Math.sin(tilt);
-
-      // Ribbon envelope: flares erupt upward, peak mid-life, and disperse gracefully
-      const ribbonIntensity = Math.sin(Math.min(1, progress) * Math.PI);
-      const eruptBoost = 0.45 + 0.85 * Math.sin(Math.min(1, progress) * Math.PI * 0.85);
-
-      for (let p = 0; p < particlesPerRibbon; p++) {
-        const idx = r * particlesPerRibbon + p;
-        const pFrac = p / (particlesPerRibbon - 1);
-
-        // Particle flows progressively along the ribbon arc as the ribbon evolves
-        const headT = Math.min(1.0, progress * 1.35);
-        const arcU = pFrac * headT;
-        const centered = arcU - 0.5;
-
-        // Magnetic loop arch profile + lateral whip curl + subtle plasma strand spread
-        const thetaLocal = centered * span;
-        const strandWave = Math.sin(p * 1.7 + progress * 9.0) * 0.012;
-        const dAz = thetaLocal * cosTilt + Math.sin(arcU * Math.PI * 2) * curl * 0.25 + strandWave;
-        const dLat = thetaLocal * sinTilt + Math.cos(arcU * Math.PI) * curl * 0.14 - strandWave * 0.6;
-
-        const az = az0 + dAz;
-        const lat = lat0 + dLat;
-        const archSin = Math.sin(arcU * Math.PI);
-        const radius = sunRadius * 0.995 + maxH * archSin * eruptBoost;
-
-        const cosLat = Math.cos(lat);
-        const x = radius * cosLat * Math.cos(az);
-        const y = radius * Math.sin(lat);
-        const z = radius * cosLat * Math.sin(az);
-
-        positions[idx * 3] = x;
-        positions[idx * 3 + 1] = y;
-        positions[idx * 3 + 2] = z;
-
-        // Plasma thermal gradient: white-hot core -> solar gold -> fiery orange -> crimson ribbon tip
-        const heat = Math.max(0, 1 - Math.abs(centered) * 1.45) * (0.6 + 0.4 * ribbonIntensity);
-        const magentaTint = cShift > 0.65 ? (1 - heat) * 0.26 : 0.0;
-        colors[idx * 3] = Math.min(1.0, 0.98 + heat * 0.02);
-        colors[idx * 3 + 1] = Math.min(1.0, 0.24 + heat * 0.68 - magentaTint * 0.12);
-        colors[idx * 3 + 2] = Math.min(1.0, 0.04 + Math.pow(heat, 2.2) * 0.72 + magentaTint);
-
-        sizes[idx] = (6.0 + archSin * 8.2) * (0.68 + 0.5 * ribbonIntensity);
-        // Smooth head & tail taper inside ribbon
-        const arcFade = Math.sin(Math.min(1, pFrac) * Math.PI);
-        alphas[idx] = ribbonIntensity * (0.28 + 0.56 * arcFade);
-      }
+    const duration = 2.8 + rand() * 3.2;
+    const initPhase = rand() * duration;
+    for (let p = 0; p < particlesPerRibbon; p++) {
+      const idx = r * particlesPerRibbon + p;
+      const pFrac = p / Math.max(1, particlesPerRibbon - 1);
+      positions[idx * 3] = sunRadius;
+      ribParams0[idx * 4] = r;
+      ribParams0[idx * 4 + 1] = pFrac;
+      ribParams0[idx * 4 + 2] = initPhase;
+      ribParams0[idx * 4 + 3] = duration;
     }
-  };
-
-  updateRibbonParticles();
+  }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-  geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+  geo.setAttribute('aRibParams0', new THREE.BufferAttribute(ribParams0, 4));
 
   const material = new THREE.ShaderMaterial({
     uniforms: {
+      uTime: { value: 0 },
+      uSunRadius: { value: sunRadius },
       uOpacity: { value: 1.0 },
       uThemeIntensity: { value: 1.0 },
       uPixelRatio: { value: 1.0 },
     },
-    vertexShader: `
-      attribute vec3 aColor;
-      attribute float aSize;
-      attribute float aAlpha;
+    vertexShader: /* glsl */ `
+      attribute vec4 aRibParams0;
 
+      uniform float uTime;
+      uniform float uSunRadius;
       uniform float uPixelRatio;
 
       varying vec3 vColor;
       varying float vAlpha;
       varying float vSizeFade;
 
+      float hash11(float p) {
+        p = fract(p * 0.1031);
+        p *= p + 33.33;
+        p *= p + p;
+        return fract(p);
+      }
+
       void main() {
-        vColor = aColor;
-        vAlpha = aAlpha;
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        float rIdx = aRibParams0.x;
+        float pFrac = aRibParams0.y;
+        float initPhase = aRibParams0.z;
+        float dur = aRibParams0.w;
+
+        float cycleTime = uTime + initPhase;
+        float cycle = floor(cycleTime / dur);
+        float progress = fract(cycleTime / dur);
+
+        float h1 = hash11(rIdx * 17.31 + cycle * 43.17);
+        float h2 = hash11(rIdx * 29.53 + cycle * 61.89);
+        float h3 = hash11(rIdx * 41.77 + cycle * 19.43);
+        float h4 = hash11(rIdx * 53.19 + cycle * 83.27);
+        float h5 = hash11(rIdx * 67.41 + cycle * 37.61);
+        float h6 = hash11(rIdx * 79.83 + cycle * 71.13);
+        float cShift = hash11(rIdx * 97.13 + cycle * 13.37);
+
+        float az0 = h1 * 6.2831853;
+        float lat0 = (h2 - 0.5) * 1.48;
+        float tilt = (h3 - 0.5) * 1.35;
+        float span = 0.24 + h4 * 0.36;
+        float maxH = uSunRadius * (0.12 + h5 * 0.32);
+        float curl = (h6 - 0.5) * 0.36;
+
+        float cosTilt = cos(tilt);
+        float sinTilt = sin(tilt);
+        float ribbonIntensity = sin(progress * 3.14159265);
+        float eruptBoost = 0.45 + 0.85 * sin(progress * 2.67035375);
+
+        float headT = min(1.0, progress * 1.35);
+        float arcU = pFrac * headT;
+        float centered = arcU - 0.5;
+
+        float thetaLocal = centered * span;
+        float strandWave = sin(pFrac * 73.1 + progress * 9.0) * 0.012;
+        float dAz = thetaLocal * cosTilt + sin(arcU * 6.2831853) * curl * 0.25 + strandWave;
+        float dLat = thetaLocal * sinTilt + cos(arcU * 3.14159265) * curl * 0.14 - strandWave * 0.6;
+
+        float az = az0 + dAz;
+        float lat = lat0 + dLat;
+        float archSin = sin(arcU * 3.14159265);
+        float radius = uSunRadius * 0.995 + maxH * archSin * eruptBoost;
+
+        float cosLat = cos(lat);
+        vec3 pos = vec3(
+          radius * cosLat * cos(az),
+          radius * sin(lat),
+          radius * cosLat * sin(az)
+        );
+
+        float heat = max(0.0, 1.0 - abs(centered) * 1.45) * (0.6 + 0.4 * ribbonIntensity);
+        float magentaTint = cShift > 0.65 ? (1.0 - heat) * 0.26 : 0.0;
+        vColor = vec3(
+          min(1.0, 0.98 + heat * 0.02),
+          min(1.0, 0.24 + heat * 0.68 - magentaTint * 0.12),
+          min(1.0, 0.04 + pow(heat, 2.2) * 0.72 + magentaTint)
+        );
+
+        float arcFade = sin(pFrac * 3.14159265);
+        vAlpha = ribbonIntensity * (0.28 + 0.56 * arcFade);
+
+        float aSize = (6.0 + archSin * 8.2) * (0.68 + 0.5 * ribbonIntensity);
+        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
         float dist = max(6.0, -mvPosition.z);
         float rawSize = aSize * uPixelRatio * (48.0 / dist);
         vSizeFade = smoothstep(0.35, 2.2, rawSize);
@@ -919,7 +945,7 @@ export function createSolarFlareParticles(
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
-    fragmentShader: `
+    fragmentShader: /* glsl */ `
       uniform float uOpacity;
       uniform float uThemeIntensity;
 
@@ -950,6 +976,7 @@ export function createSolarFlareParticles(
   points.frustumCulled = false;
   points.renderOrder = 4;
 
+  let flareSimTime = 0;
   function updateSolarFlares(
     dt: number,
     opacity: number,
@@ -963,19 +990,8 @@ export function createSolarFlareParticles(
     material.uniforms.uPixelRatio.value = pixelRatio;
 
     if (!visible || dt <= 0) return;
-
-    for (let r = 0; r < ribbonCount; r++) {
-      ribAge[r] += dt;
-      if (ribAge[r] >= ribDuration[r]) {
-        seedRibbon(r, false);
-      }
-    }
-
-    updateRibbonParticles();
-    geo.attributes.position.needsUpdate = true;
-    geo.attributes.aColor.needsUpdate = true;
-    geo.attributes.aSize.needsUpdate = true;
-    geo.attributes.aAlpha.needsUpdate = true;
+    flareSimTime += dt;
+    material.uniforms.uTime.value = flareSimTime;
   }
 
   return { points, material, updateSolarFlares };
@@ -1034,8 +1050,12 @@ export function createGravityWellGrid(): GravityWellAssembly {
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const colAttr = new THREE.BufferAttribute(colors, 3);
+  colAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', posAttr);
+  geo.setAttribute('color', colAttr);
   geo.setIndex(indices);
 
   const surfaceMat = new THREE.MeshBasicMaterial({
@@ -1059,10 +1079,37 @@ export function createGravityWellGrid(): GravityWellAssembly {
   root.add(mesh);
   root.add(wireMesh);
 
+  let prevCount = -1;
+  let prevTheme = -1;
+  const prevX = new Float32Array(16);
+  const prevZ = new Float32Array(16);
+
   function updateGravityWell(
     planetPositions: Array<{ x: number; z: number; massWeight: number }>,
     themeIntensity: number
   ) {
+    const pLen = Math.min(16, planetPositions.length);
+    let dirty = prevCount !== pLen || Math.abs(prevTheme - themeIntensity) > 1e-3;
+    if (!dirty) {
+      for (let p = 0; p < pLen; p++) {
+        if (
+          Math.abs(prevX[p] - planetPositions[p].x) > 1e-3 ||
+          Math.abs(prevZ[p] - planetPositions[p].z) > 1e-3
+        ) {
+          dirty = true;
+          break;
+        }
+      }
+    }
+    if (!dirty) return;
+
+    prevCount = pLen;
+    prevTheme = themeIntensity;
+    for (let p = 0; p < pLen; p++) {
+      prevX[p] = planetPositions[p].x;
+      prevZ[p] = planetPositions[p].z;
+    }
+
     for (let i = 0; i < vertCount; i++) {
       const idx = i * 3;
       const x = basePositions[idx];
@@ -1073,7 +1120,7 @@ export function createGravityWellGrid(): GravityWellAssembly {
       let potential = 210 / Math.sqrt(rSun * rSun + 42);
 
       // Local dips beneath planets (especially Jupiter & Saturn)
-      for (let p = 0; p < planetPositions.length; p++) {
+      for (let p = 0; p < pLen; p++) {
         const pl = planetPositions[p];
         const dx = x - pl.x;
         const dz = z - pl.z;
@@ -1095,8 +1142,8 @@ export function createGravityWellGrid(): GravityWellAssembly {
       colors[idx + 1] = Math.min(1, Math.max(0.08, gCol));
       colors[idx + 2] = Math.min(1, Math.max(0.08, bCol));
     }
-    geo.attributes.position.needsUpdate = true;
-    geo.attributes.color.needsUpdate = true;
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
   }
 
   return {
@@ -1120,6 +1167,7 @@ export function createSunAssembly(): SunAssembly {
   const photoGeo = new THREE.SphereGeometry(r, 48, 48);
   const photosphereMaterial = createSolarPhotosphereMaterial();
   const photosphereMesh = new THREE.Mesh(photoGeo, photosphereMaterial);
+  photosphereMesh.renderOrder = 2;
   root.add(photosphereMesh);
 
   const chromoGeo = new THREE.SphereGeometry(r * 1.06, 36, 36);

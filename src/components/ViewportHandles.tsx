@@ -15,7 +15,7 @@ interface ViewportHandlesProps {
   onMilkyWayZoom?: (kind: MilkyWayZoomKind) => void;
 }
 
-export const ViewportHandles: React.FC<ViewportHandlesProps> = ({
+const ViewportHandlesInner: React.FC<ViewportHandlesProps> = ({
   viewMode,
   cameraMode,
   flySpeed,
@@ -34,7 +34,7 @@ export const ViewportHandles: React.FC<ViewportHandlesProps> = ({
     <div
       aria-label="Camera orientation and zoom handles"
       data-testid="viewport-handles"
-      className="pointer-events-auto hidden md:flex flex-col gap-2 fixed bottom-4 left-4 z-20 p-2.5 rounded-xl border border-slate-700/80 shadow-2xl text-slate-200"
+      className="pointer-events-auto hidden md:flex flex-col gap-2 fixed bottom-[68px] left-4 z-20 p-2.5 rounded-xl border border-slate-700/80 shadow-2xl text-slate-200"
       style={{ backgroundColor: 'rgba(10, 14, 24, 0.94)' }}
     >
       {/* Live 3D Orientation Gimbal Compass */}
@@ -171,3 +171,5 @@ export const ViewportHandles: React.FC<ViewportHandlesProps> = ({
     </div>
   );
 };
+
+export const ViewportHandles = React.memo(ViewportHandlesInner);

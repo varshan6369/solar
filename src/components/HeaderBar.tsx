@@ -57,7 +57,7 @@ function formatUtcTimestamp(date: Date): string {
   return `${y}-${m}-${d} ${hh}:${mm}:${ss} UTC`;
 }
 
-export const HeaderBar: React.FC<HeaderBarProps> = ({
+const HeaderBarInner: React.FC<HeaderBarProps> = ({
   utcDate,
   isLiveMode,
   viewMode,
@@ -91,6 +91,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 }) => {
   const themeLabel =
     graphicsTheme === 'vibrant' ? 'Vibrant' : graphicsTheme === 'spectral' ? 'Spectral' : 'Natural';
+  const isExtragalactic =
+    viewMode === 'localgroup' || viewMode === 'supercluster' || viewMode === 'universe';
 
   return (
     <header
@@ -240,7 +242,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <span>{cameraMode === 'free' ? 'Free Fly' : 'Orbit Cam'}</span>
         </button>
 
-        {viewMode !== 'neighborhood' && (
+        {viewMode !== 'neighborhood' && !isExtragalactic && (
           <button
             type="button"
             data-testid="spacetime-matrix-btn"
@@ -307,19 +309,21 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
         {viewMode !== 'ton618' && viewMode !== 'neighborhood' && (
           <>
-            <button
-              type="button"
-              data-testid="physics-vectors-btn"
-              onClick={onToggleVectors}
-              aria-pressed={showVectors}
-              className={`whitespace-nowrap shrink-0 pb-0.5 border-b transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                showVectors
-                  ? 'text-emerald-200 border-emerald-400'
-                  : 'text-slate-400 border-transparent hover:text-slate-200'
-              }`}
-            >
-              Vectors
-            </button>
+            {!isExtragalactic && (
+              <button
+                type="button"
+                data-testid="physics-vectors-btn"
+                onClick={onToggleVectors}
+                aria-pressed={showVectors}
+                className={`whitespace-nowrap shrink-0 pb-0.5 border-b transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                  showVectors
+                    ? 'text-emerald-200 border-emerald-400'
+                    : 'text-slate-400 border-transparent hover:text-slate-200'
+                }`}
+              >
+                Vectors
+              </button>
+            )}
 
             <button
               type="button"
@@ -331,7 +335,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                   : 'text-slate-400 border-transparent hover:text-slate-200'
               }`}
             >
-              Orbits
+              {isExtragalactic ? 'Rings' : 'Orbits'}
             </button>
           </>
         )}
@@ -506,3 +510,5 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     </header>
   );
 };
+
+export const HeaderBar = React.memo(HeaderBarInner);

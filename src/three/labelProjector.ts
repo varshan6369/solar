@@ -22,9 +22,11 @@ import {
   SOLAR_BRIDGE_FADE_START,
   SOLAR_TO_NB_SCALE,
 } from './solarSkyBridge';
+import { EXTRAGALACTIC_CATALOG } from '../astronomy/extragalacticCatalog';
 import {
   CanvasRuntimeProps,
   isDeepSpaceView,
+  isExtragalacticView,
   SharedScratch,
   SolarSceneHandles,
   TON618_WORLD_POS,
@@ -39,6 +41,7 @@ export interface LabelProjectorContext {
   stellarLabelRefs: { current: Record<string, HTMLButtonElement | null> };
   stellarBridgeLabelRefs: { current: Record<string, HTMLButtonElement | null> };
   gasCloudLabelRefs: { current: Record<string, HTMLSpanElement | null> };
+  extragalacticLabelRefs?: { current: Record<string, HTMLButtonElement | null> };
   waypointLabelRef: { current: HTMLSpanElement | null };
   constellationLabelRefs: { current: Record<string, HTMLSpanElement | null> };
   scratch: SharedScratch;
@@ -52,6 +55,7 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     stellarLabelRefs,
     stellarBridgeLabelRefs,
     gasCloudLabelRefs,
+    extragalacticLabelRefs,
     waypointLabelRef,
     constellationLabelRefs,
     scratch,
@@ -68,6 +72,27 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     getMilkyWayStage,
     getNeighborhoodStage,
   } = sceneHandles;
+
+  let cachedVw = container.clientWidth || window.innerWidth;
+  let cachedVh = container.clientHeight || window.innerHeight;
+  const resizeObs = new ResizeObserver(() => {
+    cachedVw = container.clientWidth || window.innerWidth;
+    cachedVh = container.clientHeight || window.innerHeight;
+  });
+  resizeObs.observe(container);
+
+  const placedBoxesScratch: Array<{ x: number; y: number; hw: number; hh: number }> = [];
+  const starCandidatesScratch: Array<{
+    el: HTMLButtonElement;
+    px: number;
+    py: number;
+    isPriority: boolean;
+    rank: number;
+  }> = [];
+  let stellarHiddenClean = false;
+  let bridgeHiddenClean = false;
+  let constellationsHiddenClean = false;
+  let extragalacticHiddenClean = false;
 
   function getBodyWorldPos(id: CelestialBodyId, out: THREE.Vector3): THREE.Vector3 {
     if (id === 'sagittarius-a') {
@@ -239,7 +264,8 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
   }
 
   function hideAllStellarBridgeLabels() {
-    if (!stellarBridgeLabelRefs?.current) return;
+    if (bridgeHiddenClean || !stellarBridgeLabelRefs?.current) return;
+    bridgeHiddenClean = true;
     for (const entry of STELLAR_CATALOG) {
       if (entry.id === 'sol') continue;
       setLabelHidden(stellarBridgeLabelRefs.current[entry.id], true);
@@ -254,6 +280,8 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
   }
 
   function hideAllStellarLabels() {
+    if (stellarHiddenClean) return;
+    stellarHiddenClean = true;
     if (stellarLabelRefs?.current) {
       for (const entry of STELLAR_CATALOG) {
         setLabelHidden(stellarLabelRefs.current[entry.id], true);
@@ -261,6 +289,14 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     }
     hideAllGasCloudLabels();
     setLabelHidden(waypointLabelRef?.current, false);
+  }
+
+  function hideAllExtragalacticLabels() {
+    if (extragalacticHiddenClean || !extragalacticLabelRefs?.current) return;
+    extragalacticHiddenClean = true;
+    for (const entry of EXTRAGALACTIC_CATALOG) {
+      setLabelHidden(extragalacticLabelRefs.current[entry.id], true);
+    }
   }
 
   function projectAllLabels(
@@ -272,30 +308,37 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     warpState: WarpState,
     hoveredStellarId: string | null = null,
     hoveredBridgeId: string | null = null,
-    hoveredCloudId: string | null = null
+    hoveredCloudId: string | null = null,
+    hoveredExtragalacticId: string | null = null
   ) {
-    const vw = container.clientWidth || window.innerWidth;
-    const vh = container.clientHeight || window.innerHeight;
+    const vw = cachedVw;
+    const vh = cachedVh;
 
     const mwStage = getMilkyWayStage();
     const showConstellationLabels = mode === 'milkyway' && labelsVis && constellOpacity > 0.12 && mwStage !== null;
     if (mwStage && constellationLabelRefs?.current) {
-      for (const anchor of mwStage.constellations.labelAnchors) {
-        const el = constellationLabelRefs.current[anchor.id];
-        if (!el) continue;
-        if (!showConstellationLabels) {
-          setLabelHidden(el, false);
-          continue;
+      if (!showConstellationLabels) {
+        if (!constellationsHiddenClean) {
+          constellationsHiddenClean = true;
+          for (const anchor of mwStage.constellations.labelAnchors) {
+            setLabelHidden(constellationLabelRefs.current[anchor.id], false);
+          }
         }
-        scratch.vec.copy(anchor.position).project(camera);
-        const inFront = scratch.vec.z >= -1 && scratch.vec.z <= 1;
-        const px = (scratch.vec.x * 0.5 + 0.5) * vw;
-        const py = (-scratch.vec.y * 0.5 + 0.5) * vh;
-        const inBounds = px > 48 && px < vw - 48 && py > 58 && py < vh - 98;
-        if (inFront && inBounds) {
-          setLabelShown(el, px, py, (constellOpacity * 0.78).toFixed(2), null, true);
-        } else {
-          setLabelHidden(el, false);
+      } else {
+        constellationsHiddenClean = false;
+        for (const anchor of mwStage.constellations.labelAnchors) {
+          const el = constellationLabelRefs.current[anchor.id];
+          if (!el) continue;
+          scratch.vec.copy(anchor.position).project(camera);
+          const inFront = scratch.vec.z >= -1 && scratch.vec.z <= 1;
+          const px = (scratch.vec.x * 0.5 + 0.5) * vw;
+          const py = (-scratch.vec.y * 0.5 + 0.5) * vh;
+          const inBounds = px > 48 && px < vw - 48 && py > 58 && py < vh - 98;
+          if (inFront && inBounds) {
+            setLabelShown(el, px, py, (constellOpacity * 0.78).toFixed(2), null, true);
+          } else {
+            setLabelHidden(el, false);
+          }
         }
       }
     }
@@ -304,7 +347,82 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       hideAllStellarBridgeLabels();
     }
 
+    if (isExtragalacticView(mode)) {
+      hideAllStellarLabels();
+      for (const id of BODY_ORDER) projectLabel(id, scratch.vec, 0, false, false, vw, vh);
+      for (const mId of Object.keys(MOONS_BY_ID)) projectLabel(mId, scratch.vec, 0, false, false, vw, vh);
+      for (const sId of SPACECRAFT_ORDER) projectLabel(sId, scratch.vec, 0, false, false, vw, vh);
+      for (const cId of COMET_ORDER) projectLabel(cId, scratch.vec, 0, false, false, vw, vh);
+      projectLabel('sagittarius-a', scratch.vec, 0, false, false, vw, vh);
+      projectLabel('solar-galactic', scratch.vec, 0, false, false, vw, vh);
+      for (const eId of EXOTIC_ORDER) projectLabel(eId, scratch.vec, 0, false, false, vw, vh);
+      projectLabel('ton618', scratch.vec, 0, false, false, vw, vh);
+
+      if (!extragalacticLabelRefs?.current) return;
+      extragalacticHiddenClean = false;
+      const curEg = propsRef.current.selectedExtragalacticId ?? null;
+      const placed = placedBoxesScratch;
+      placed.length = 0;
+      const candidates = starCandidatesScratch;
+      candidates.length = 0;
+
+      for (const entry of EXTRAGALACTIC_CATALOG) {
+        const el = extragalacticLabelRefs.current[entry.id];
+        if (!el) continue;
+        if (entry.tier !== mode || !labelsVis || warpState.active) {
+          setLabelHidden(el, true);
+          continue;
+        }
+        scratch.vec.set(entry.pos.x, entry.pos.y + entry.visualRadius * 1.15 + 1.2, entry.pos.z);
+        const camDist = camera.position.distanceTo(scratch.vec);
+        scratch.vec.project(camera);
+        const inFront = scratch.vec.z >= -1 && scratch.vec.z <= 1;
+        const px = (scratch.vec.x * 0.5 + 0.5) * vw;
+        const py = (-scratch.vec.y * 0.5 + 0.5) * vh;
+        const inBounds = px > 32 && px < vw - 32 && py > 58 && py < vh - 88;
+        if (!inFront || !inBounds) {
+          setLabelHidden(el, true);
+          continue;
+        }
+        const isSel = curEg === entry.id;
+        const isHov = hoveredExtragalacticId === entry.id;
+        const isHome =
+          entry.id === 'lg-milky-way' ||
+          entry.id === 'sc-local-group' ||
+          entry.id === 'uni-laniakea' ||
+          entry.id === 'lg-andromeda' ||
+          entry.id === 'sc-great-attractor' ||
+          entry.id === 'uni-cmb-horizon';
+        const rank = isSel ? -4e6 : isHov ? -3e6 : isHome ? -1e6 + camDist : camDist;
+        candidates.push({ el, px, py, isPriority: isSel || isHov, rank });
+      }
+
+      candidates.sort((a, b) => a.rank - b.rank);
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        const cy = c.py - 11;
+        let overlaps = false;
+        for (let j = 0; j < placed.length; j++) {
+          const b = placed[j];
+          if (Math.abs(c.px - b.x) < 58 + b.hw && Math.abs(cy - b.y) < 14 + b.hh) {
+            overlaps = true;
+            break;
+          }
+        }
+        if (!c.isPriority && overlaps) {
+          setLabelHidden(c.el, true);
+          continue;
+        }
+        placed.push({ x: c.px, y: cy, hw: 58, hh: 14 });
+        setLabelShown(c.el, c.px, c.py, c.isPriority ? '1' : '0.88', 'auto', false);
+      }
+      return;
+    }
+
+    hideAllExtragalacticLabels();
+
     if (mode === 'neighborhood') {
+      stellarHiddenClean = false;
       for (const id of BODY_ORDER) projectLabel(id, scratch.vec, 0, false, false, vw, vh);
       for (const mId of Object.keys(MOONS_BY_ID)) projectLabel(mId, scratch.vec, 0, false, false, vw, vh);
       for (const sId of SPACECRAFT_ORDER) projectLabel(sId, scratch.vec, 0, false, false, vw, vh);
@@ -320,7 +438,8 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       const showTier2 = nbControls.showLabels && (!warpState.active || warpState.progress > 0.72);
 
       // Collect projected candidates and suppress screen-space overlaps when zoomed far out
-      const placedBoxes: Array<{ x: number; y: number; hw: number; hh: number }> = [];
+      const placedBoxes = placedBoxesScratch;
+      placedBoxes.length = 0;
       const overlapsPlaced = (px: number, py: number, hw: number, hh: number): boolean => {
         for (let i = 0; i < placedBoxes.length; i++) {
           const b = placedBoxes[i];
@@ -331,13 +450,8 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
         return false;
       };
 
-      const starCandidates: Array<{
-        el: HTMLButtonElement;
-        px: number;
-        py: number;
-        isPriority: boolean;
-        rank: number;
-      }> = [];
+      const starCandidates = starCandidatesScratch;
+      starCandidates.length = 0;
 
       for (const entry of STELLAR_CATALOG) {
         const el = stellarLabelRefs.current[entry.id];
@@ -583,6 +697,7 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     if (camDistSun < 340 || !labelsVis || bridgeVis <= 0.08 || warpState.active || !nb || !nb.root.visible) {
       hideAllStellarBridgeLabels();
     } else {
+      bridgeHiddenClean = false;
       const nbControls = propsRef.current.neighborhoodControls;
       for (const entry of STELLAR_CATALOG) {
         if (entry.id === 'sol') continue;
@@ -624,5 +739,6 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     getBodyWorldPos,
     getRecommendedFocusDistance,
     projectAllLabels,
+    dispose: () => resizeObs.disconnect(),
   };
 }

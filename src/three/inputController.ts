@@ -9,6 +9,7 @@ import { stellarAudio } from './stellarAudio';
 import {
   CanvasRuntimeProps,
   isExoticView,
+  isExtragalacticView,
   SeamlessHandoffState,
   SharedScratch,
   SolarSceneHandles,
@@ -24,11 +25,13 @@ export interface InputControllerContext {
   hoveredStellarLabelRef: { current: string | null };
   hoveredBridgeLabelRef: { current: string | null };
   hoveredCloudLabelRef: { current: string | null };
+  hoveredExtragalacticLabelRef?: { current: string | null };
   suppressLabelClickRef: { current: boolean };
   onHoveredBodyChange: (id: CelestialBodyId | null) => void;
   onHoveredStellarChange: (id: string | null) => void;
   onHoveredBridgeChange: (id: string | null) => void;
   onHoveredGasCloudChange: (id: string | null) => void;
+  onHoveredExtragalacticChange?: (id: string | null) => void;
   onHoveredLocalBodyChange?: (
     info: { id: string; name: string; sub: string; accent: string } | null
   ) => void;
@@ -52,6 +55,7 @@ export interface InputController {
   getHoveredBridgeId: () => string | null;
   getHoveredGasCloudId: () => string | null;
   getHoveredLocalBodyId: () => string | null;
+  getHoveredExtragalacticId: () => string | null;
   consumeOrbitZoomLog: () => number;
   clearOrbitZoomLog: () => void;
   dispose: () => void;
@@ -67,11 +71,13 @@ export function createInputController(ctx: InputControllerContext): InputControl
     hoveredStellarLabelRef,
     hoveredBridgeLabelRef,
     hoveredCloudLabelRef,
+    hoveredExtragalacticLabelRef,
     suppressLabelClickRef,
     onHoveredBodyChange,
     onHoveredStellarChange,
     onHoveredBridgeChange,
     onHoveredGasCloudChange,
+    onHoveredExtragalacticChange,
     onHoveredLocalBodyChange,
     scratch,
   } = ctx;
@@ -88,6 +94,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
     getMilkyWayStage,
     getTon618Stage,
     getNeighborhoodStage,
+    getExtragalacticStage,
   } = sceneHandles;
 
   const keysDown = new Set<string>();
@@ -133,17 +140,23 @@ export function createInputController(ctx: InputControllerContext): InputControl
   let rayHoveredStellarId: string | null = null;
   let rayHoveredBridgeId: string | null = null;
   let rayHoveredCloudId: string | null = null;
+  let rayHoveredExtragalacticId: string | null = null;
   let rayHoveredLocalBody: { id: string; name: string; sub: string; accent: string } | null = null;
   let lastEmittedHover: CelestialBodyId | null = null;
   let lastEmittedStellarHover: string | null = null;
   let lastEmittedBridgeHover: string | null = null;
   let lastEmittedCloudHover: string | null = null;
+  let lastEmittedExtragalacticHover: string | null = null;
   let lastEmittedLocalBodyId: string | null = null;
   let pointerInsideCanvas = false;
   let hoverDirty = false;
   let lastHoverCheck = 0;
   let pointerButtons = 0;
+  let cachedCanvasW = canvas.clientWidth || container.clientWidth || window.innerWidth;
+  let cachedCanvasH = canvas.clientHeight || container.clientHeight || window.innerHeight;
   const pickWorldScratch = new THREE.Vector3();
+  const interactablesScratch: THREE.Object3D[] = [];
+  const heroSingleScratch: THREE.Object3D[] = [];
 
   const updateRayMouse = (e: PointerEvent) => {
     const rect = canvas.getBoundingClientRect();
@@ -163,8 +176,8 @@ export function createInputController(ctx: InputControllerContext): InputControl
   ): string | null => {
     const nb = getNeighborhoodStage();
     if (!nb || !nb.root.visible) return null;
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
+    const w = cachedCanvasW;
+    const h = cachedCanvasH;
     if (w <= 0 || h <= 0) return null;
 
     const mx = (scratch.rayMouse.x * 0.5 + 0.5) * w;
@@ -197,49 +210,54 @@ export function createInputController(ctx: InputControllerContext): InputControl
 
   function getActiveInteractables(): THREE.Object3D[] {
     const m = propsRef.current.viewMode;
+    interactablesScratch.length = 0;
     if (m === 'neighborhood') {
       const nb = getNeighborhoodStage();
-      if (!nb) return [];
-      const list: THREE.Object3D[] = [];
+      if (!nb) return interactablesScratch;
       for (const obj of nb.localInteractables) {
-        if (obj.visible) list.push(obj);
+        if (obj.visible) interactablesScratch.push(obj);
       }
-      for (const obj of nb.interactables) list.push(obj);
+      for (const obj of nb.interactables) interactablesScratch.push(obj);
       if (propsRef.current.neighborhoodControls.showGasClouds) {
-        for (const obj of nb.gasCloudInteractables) list.push(obj);
+        for (const obj of nb.gasCloudInteractables) interactablesScratch.push(obj);
       }
-      return list;
+      return interactablesScratch;
     }
     if (m === 'milkyway') {
       const mw = getMilkyWayStage();
-      return mw ? mw.milkyWayInteractables : [];
+      return mw ? mw.milkyWayInteractables : interactablesScratch;
     }
     if (m === 'ton618') {
       const t6 = getTon618Stage();
-      return t6 ? t6.ton618Interactables : [];
+      return t6 ? t6.ton618Interactables : interactablesScratch;
+    }
+    if (isExtragalacticView(m)) {
+      const eg = getExtragalacticStage();
+      return eg ? eg.interactablesByTier[m] : interactablesScratch;
     }
     if (isExoticView(m)) {
       const mw = getMilkyWayStage();
-      return mw ? [mw.exoticAssemblies[m].heroHitProxy] : [];
+      if (!mw) return interactablesScratch;
+      heroSingleScratch[0] = mw.exoticAssemblies[m].heroHitProxy;
+      return heroSingleScratch;
     }
-    const list: THREE.Object3D[] = [];
     for (const id of PLANET_ORDER) {
       const pPos = planets[id].root.getWorldPosition(scratch.vec);
       const camDist = camera.position.distanceTo(pPos);
       if (camDist < 42 || propsRef.current.selectedId === id) {
         for (const moon of planets[id].moons) {
-          list.push(moon.hitProxy);
+          interactablesScratch.push(moon.hitProxy);
         }
       }
     }
     for (const sId of SPACECRAFT_ORDER) {
       const sPos = spacecraft[sId].root.getWorldPosition(scratch.vec);
       if (camera.position.distanceTo(sPos) < 48 || propsRef.current.selectedId === sId) {
-        list.push(spacecraft[sId].hitProxy);
+        interactablesScratch.push(spacecraft[sId].hitProxy);
       }
     }
     for (const obj of planetInteractables) {
-      list.push(obj);
+      interactablesScratch.push(obj);
     }
     const nb = getNeighborhoodStage();
     const solarDist = camera.position.distanceTo(solarGroup.position);
@@ -249,10 +267,10 @@ export function createInputController(ctx: InputControllerContext): InputControl
         if (!sid || sid === 'sol') continue;
         const entry = STELLAR_CATALOG_BY_ID[sid];
         if (solarDist < 430 && (!entry || entry.apparentMagFromSol > NAKED_EYE_MAG_LIMIT)) continue;
-        list.push(obj);
+        interactablesScratch.push(obj);
       }
     }
-    return list;
+    return interactablesScratch;
   }
 
   const onPointerDown = (e: PointerEvent) => {
@@ -265,6 +283,9 @@ export function createInputController(ctx: InputControllerContext): InputControl
     suppressLabelClickRef.current = false;
     if (e.target === canvas) {
       canvas.focus({ preventScroll: true });
+      if (propsRef.current.cosmicTour?.playing) {
+        propsRef.current.onUserInterruptTour?.();
+      }
     }
 
     if (propsRef.current.cameraMode === 'free' && (e.button === 0 || e.button === 2)) {
@@ -312,6 +333,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
     rayHoveredStellarId = null;
     rayHoveredBridgeId = null;
     rayHoveredCloudId = null;
+    rayHoveredExtragalacticId = null;
     rayHoveredLocalBody = null;
   };
 
@@ -414,6 +436,24 @@ export function createInputController(ctx: InputControllerContext): InputControl
       }
     }
 
+    if (isExtragalacticView(propsRef.current.viewMode)) {
+      const egHit = hits.find((h) => typeof h.object.userData.extragalacticId === 'string');
+      if (egHit) {
+        const egId = egHit.object.userData.extragalacticId as string;
+        transitionRef.current = {
+          active: true,
+          targetId: null,
+          extragalacticTargetId: egId,
+          toOverview: false,
+          customPos: null,
+          customTarget: null,
+          protectUntil: performance.now() + 260,
+        };
+        propsRef.current.onSelectExtragalacticId?.(egId);
+      }
+      return;
+    }
+
     if (hits.length > 0) {
       const hitId = hits[0].object.userData.bodyId as CelestialBodyId;
       if (hitId) {
@@ -438,9 +478,8 @@ export function createInputController(ctx: InputControllerContext): InputControl
     e.preventDefault();
     e.stopImmediatePropagation();
 
-    if (seamlessHandoffRef.current.active && seamlessHandoffRef.current.preserveView) {
-      pendingOrbitWheelLog = 0;
-      return;
+    if (propsRef.current.cosmicTour?.playing) {
+      propsRef.current.onUserInterruptTour?.();
     }
 
     // Cancel active non-protected camera fly-to transitions when the user scrolls
@@ -481,14 +520,16 @@ export function createInputController(ctx: InputControllerContext): InputControl
   const handleResize = () => {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
+    cachedCanvasW = w;
+    cachedCanvasH = h;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     sceneHandles.renderer.setSize(w, h);
     if (sceneHandles.composer) sceneHandles.composer.setSize(w, h);
     if (sceneHandles.bloomPass) {
       sceneHandles.bloomPass.resolution.set(
-        Math.max(1, Math.floor(w * 0.5)),
-        Math.max(1, Math.floor(h * 0.5))
+        Math.min(640, Math.max(1, Math.floor(w * 0.5))),
+        Math.min(360, Math.max(1, Math.floor(h * 0.5)))
       );
     }
   };
@@ -498,12 +539,22 @@ export function createInputController(ctx: InputControllerContext): InputControl
   const pollHover = (now: number): CelestialBodyId | null => {
     const isNeighborhood = propsRef.current.viewMode === 'neighborhood';
     const isSolar = propsRef.current.viewMode === 'solar';
+    const isExtragalactic = isExtragalacticView(propsRef.current.viewMode);
     if (pointerInsideCanvas && !isLookDragging && pointerButtons === 0 && (hoverDirty || now - lastHoverCheck >= 95)) {
       hoverDirty = false;
       lastHoverCheck = now;
       raycaster.setFromCamera(scratch.rayMouse, camera);
       const hits = raycaster.intersectObjects(getActiveInteractables(), false);
-      if (isNeighborhood) {
+      if (isExtragalactic) {
+        rayHoveredId = null;
+        rayHoveredStellarId = null;
+        rayHoveredBridgeId = null;
+        rayHoveredCloudId = null;
+        rayHoveredLocalBody = null;
+        const egHit = hits.find((h) => typeof h.object.userData.extragalacticId === 'string');
+        rayHoveredExtragalacticId = (egHit?.object.userData.extragalacticId as string | undefined) ?? null;
+      } else if (isNeighborhood) {
+        rayHoveredExtragalacticId = null;
         rayHoveredId = null;
         rayHoveredBridgeId = null;
         const curSelected = propsRef.current.selectedStellarId;
@@ -537,6 +588,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
           rayHoveredCloudId = !resolvedStar && cloudHit ? (cloudHit.object.userData.gasCloudId as string) : null;
         }
       } else {
+        rayHoveredExtragalacticId = null;
         rayHoveredStellarId = null;
         rayHoveredCloudId = null;
         rayHoveredLocalBody = null;
@@ -558,10 +610,11 @@ export function createInputController(ctx: InputControllerContext): InputControl
       rayHoveredStellarId = null;
       rayHoveredBridgeId = null;
       rayHoveredCloudId = null;
+      rayHoveredExtragalacticId = null;
       rayHoveredLocalBody = null;
     }
 
-    const hoveredId = isNeighborhood ? null : (hoveredLabelRef.current ?? rayHoveredId);
+    const hoveredId = isNeighborhood || isExtragalactic ? null : (hoveredLabelRef.current ?? rayHoveredId);
     if (hoveredId !== lastEmittedHover) {
       lastEmittedHover = hoveredId;
       onHoveredBodyChange(hoveredId);
@@ -585,6 +638,14 @@ export function createInputController(ctx: InputControllerContext): InputControl
       onHoveredGasCloudChange(hoveredCloudId);
     }
 
+    const hoveredExtragalacticId = isExtragalactic
+      ? (hoveredExtragalacticLabelRef?.current ?? rayHoveredExtragalacticId)
+      : null;
+    if (hoveredExtragalacticId !== lastEmittedExtragalacticHover) {
+      lastEmittedExtragalacticHover = hoveredExtragalacticId;
+      onHoveredExtragalacticChange?.(hoveredExtragalacticId);
+    }
+
     const curLocalId = isNeighborhood ? (rayHoveredLocalBody?.id ?? null) : null;
     if (curLocalId !== lastEmittedLocalBodyId) {
       lastEmittedLocalBodyId = curLocalId;
@@ -592,7 +653,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
     }
 
     if (!isLookDragging) {
-      canvas.style.cursor = (hoveredId || hoveredStellarId || hoveredBridgeId || hoveredCloudId || curLocalId)
+      canvas.style.cursor = (hoveredId || hoveredStellarId || hoveredBridgeId || hoveredCloudId || hoveredExtragalacticId || curLocalId)
         ? 'pointer'
         : propsRef.current.cameraMode === 'free'
           ? 'crosshair'
@@ -653,6 +714,10 @@ export function createInputController(ctx: InputControllerContext): InputControl
         : null,
     getHoveredLocalBodyId: () =>
       propsRef.current.viewMode === 'neighborhood' ? (rayHoveredLocalBody?.id ?? null) : null,
+    getHoveredExtragalacticId: () =>
+      isExtragalacticView(propsRef.current.viewMode)
+        ? (hoveredExtragalacticLabelRef?.current ?? rayHoveredExtragalacticId)
+        : null,
     consumeOrbitZoomLog: () => {
       const v = pendingOrbitWheelLog;
       pendingOrbitWheelLog = 0;

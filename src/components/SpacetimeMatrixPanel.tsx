@@ -18,7 +18,7 @@ const MATRIX_MODES: Array<{ id: SpacetimeMatrixMode; label: string }> = [
   { id: 'waves', label: 'GW Ripples' },
 ];
 
-export const SpacetimeMatrixPanel: React.FC<SpacetimeMatrixPanelProps> = ({
+const SpacetimeMatrixPanelInner: React.FC<SpacetimeMatrixPanelProps> = ({
   mode,
   warpStrength,
   probe,
@@ -182,3 +182,5 @@ export const SpacetimeMatrixPanel: React.FC<SpacetimeMatrixPanelProps> = ({
     </aside>
   );
 };
+
+export const SpacetimeMatrixPanel = React.memo(SpacetimeMatrixPanelInner);

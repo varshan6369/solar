@@ -1047,11 +1047,11 @@ export function buildStellarNeighborhoodAssemblies(
       disposables.push(photMat, coronaMat, youAreHereRing.geometry, ring1Mat);
 
       const solFadeMinLy = 520 / SOLAR_TO_NB_SCALE;               // 1.04 ly
-      const solFadeMaxLy = 700 / SOLAR_TO_NB_SCALE;               // 1.40 ly
+      const solFadeMaxLy = 640 / SOLAR_TO_NB_SCALE;               // 1.28 ly
       const solarExactSunLy = 4.8 / SOLAR_TO_NB_SCALE;            // 0.0096 ly (exact 4.8-unit Sun match)
       const solExitRefLy = 1.52;                                  // 760 units
 
-      primaryMesh.renderOrder = 1;
+      primaryMesh.renderOrder = 2;
 
       updateBody = (_dtSim, rawDt, ambientTime, camPos, controls, isSelected, isHovered) => {
         if (controls.textureResolution !== appliedSolTexRes) {
@@ -1069,19 +1069,25 @@ export function buildStellarNeighborhoodAssemblies(
           camDist <= solExitRefLy
             ? 1.0
             : Math.min(0.22 / solarExactSunLy, Math.pow(camDist / solExitRefLy, 0.56));
-        const effRadius = solarExactSunLy * distScale * controls.starSize;
+        // Slight +1.2% radial lift during Sun->Sol crossfade (520..700 units) eliminates concentric Z-fighting
+        const overlapLift =
+          1.0 +
+          0.012 *
+            THREE.MathUtils.smoothstep(camDist, solFadeMinLy, 580 / SOLAR_TO_NB_SCALE) *
+            (1.0 - THREE.MathUtils.smoothstep(camDist, 660 / SOLAR_TO_NB_SCALE, 720 / SOLAR_TO_NB_SCALE));
+        const effRadius = solarExactSunLy * distScale * controls.starSize * overlapLift;
         const farGlowMult = 2.6 + THREE.MathUtils.smoothstep(camDist, 4.0, 120.0) * 2.4;
 
-        photMat.depthWrite = solOrbAlpha > 0.98;
+        photMat.depthWrite = solOrbAlpha >= 0.99;
         photMat.uniforms.uTime.value = ambientTime;
         photMat.uniforms.uAlpha.value = solOrbAlpha;
         coronaMat.uniforms.uTime.value = ambientTime;
-        coronaMat.uniforms.uIntensity.value = 0.56 * controls.starGain * solOrbAlpha;
+        coronaMat.uniforms.uIntensity.value = 0.58 * controls.starGain * THREE.MathUtils.smoothstep(camDist, 1.0, 1.32);
         primaryMesh.scale.setScalar(effRadius);
         coronaMesh.scale.setScalar(effRadius * 1.38);
         glow.sprite.scale.setScalar(effRadius * farGlowMult);
         glow.mat.opacity = THREE.MathUtils.clamp(
-          (0.34 + 0.04 * Math.sin(ambientTime * 1.5)) * controls.starGain * solOrbAlpha,
+          (0.36 + 0.04 * Math.sin(ambientTime * 1.5)) * controls.starGain * solOrbAlpha,
           0.0,
           0.78
         );
@@ -2262,20 +2268,22 @@ export function buildStellarNeighborhoodAssemblies(
           0.9
         );
         pwnPts.scale.setScalar(controls.starSize);
-        const pwnStep = rawDt * (0.85 + glitchBoost * 1.2) * (0.4 + controls.timeScale * 0.6);
-        for (let i = 0; i < pwnCount; i++) {
-          pwnRadii[i] += pwnStep * 0.32;
-          if (pwnRadii[i] > 1.2) {
-            pwnRadii[i] = 0.22;
+        if (camDist < 22) {
+          const pwnStep = rawDt * (0.85 + glitchBoost * 1.2) * (0.4 + controls.timeScale * 0.6);
+          for (let i = 0; i < pwnCount; i++) {
+            pwnRadii[i] += pwnStep * 0.32;
+            if (pwnRadii[i] > 1.2) {
+              pwnRadii[i] = 0.22;
+            }
+            pwnAngles[i] += pwnStep / Math.pow(pwnRadii[i] * 1.5, 0.9);
+            const a = pwnAngles[i];
+            const r = pwnRadii[i];
+            pwnPos[i * 3] = Math.cos(a) * r;
+            pwnPos[i * 3 + 1] = pwnY[i] * (0.6 + r * 0.4);
+            pwnPos[i * 3 + 2] = Math.sin(a) * r;
           }
-          pwnAngles[i] += pwnStep / Math.pow(pwnRadii[i] * 1.5, 0.9);
-          const a = pwnAngles[i];
-          const r = pwnRadii[i];
-          pwnPos[i * 3] = Math.cos(a) * r;
-          pwnPos[i * 3 + 1] = pwnY[i] * (0.6 + r * 0.4);
-          pwnPos[i * 3 + 2] = Math.sin(a) * r;
+          pwnPosAttr.needsUpdate = true;
         }
-        pwnPosAttr.needsUpdate = true;
 
         primaryMesh.scale.setScalar(dynR);
         dipoleGroup.scale.setScalar(controls.starSize);
@@ -2455,21 +2463,22 @@ export function buildStellarNeighborhoodAssemblies(
         );
         gwnMat.opacity = THREE.MathUtils.clamp(0.42 * controls.flareBeamIntensity, 0.12, 0.78);
         gwnPts.scale.setScalar(controls.starSize);
-
-        const gwnStep = rawDt * 0.68 * (0.4 + controls.timeScale * 0.6);
-        for (let i = 0; i < gwnCount; i++) {
-          gwnRadii[i] += gwnStep * 0.28;
-          if (gwnRadii[i] > 1.15) {
-            gwnRadii[i] = 0.22;
+        if (camDist < 22) {
+          const gwnStep = rawDt * 0.68 * (0.4 + controls.timeScale * 0.6);
+          for (let i = 0; i < gwnCount; i++) {
+            gwnRadii[i] += gwnStep * 0.28;
+            if (gwnRadii[i] > 1.15) {
+              gwnRadii[i] = 0.22;
+            }
+            gwnAngles[i] -= gwnStep / Math.pow(gwnRadii[i] * 1.5, 0.85);
+            const a = gwnAngles[i];
+            const r = gwnRadii[i];
+            gwnPos[i * 3] = Math.cos(a) * r;
+            gwnPos[i * 3 + 1] = gwnY[i] * (0.6 + r * 0.4);
+            gwnPos[i * 3 + 2] = Math.sin(a) * r;
           }
-          gwnAngles[i] -= gwnStep / Math.pow(gwnRadii[i] * 1.5, 0.85);
-          const a = gwnAngles[i];
-          const r = gwnRadii[i];
-          gwnPos[i * 3] = Math.cos(a) * r;
-          gwnPos[i * 3 + 1] = gwnY[i] * (0.6 + r * 0.4);
-          gwnPos[i * 3 + 2] = Math.sin(a) * r;
+          gwnPosAttr.needsUpdate = true;
         }
-        gwnPosAttr.needsUpdate = true;
 
         primaryMesh.scale.setScalar(dynR);
         dipoleGroup.scale.setScalar(controls.starSize);

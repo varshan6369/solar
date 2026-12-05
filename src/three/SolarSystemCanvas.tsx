@@ -25,11 +25,14 @@ import { createInputController } from './inputController';
 import { createLabelProjector } from './labelProjector';
 import { createSolarScene } from './sceneSetup';
 import { startSimulationLoop } from './simulationTick';
+import { EXTRAGALACTIC_BY_ID, EXTRAGALACTIC_CATALOG } from '../astronomy/extragalacticCatalog';
 import {
   CameraPresetKind,
   CanvasRuntimeProps,
+  CosmicScaleSeekRequest,
   createSharedScratch,
   isExoticView,
+  isExtragalacticView,
   isDeepSpaceView,
   MilkyWayZoomKind,
   NeighborhoodWaypointRequest,
@@ -44,6 +47,8 @@ import {
 export type {
   CameraMode,
   CameraPresetKind,
+  CosmicScaleSeekRequest,
+  CosmicTourRuntimeState,
   DeepSpaceStage,
   ExposureMode,
   GraphicsTheme,
@@ -97,6 +102,10 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   selectedId,
   selectedStellarId,
   selectedLocalBodyId,
+  selectedExtragalacticId,
+  extragalacticFocusNonce,
+  cosmicScaleSeekRequest,
+  cosmicTour,
   neighborhoodControls,
   neighborhoodFlyNonce,
   neighborhoodWaypoint,
@@ -124,8 +133,11 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   onSelectBody,
   onSelectStellarId,
   onSelectLocalBody,
+  onSelectExtragalacticId,
   onAutoCaptureStellar,
   onSolarBridgeHandoff,
+  onCosmicTierHandoff,
+  onUserInterruptTour,
   onSimulationTick,
   onFlySpeedChange,
   onWarpProgress,
@@ -136,12 +148,14 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   const stellarLabelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const stellarBridgeLabelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const gasCloudLabelRefs = useRef<Record<string, HTMLSpanElement | null>>({});
+  const extragalacticLabelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const waypointLabelRef = useRef<HTMLSpanElement | null>(null);
   const constellationLabelRefs = useRef<Record<string, HTMLSpanElement | null>>({});
   const hoveredLabelRef = useRef<CelestialBodyId | null>(null);
   const hoveredStellarLabelRef = useRef<string | null>(null);
   const hoveredBridgeLabelRef = useRef<string | null>(null);
   const hoveredCloudLabelRef = useRef<string | null>(null);
+  const hoveredExtragalacticLabelRef = useRef<string | null>(null);
   const suppressLabelClickRef = useRef<boolean>(false);
   const getSolarDirRef = useRef<() => { x: number; y: number; z: number }>(() => ({
     x: 0.38,
@@ -154,6 +168,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   const [hoveredStellarId, setHoveredStellarId] = useState<string | null>(null);
   const [hoveredBridgeId, setHoveredBridgeId] = useState<string | null>(null);
   const [hoveredCloudId, setHoveredCloudId] = useState<string | null>(null);
+  const [hoveredExtragalacticId, setHoveredExtragalacticId] = useState<string | null>(null);
   const [hoveredLocalBody, setHoveredLocalBody] = useState<{
     id: string;
     name: string;
@@ -172,6 +187,8 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
     selectedId,
     selectedStellarId,
     selectedLocalBodyId,
+    selectedExtragalacticId,
+    cosmicTour,
     neighborhoodControls,
     isPlaying,
     speedDaysPerSec,
@@ -188,8 +205,11 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
     onSelectBody,
     onSelectStellarId,
     onSelectLocalBody,
+    onSelectExtragalacticId,
     onAutoCaptureStellar,
     onSolarBridgeHandoff,
+    onCosmicTierHandoff,
+    onUserInterruptTour,
     onSimulationTick,
     onFlySpeedChange,
     onWarpProgress,
@@ -203,6 +223,8 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
     selectedId,
     selectedStellarId,
     selectedLocalBodyId,
+    selectedExtragalacticId,
+    cosmicTour,
     neighborhoodControls,
     isPlaying,
     speedDaysPerSec,
@@ -219,8 +241,11 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
     onSelectBody,
     onSelectStellarId,
     onSelectLocalBody,
+    onSelectExtragalacticId,
     onAutoCaptureStellar,
     onSolarBridgeHandoff,
+    onCosmicTierHandoff,
+    onUserInterruptTour,
     onSimulationTick,
     onFlySpeedChange,
     onWarpProgress,
@@ -258,10 +283,12 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       hoveredStellarLabelRef.current = null;
       hoveredBridgeLabelRef.current = null;
       hoveredCloudLabelRef.current = null;
+      hoveredExtragalacticLabelRef.current = null;
       setHoveredBodyId(null);
       setHoveredStellarId(null);
       setHoveredBridgeId(null);
       setHoveredCloudId(null);
+      setHoveredExtragalacticId(null);
       setHoveredLocalBody(null);
       const sh = seamlessHandoffRef.current;
       if (sh.active && sh.toStage === viewMode) {
@@ -302,6 +329,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
           targetId: null,
           stellarTargetId: null,
           localBodyTargetId: null,
+          extragalacticTargetId: null,
           toOverview: true,
           customPos: null,
           customTarget: null,
@@ -309,6 +337,32 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       }
     }
   }, [viewMode]);
+
+  useEffect(() => {
+    if (
+      extragalacticFocusNonce &&
+      extragalacticFocusNonce > 0 &&
+      isExtragalacticView(propsRef.current.viewMode) &&
+      propsRef.current.selectedExtragalacticId
+    ) {
+      transitionRef.current = {
+        active: true,
+        targetId: null,
+        extragalacticTargetId: propsRef.current.selectedExtragalacticId,
+        toOverview: false,
+        customPos: null,
+        customTarget: null,
+        protectUntil: performance.now() + 260,
+      };
+    }
+  }, [extragalacticFocusNonce]);
+
+  const cosmicScaleSeekRef = useRef<CosmicScaleSeekRequest | null>(null);
+  useEffect(() => {
+    if (cosmicScaleSeekRequest) {
+      cosmicScaleSeekRef.current = cosmicScaleSeekRequest;
+    }
+  }, [cosmicScaleSeekRequest]);
 
   useEffect(() => {
     if (destinationWarpNonce > 0 && isDeepSpaceView(propsRef.current.viewMode)) {
@@ -504,6 +558,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
 
     let stopLoop: (() => void) | null = null;
     let inputController: ReturnType<typeof createInputController> | null = null;
+    let labelProjector: ReturnType<typeof createLabelProjector> | null = null;
     let sceneHandles: ReturnType<typeof createSolarScene> | null = null;
 
     try {
@@ -546,22 +601,25 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
         hoveredStellarLabelRef,
         hoveredBridgeLabelRef,
         hoveredCloudLabelRef,
+        hoveredExtragalacticLabelRef,
         suppressLabelClickRef,
         onHoveredBodyChange: setHoveredBodyId,
         onHoveredStellarChange: setHoveredStellarId,
         onHoveredBridgeChange: setHoveredBridgeId,
         onHoveredGasCloudChange: setHoveredCloudId,
+        onHoveredExtragalacticChange: setHoveredExtragalacticId,
         onHoveredLocalBodyChange: setHoveredLocalBody,
         scratch,
       });
 
-      const labelProjector = createLabelProjector({
+      labelProjector = createLabelProjector({
         sceneHandles: activeHandles,
         propsRef,
         labelRefs,
         stellarLabelRefs,
         stellarBridgeLabelRefs,
         gasCloudLabelRefs,
+        extragalacticLabelRefs,
         waypointLabelRef,
         constellationLabelRefs,
         scratch,
@@ -577,6 +635,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
         warpRequestRef,
         zoomRequestRef,
         mwZoomRequestRef,
+        cosmicScaleSeekRef,
         epochJumpRef,
         syncLiveRequestedRef,
         exportPngNonceRef,
@@ -589,12 +648,14 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       try {
         stopLoop?.();
         inputController?.dispose();
+        labelProjector?.dispose();
         sceneHandles?.disposeScene();
       } catch {
         // Ignore secondary cleanup errors during failed initialization
       }
       stopLoop = null;
       inputController = null;
+      labelProjector = null;
       sceneHandles = null;
     }
 
@@ -612,6 +673,11 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
         // Ignore input cleanup errors
       }
       try {
+        labelProjector?.dispose();
+      } catch {
+        // Ignore label cleanup errors
+      }
+      try {
         sceneHandles?.disposeScene();
       } catch {
         // Ignore WebGL scene disposal errors
@@ -622,6 +688,19 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   const allLabelItems = ALL_LABEL_ITEMS;
 
   const hoverInfo = (() => {
+    if (isExtragalacticView(viewMode)) {
+      if (hoveredExtragalacticId && hoveredExtragalacticId !== selectedExtragalacticId) {
+        const eg = EXTRAGALACTIC_BY_ID[hoveredExtragalacticId];
+        if (eg) {
+          return {
+            name: eg.name,
+            sub: `${eg.classification} · ${eg.distanceLabel}`,
+            accent: eg.accentHex,
+          };
+        }
+      }
+      return null;
+    }
     if (viewMode === 'neighborhood') {
       if (hoveredLocalBody && hoveredLocalBody.id !== selectedLocalBodyId) {
         return {
@@ -892,6 +971,63 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
                 className="block w-px h-2.5"
                 style={{
                   backgroundColor: isSelected || isHovered ? item.accent : 'rgba(148,163,184,0.45)',
+                }}
+              />
+            </button>
+          );
+        })}
+        {EXTRAGALACTIC_CATALOG.map((eg) => {
+          const isSelected = selectedExtragalacticId === eg.id;
+          const isHovered = hoveredExtragalacticId === eg.id;
+          return (
+            <button
+              key={`eg:${eg.id}`}
+              ref={(el) => {
+                extragalacticLabelRefs.current[eg.id] = el;
+              }}
+              type="button"
+              data-testid={`extragalactic-label-${eg.id}`}
+              onClick={() => {
+                if (suppressLabelClickRef.current) {
+                  suppressLabelClickRef.current = false;
+                  return;
+                }
+                transitionRef.current = {
+                  active: true,
+                  targetId: null,
+                  extragalacticTargetId: eg.id,
+                  toOverview: false,
+                  customPos: null,
+                  customTarget: null,
+                  protectUntil: performance.now() + 260,
+                };
+                onSelectExtragalacticId?.(eg.id);
+              }}
+              onMouseDown={(e) => e.preventDefault()}
+              onPointerEnter={() => {
+                hoveredExtragalacticLabelRef.current = eg.id;
+              }}
+              onPointerLeave={() => {
+                if (hoveredExtragalacticLabelRef.current === eg.id) {
+                  hoveredExtragalacticLabelRef.current = null;
+                }
+              }}
+              aria-label={`Inspect ${eg.name}`}
+              style={{ opacity: 0, pointerEvents: 'none' }}
+              className={`absolute top-0 left-0 flex flex-col items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono tracking-wide transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 whitespace-nowrap ${
+                isSelected
+                  ? 'text-amber-300 font-semibold'
+                  : isHovered
+                    ? 'text-sky-200 font-semibold'
+                    : 'text-slate-200 hover:text-white'
+              }`}
+            >
+              <span>{eg.shortLabel}</span>
+              <span
+                aria-hidden="true"
+                className="block w-px h-2.5"
+                style={{
+                  backgroundColor: isSelected || isHovered ? eg.accentHex : 'rgba(148,163,184,0.45)',
                 }}
               />
             </button>

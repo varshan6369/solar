@@ -508,10 +508,13 @@ export class DistantStarField {
           vMag = aMag;
 
           float t = uTime * aTwinkleSpeed;
-          float nSlow = valueNoise1D(t * 0.52 + aSeed) * 2.0 - 1.0;
-          float nFast = valueNoise1D(t * 1.43 + aSeed * 2.17) * 2.0 - 1.0;
           float irrWave = 0.58 * sin(t + aPhase) + 0.42 * sin(t * 1.61803 + aPhase * 2.71828);
-          float stochastic = 0.6 * (0.65 * nSlow + 0.35 * nFast) + 0.4 * irrWave;
+          float stochastic = irrWave;
+          if (aSize >= 2.2) {
+            float nSlow = valueNoise1D(t * 0.52 + aSeed) * 2.0 - 1.0;
+            float nFast = valueNoise1D(t * 1.43 + aSeed * 2.17) * 2.0 - 1.0;
+            stochastic = 0.6 * (0.65 * nSlow + 0.35 * nFast) + 0.4 * irrWave;
+          }
 
           float shimmer = 1.0 + stochastic * aScintAmp;
           vTwinkle = clamp(shimmer, 0.78, 1.32);
@@ -531,7 +534,7 @@ export class DistantStarField {
           gl_PointSize = clamp(
             aSize * depthSizeBoost * uPixelRatio * (1180.0 / viewDist) * sizePulse,
             1.1,
-            22.0
+            16.5
           );
           vec4 clipPos = projectionMatrix * mvPosition;
           if (mvPosition.z < 0.0) {

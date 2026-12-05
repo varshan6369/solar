@@ -30,13 +30,20 @@ import { CreditsModal } from './components/CreditsModal';
 import { CatalogDrawer } from './components/CatalogDrawer';
 import { ObjectInspector } from './components/ObjectInspector';
 import { NeighborhoodDock } from './components/NeighborhoodDock';
+import { CosmicScaleBar, CosmicTourState } from './components/CosmicScaleBar';
+import { ExtragalacticInspector } from './components/ExtragalacticInspector';
+import { CosmicCheckpoint, ExtragalacticTier } from './astronomy/extragalacticCatalog';
+import { CosmicScaleSeekRequest } from './three/SolarSystemCanvas';
 
 const THEME_CYCLE: GraphicsTheme[] = ['vibrant', 'natural', 'spectral'];
 
 const STAGE_LABELS: Record<ViewMode, { short: string; full: string }> = {
   solar: { short: 'Solar System', full: 'SOLAR SYSTEM' },
-  neighborhood: { short: 'Neighborhood', full: 'STELLAR NEIGHBORHOOD · PHASE 1' },
+  neighborhood: { short: 'Neighborhood', full: 'STELLAR NEIGHBORHOOD' },
   milkyway: { short: 'Milky Way', full: 'MILKY WAY GALAXY' },
+  localgroup: { short: 'Local Group', full: 'LOCAL GROUP · 10 MLY' },
+  supercluster: { short: 'Laniakea', full: 'LANIAKEA SUPERCLUSTER · 520 MLY' },
+  universe: { short: 'Universe', full: 'OBSERVABLE UNIVERSE · 93 GLY' },
   pulsar: { short: 'Crab Pulsar', full: 'CRAB PULSAR · PSR B0531+21' },
   'neutron-star': { short: 'Neutron Star', full: 'NEUTRON STAR · SCORPIUS X-1' },
   'stephenson-218': { short: 'Stephenson 2-18', full: 'STEPHENSON 2-18 · RSGC2 SUPERGIANT' },
@@ -63,6 +70,15 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<CelestialBodyId | null>(null);
   const [selectedStellarId, setSelectedStellarId] = useState<string | null>(null);
   const [selectedLocalBodyId, setSelectedLocalBodyId] = useState<string | null>(null);
+  const [selectedExtragalacticId, setSelectedExtragalacticId] = useState<string | null>(null);
+  const [extragalacticFocusNonce, setExtragalacticFocusNonce] = useState<number>(0);
+  const [cosmicScaleSeekRequest, setCosmicScaleSeekRequest] =
+    useState<CosmicScaleSeekRequest | null>(null);
+  const [cosmicTour, setCosmicTour] = useState<CosmicTourState>({
+    playing: false,
+    direction: 'out',
+    speed: 1,
+  });
   const [neighborhoodControls, setNeighborhoodControls] = useState<NeighborhoodControlsState>(
     DEFAULT_NEIGHBORHOOD_CONTROLS
   );
@@ -171,11 +187,17 @@ export default function App() {
   );
 
   const handleReturnOverview = useCallback(() => {
+    setCosmicTour((t) => (t.playing ? { ...t, playing: false } : t));
     if (viewMode === 'neighborhood') {
       setAutoTourActive(false);
       setSelectedLocalBodyId(null);
       setSelectedStellarId(null);
       setNeighborhoodFlyNonce((n) => n + 1);
+      return;
+    }
+    if (viewMode === 'localgroup' || viewMode === 'supercluster' || viewMode === 'universe') {
+      setSelectedExtragalacticId(null);
+      setOverviewNonce((n) => n + 1);
       return;
     }
     setSelectedId(null);
@@ -184,8 +206,10 @@ export default function App() {
 
   const handleChangeViewMode = useCallback((nextMode: ViewMode) => {
     setAutoTourActive(false);
+    setCosmicTour((t) => (t.playing ? { ...t, playing: false } : t));
     setViewMode(nextMode);
     setSelectedLocalBodyId(null);
+    setSelectedExtragalacticId(null);
     if (nextMode === 'neighborhood') {
       setSelectedId(null);
       setSelectedStellarId(null);
@@ -200,6 +224,99 @@ export default function App() {
       setSelectedId(null);
     }
   }, []);
+
+  const handleCosmicTierHandoff = useCallback(
+    (
+      toStage: 'solar' | 'neighborhood' | 'milkyway' | ExtragalacticTier,
+      _targetDistUnits: number,
+      _dirVec: { x: number; y: number; z: number }
+    ) => {
+      setAutoTourActive(false);
+      setSelectedId(null);
+      setSelectedStellarId(null);
+      setSelectedLocalBodyId(null);
+      setSelectedExtragalacticId(null);
+      setViewMode(toStage);
+    },
+    []
+  );
+
+  const handleUserInterruptTour = useCallback(() => {
+    setCosmicTour((t) => (t.playing ? { ...t, playing: false } : t));
+  }, []);
+
+  const handleToggleCosmicTour = useCallback(() => {
+    stellarAudio.unlock();
+    setCosmicTour((prev) => {
+      const nextPlaying = !prev.playing;
+      if (nextPlaying) {
+        setDockCollapsed(true);
+      }
+      return { ...prev, playing: nextPlaying };
+    });
+  }, []);
+
+  const handleToggleTourDirection = useCallback(() => {
+    setCosmicTour((prev) => ({
+      ...prev,
+      direction: prev.direction === 'out' ? 'in' : 'out',
+    }));
+  }, []);
+
+  const handleCycleTourSpeed = useCallback(() => {
+    setCosmicTour((prev) => ({
+      ...prev,
+      speed: prev.speed === 0.5 ? 1 : prev.speed === 1 ? 2 : 0.5,
+    }));
+  }, []);
+
+  const handleSeekCosmicLogU = useCallback((u: number) => {
+    setCosmicTour((t) => (t.playing ? { ...t, playing: false } : t));
+    setSelectedExtragalacticId(null);
+    setCosmicScaleSeekRequest((prev) => ({
+      u,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleSelectCosmicCheckpoint = useCallback((cp: CosmicCheckpoint) => {
+    stellarAudio.unlock();
+    setCosmicTour((t) => (t.playing ? { ...t, playing: false } : t));
+    setSelectedExtragalacticId(null);
+    if (cp.focusEarth) {
+      setViewMode('solar');
+      setSelectedId('earth');
+      setCosmicScaleSeekRequest((prev) => ({
+        u: cp.u,
+        focusEarth: true,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+      return;
+    }
+    setSelectedId(null);
+    setSelectedStellarId(null);
+    setSelectedLocalBodyId(null);
+    setCosmicScaleSeekRequest((prev) => ({
+      u: cp.u,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleFocusExtragalactic = useCallback((id: string) => {
+    setSelectedExtragalacticId(id);
+    setExtragalacticFocusNonce((n) => n + 1);
+  }, []);
+
+  const handleEnterInnerExtragalacticTier = useCallback(() => {
+    setSelectedExtragalacticId(null);
+    if (viewMode === 'localgroup') {
+      setCosmicScaleSeekRequest((prev) => ({ u: 0.54, nonce: (prev?.nonce ?? 0) + 1 }));
+    } else if (viewMode === 'supercluster') {
+      setCosmicScaleSeekRequest((prev) => ({ u: 0.70, nonce: (prev?.nonce ?? 0) + 1 }));
+    } else if (viewMode === 'universe') {
+      setCosmicScaleSeekRequest((prev) => ({ u: 0.85, nonce: (prev?.nonce ?? 0) + 1 }));
+    }
+  }, [viewMode]);
 
   const handleLaunchDeepSpaceWarp = useCallback(
     (stage: DeepSpaceStage) => {
@@ -371,6 +488,41 @@ export default function App() {
     setEpochJumpRequest((prev) => ({ jd, nonce: (prev?.nonce ?? 0) + 1 }));
   }, []);
 
+  const handleToggleCameraMode = useCallback(
+    () => setCameraMode((m) => (m === 'orbit' ? 'free' : 'orbit')),
+    []
+  );
+  const handleToggleHelical = useCallback(() => setHelicalMode((h) => !h), []);
+  const handleToggleOrbits = useCallback(() => setShowOrbits((v) => !v), []);
+  const handleToggleBelts = useCallback(() => setShowBelts((v) => !v), []);
+  const handleToggleLabels = useCallback(() => setShowLabels((v) => !v), []);
+  const handleToggleGravityWell = useCallback(() => setShowGravityWell((v) => !v), []);
+  const handleToggleSpacetimeMatrix = useCallback(() => setShowSpacetimeMatrix((v) => !v), []);
+  const handleCloseSpacetimeMatrix = useCallback(() => setShowSpacetimeMatrix(false), []);
+  const handleToggleVectors = useCallback(() => setShowVectors((v) => !v), []);
+  const handleToggleConstellations = useCallback(() => setShowConstellations((v) => !v), []);
+  const handleTogglePlay = useCallback(() => setIsPlaying((p) => !p), []);
+  const handleToggleSolarFlares = useCallback(() => setShowSolarFlares((v) => !v), []);
+  const handleToggleExposureMode = useCallback(
+    () => setExposureMode((m) => (m === 'auto-hdr' ? 'physical-irradiance' : 'auto-hdr')),
+    []
+  );
+  const handleToggleDockCollapsed = useCallback(() => setDockCollapsed((c) => !c), []);
+  const handleOpenCredits = useCallback(() => setShowCredits(true), []);
+  const handleCloseCredits = useCallback(() => setShowCredits(false), []);
+  const handleZoomInSolar = useCallback(() => handleZoom(0.76), [handleZoom]);
+  const handleZoomOutSolar = useCallback(() => handleZoom(1.32), [handleZoom]);
+  const handleZoomInNeighborhood = useCallback(() => handleZoom(0.72), [handleZoom]);
+  const handleZoomOutNeighborhood = useCallback(() => handleZoom(1.38), [handleZoom]);
+  const handleToggleAutoTour = useCallback(() => setAutoTourActive((a) => !a), []);
+  const handleWarpOutNeighborhood = useCallback(() => handleChangeViewMode('solar'), [handleChangeViewMode]);
+  const handleExportPng = useCallback(() => setExportPngNonce((n) => n + 1), []);
+  const handleNeighborhoodFly = useCallback(() => setNeighborhoodFlyNonce((n) => n + 1), []);
+  const handleSelectLocalBodyFromInspector = useCallback(
+    (localId: string | null) => handleSelectLocalBody(localId, selectedStellarId),
+    [handleSelectLocalBody, selectedStellarId]
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
@@ -442,6 +594,8 @@ export default function App() {
   const fromInfo = STAGE_LABELS[warpStatus.fromStage] ?? STAGE_LABELS.solar;
   const toInfo = STAGE_LABELS[warpStatus.toStage] ?? STAGE_LABELS.ton618;
   const isNeighborhood = viewMode === 'neighborhood';
+  const isExtragalactic =
+    viewMode === 'localgroup' || viewMode === 'supercluster' || viewMode === 'universe';
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-black">
@@ -454,6 +608,10 @@ export default function App() {
         selectedId={selectedId}
         selectedStellarId={selectedStellarId}
         selectedLocalBodyId={selectedLocalBodyId}
+        selectedExtragalacticId={selectedExtragalacticId}
+        extragalacticFocusNonce={extragalacticFocusNonce}
+        cosmicScaleSeekRequest={cosmicScaleSeekRequest}
+        cosmicTour={cosmicTour}
         neighborhoodControls={neighborhoodControls}
         neighborhoodFlyNonce={neighborhoodFlyNonce}
         neighborhoodWaypoint={neighborhoodWaypoint}
@@ -481,8 +639,11 @@ export default function App() {
         onSelectBody={handleSelectBody}
         onSelectStellarId={handleSelectStellar}
         onSelectLocalBody={handleSelectLocalBody}
+        onSelectExtragalacticId={setSelectedExtragalacticId}
         onAutoCaptureStellar={handleAutoCaptureStellar}
         onSolarBridgeHandoff={handleSolarBridgeHandoff}
+        onCosmicTierHandoff={handleCosmicTierHandoff}
+        onUserInterruptTour={handleUserInterruptTour}
         onSimulationTick={handleSimulationTick}
         onFlySpeedChange={setFlySpeed}
         onWarpProgress={setWarpStatus}
@@ -502,26 +663,32 @@ export default function App() {
         showSpacetimeMatrix={showSpacetimeMatrix}
         showVectors={showVectors}
         showConstellations={showConstellations}
-        hasSelection={isNeighborhood ? selectedStellarId !== null : selectedId !== null}
+        hasSelection={
+          isNeighborhood
+            ? selectedStellarId !== null
+            : isExtragalactic
+              ? selectedExtragalacticId !== null
+              : selectedId !== null
+        }
         audioMuted={audioMuted}
         onChangeViewMode={handleChangeViewMode}
-        onToggleCameraMode={() => setCameraMode((m) => (m === 'orbit' ? 'free' : 'orbit'))}
-        onToggleHelical={() => setHelicalMode((h) => !h)}
+        onToggleCameraMode={handleToggleCameraMode}
+        onToggleHelical={handleToggleHelical}
         onCycleTheme={handleCycleTheme}
-        onToggleOrbits={() => setShowOrbits((v) => !v)}
-        onToggleBelts={() => setShowBelts((v) => !v)}
-        onToggleLabels={() => setShowLabels((v) => !v)}
-        onToggleGravityWell={() => setShowGravityWell((v) => !v)}
-        onToggleSpacetimeMatrix={() => setShowSpacetimeMatrix((v) => !v)}
-        onToggleVectors={() => setShowVectors((v) => !v)}
-        onToggleConstellations={() => setShowConstellations((v) => !v)}
+        onToggleOrbits={handleToggleOrbits}
+        onToggleBelts={handleToggleBelts}
+        onToggleLabels={handleToggleLabels}
+        onToggleGravityWell={handleToggleGravityWell}
+        onToggleSpacetimeMatrix={handleToggleSpacetimeMatrix}
+        onToggleVectors={handleToggleVectors}
+        onToggleConstellations={handleToggleConstellations}
         onToggleAudioMute={handleToggleAudioMute}
         onReturnOverview={handleReturnOverview}
         onSyncLive={handleSyncLive}
-        onOpenCredits={() => setShowCredits(true)}
+        onOpenCredits={handleOpenCredits}
       />
 
-      {!isNeighborhood && (
+      {!isNeighborhood && !isExtragalactic && (
         <ViewportHandles
           viewMode={viewMode}
           cameraMode={cameraMode}
@@ -530,20 +697,20 @@ export default function App() {
           elevationDeg={snapshot.cameraElevationDeg}
           cameraDistanceUnits={snapshot.cameraDistanceUnits}
           onSelectPreset={handlePreset}
-          onZoomIn={() => handleZoom(0.76)}
-          onZoomOut={() => handleZoom(1.32)}
+          onZoomIn={handleZoomInSolar}
+          onZoomOut={handleZoomOutSolar}
           onMilkyWayZoom={handleMilkyWayZoom}
         />
       )}
 
-      {!isNeighborhood && showSpacetimeMatrix && (
+      {!isNeighborhood && !isExtragalactic && showSpacetimeMatrix && (
         <SpacetimeMatrixPanel
           mode={matrixMode}
           warpStrength={matrixWarpStrength}
           probe={snapshot.matrixProbe}
           onChangeMode={setMatrixMode}
           onChangeWarp={setMatrixWarpStrength}
-          onClose={() => setShowSpacetimeMatrix(false)}
+          onClose={handleCloseSpacetimeMatrix}
         />
       )}
 
@@ -582,7 +749,7 @@ export default function App() {
         </div>
       )}
 
-      {!isNeighborhood && selectedId && (
+      {!isNeighborhood && !isExtragalactic && selectedId && (
         <PlanetInspector
           bodyId={selectedId}
           liveState={
@@ -605,7 +772,16 @@ export default function App() {
         />
       )}
 
-      {!isNeighborhood && (
+      {isExtragalactic && selectedExtragalacticId && (
+        <ExtragalacticInspector
+          selectedId={selectedExtragalacticId}
+          onClose={() => setSelectedExtragalacticId(null)}
+          onFocus={handleFocusExtragalactic}
+          onEnterInnerTier={handleEnterInnerExtragalacticTier}
+        />
+      )}
+
+      {!isNeighborhood && !isExtragalactic && (
         <ControlDock
           viewMode={viewMode}
           cameraMode={cameraMode}
@@ -620,19 +796,17 @@ export default function App() {
           showSpacetimeMatrix={showSpacetimeMatrix}
           matrixWarpStrength={matrixWarpStrength}
           collapsed={dockCollapsed}
-          onTogglePlay={() => setIsPlaying((p) => !p)}
+          onTogglePlay={handleTogglePlay}
           onChangeSpeed={setSpeedDaysPerSec}
           onScrubEpoch={handleScrubEpoch}
           onVisitBody={handleVisitBody}
           onReturnOverview={handleReturnOverview}
-          onToggleSolarFlares={() => setShowSolarFlares((v) => !v)}
-          onToggleExposureMode={() =>
-            setExposureMode((m) => (m === 'auto-hdr' ? 'physical-irradiance' : 'auto-hdr'))
-          }
-          onToggleSpacetimeMatrix={() => setShowSpacetimeMatrix((v) => !v)}
+          onToggleSolarFlares={handleToggleSolarFlares}
+          onToggleExposureMode={handleToggleExposureMode}
+          onToggleSpacetimeMatrix={handleToggleSpacetimeMatrix}
           onChangeMatrixWarp={setMatrixWarpStrength}
           onMilkyWayZoom={handleMilkyWayZoom}
-          onToggleCollapsed={() => setDockCollapsed((c) => !c)}
+          onToggleCollapsed={handleToggleDockCollapsed}
           onSelectPreset={handlePreset}
           onTriggerDestinationWarp={handleLaunchDeepSpaceWarp}
           onChangeViewMode={handleChangeViewMode}
@@ -656,9 +830,9 @@ export default function App() {
               binaryExaggerated={neighborhoodControls.binaryExaggerated}
               controls={neighborhoodControls}
               onChangeControls={handleChangeNeighborhoodControls}
-              onOpenCredits={() => setShowCredits(true)}
-              onSelectLocalBody={(localId) => handleSelectLocalBody(localId, selectedStellarId)}
-              onFlyTo={() => setNeighborhoodFlyNonce((n) => n + 1)}
+              onOpenCredits={handleOpenCredits}
+              onSelectLocalBody={handleSelectLocalBodyFromInspector}
+              onFlyTo={handleNeighborhoodFly}
               onClose={handleReturnOverview}
             />
           )}
@@ -670,19 +844,31 @@ export default function App() {
             autoTourActive={autoTourActive}
             onChangeControls={handleChangeNeighborhoodControls}
             onSelectStellarId={handleSelectStellar}
-            onZoomIn={() => handleZoom(0.72)}
-            onZoomOut={() => handleZoom(1.38)}
+            onZoomIn={handleZoomInNeighborhood}
+            onZoomOut={handleZoomOutNeighborhood}
             onReset={handleNeighborhoodReset}
             onRandomize={handleNeighborhoodRandomize}
-            onToggleAutoTour={() => setAutoTourActive((a) => !a)}
-            onWarpOut={() => handleChangeViewMode('solar')}
-            onExportPng={() => setExportPngNonce((n) => n + 1)}
-            onOpenCredits={() => setShowCredits(true)}
+            onToggleAutoTour={handleToggleAutoTour}
+            onWarpOut={handleWarpOutNeighborhood}
+            onExportPng={handleExportPng}
+            onOpenCredits={handleOpenCredits}
           />
         </>
       )}
 
-      <CreditsModal open={showCredits} onClose={() => setShowCredits(false)} />
+      <CosmicScaleBar
+        viewMode={viewMode}
+        cameraDistanceUnits={snapshot.cameraDistanceUnits}
+        selectedId={selectedId}
+        tour={cosmicTour}
+        onToggleTour={handleToggleCosmicTour}
+        onToggleDirection={handleToggleTourDirection}
+        onCycleSpeed={handleCycleTourSpeed}
+        onSeekLogU={handleSeekCosmicLogU}
+        onSelectCheckpoint={handleSelectCosmicCheckpoint}
+      />
+
+      <CreditsModal open={showCredits} onClose={handleCloseCredits} />
     </main>
   );
 }

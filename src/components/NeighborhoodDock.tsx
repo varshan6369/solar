@@ -55,7 +55,7 @@ const SLIDER_SPECS: SliderSpec[] = [
   { key: 'flareBeamIntensity', label: 'Flare/Beam', min: 0.2, max: 2.0, step: 0.05, fmt: (v) => `${v.toFixed(2)}×` },
 ];
 
-export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
+const NeighborhoodDockInner: React.FC<NeighborhoodDockProps> = ({
   controls,
   selectedStellarId,
   cameraDistanceLy,
@@ -92,7 +92,7 @@ export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
     <section
       aria-label="Stellar Neighborhood Controls"
       data-testid="neighborhood-dock"
-      className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(1040px,calc(100vw-1.5rem))] rounded-xl border border-slate-800 bg-[#070B14] shadow-2xl overflow-hidden"
+      className="fixed bottom-[68px] left-1/2 -translate-x-1/2 z-20 w-[min(1040px,calc(100vw-1.5rem))] rounded-xl border border-slate-800 bg-[#070B14] shadow-2xl overflow-hidden"
     >
       {/* Top Action Bar + Scale HUD */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-[#0B1220]">
@@ -373,3 +373,5 @@ export const NeighborhoodDock: React.FC<NeighborhoodDockProps> = ({
     </section>
   );
 };
+
+export const NeighborhoodDock = React.memo(NeighborhoodDockInner);

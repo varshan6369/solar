@@ -76,15 +76,16 @@ export function computeDynamicCameraFrustum(
 
   // 2. Solar System with scaled Neighborhood preview (outer Heliosphere zoom-out: 252..760 units)
   if (viewMode === 'solar' && !isWarping && showNbInSolar) {
-    // Nearby catalog stars (<= 90 ly * 500 = 45,000 units) are shown in preview;
-    // deeper stars (> 90 ly) are already anchored in DistantStarField and gas clouds fade in inside 1:1 Neighborhood.
-    const far = 54_000;
+    // Smoothly expand far from inner Solar range (<=12,000) to 54,000 over 252..420 to prevent a single-frame depth-precision step
+    const baseInnerFar = clamp(solarCamDistSun * 6 + STARFIELD_MIN_FAR, 4800, 12_000);
+    const farRamp = smoothstep(solarCamDistSun, 252, 420);
+    const far = baseInnerFar + farRamp * (54_000 - baseInnerFar);
 
-    // Smooth, tight near ramp preserving an ultra-clean far/near ratio (~3,000..12,000)
-    const radialClearance = Math.max(0, solarCamDistSun - SOLAR_OUTER_SOLID_BOUND);
-    const baseNear = Math.max(4.5, radialClearance * 0.075);
+    // Smooth near ramp from 6.0 (matching Tier 3 at dist=285) up to ~24.5 (matching 0.049 ly * 500 at 760)
+    const outerRamp = smoothstep(solarCamDistSun, 252, 760);
+    const baseNear = 6.0 + outerRamp * 18.5;
     const precisionFloor = far / MAX_SAFE_DEPTH_RATIO;
-    const near = clamp(Math.max(baseNear, precisionFloor), 2.5, Math.min(36.0, safeNearCeiling));
+    const near = clamp(Math.max(baseNear, precisionFloor), 2.5, Math.min(34.0, safeNearCeiling));
     return { near, far };
   }
 
@@ -102,10 +103,20 @@ export function computeDynamicCameraFrustum(
     return { near, far };
   }
 
-  // 4. Milky Way, TON 618, and exotic deep-space hero stages
+  // 4. Extragalactic floating-origin tiers (localgroup, supercluster, universe — all centered at 0,0,0 within ~580 units)
+  if (viewMode === 'localgroup' || viewMode === 'supercluster' || viewMode === 'universe') {
+    const far = Math.max(4800, camDistOrigin + 3600);
+    const baseNear = clamp(focusDist * 0.008, 0.25, 6.0);
+    const precisionFloor = far / MAX_SAFE_DEPTH_RATIO;
+    const near = clamp(Math.max(baseNear, precisionFloor), 0.15, safeNearCeiling);
+    return { near, far };
+  }
+
+  // 5. Milky Way, TON 618, and exotic deep-space hero stages
   const far = Math.max(12_000, camDistOrigin + 6000);
   const desiredNear = clamp(focusDist * 0.006, 0.08, 4.0);
-  const near = clamp(desiredNear, 0.04, safeNearCeiling);
+  const precisionFloor = far / MAX_SAFE_DEPTH_RATIO;
+  const near = clamp(Math.max(desiredNear, precisionFloor), 0.04, safeNearCeiling);
   return { near, far };
 }
 

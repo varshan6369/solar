@@ -110,19 +110,18 @@ function createGasCloudVolumeMaterial(
         if (effOpacity <= 0.0015) discard;
 
         float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
+        if (ndotv < 0.05) discard;
         // Deep feathered limb taper so volumetric shells never read as sharp oval balls
         float softEnvelope = pow(clamp(ndotv, 0.0, 1.0), 2.15) * smoothstep(0.04, 0.52, ndotv);
         if (uMode <= 3.5 && softEnvelope * effOpacity < 0.002) discard;
 
-        // Soft 3D filamentary warp using single-octave snoise domain warp (fbm3 normalized from [-1..1] to [0..1])
+        // Soft 3D filamentary warp using 2-evaluation domain warp + distant detail LOD
         vec3 p = vLocalDir * 2.2 + vec3(uSeed, uSeed * 0.71, -uSeed * 0.43);
-        vec3 q = vec3(
-          snoise(p + vec3(uTime * 0.008, 0.0, 0.0)),
-          snoise(p + vec3(5.2, 1.3 - uTime * 0.006, 2.8)),
-          snoise(p + vec3(-2.1, 4.7, 3.3 + uTime * 0.007))
-        ) * 0.58;
+        float nA = snoise(p + vec3(uTime * 0.008, 0.0, 0.0));
+        float nB = snoise(p + vec3(5.2, 1.3 - uTime * 0.006, 2.8));
+        vec3 q = vec3(nA, nB, nA - nB) * 0.58;
         float f = clamp(fbm3(p * 1.35 + q * 1.75) * 0.5 + 0.5, 0.0, 1.0);
-        float fine = snoise(p * 3.2 - q * 1.0) * 0.5 + 0.5;
+        float fine = vCamDist > 90.0 ? f : (snoise(p * 3.2 - q) * 0.5 + 0.5);
 
         // Higher threshold picks out organic wispy filaments instead of filling the whole sphere
         float filament = smoothstep(0.46, 0.88, f * 0.76 + fine * 0.24);
@@ -223,11 +222,13 @@ function createGasCloudFilamentPlaneMaterial(
         float radial = exp(-r * r * 3.1) * smoothstep(1.0, 0.52, r);
         if (radial * effOpacity < 0.002) discard;
         vec3 np = vec3(p2 * 2.1, uSeed + uTime * 0.006);
-        vec3 warp = vec3(
-          snoise(np + vec3(1.7, 3.2, 0.4)),
-          snoise(np + vec3(6.1, -1.9, 2.2)),
-          0.0
-        ) * 0.55;
+        vec3 warp = vCamDist > 95.0
+          ? vec3(0.0)
+          : vec3(
+              snoise(np + vec3(1.7, 3.2, 0.4)),
+              snoise(np + vec3(6.1, -1.9, 2.2)),
+              0.0
+            ) * 0.55;
         float f = clamp(fbm3(np * 1.9 + warp * 1.6) * 0.5 + 0.5, 0.0, 1.0);
         float wisps = smoothstep(0.32, 0.86, f);
 

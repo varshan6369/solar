@@ -41,7 +41,7 @@ interface PlanetInspectorProps {
   onClose: () => void;
 }
 
-export const PlanetInspector: React.FC<PlanetInspectorProps> = ({
+const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
   bodyId,
   liveState,
   bodyPhysics,
@@ -1026,3 +1026,5 @@ export const PlanetInspector: React.FC<PlanetInspectorProps> = ({
     </aside>
   );
 };
+
+export const PlanetInspector = React.memo(PlanetInspectorInner);

@@ -34,9 +34,16 @@ import { SpacetimeMatrixAssembly, SpacetimeMassWell, SpacetimeMatrixMode } from 
 import { NeighborhoodStageHandles } from './neighborhoodTier';
 import { NeighborhoodControlsState } from './stellarModels';
 import { SolarSkyBridgeAssembly } from './solarSkyBridge';
+import type { ExtragalacticTier } from '../astronomy/extragalacticCatalog';
+import type { ExtragalacticStageHandles } from './extragalacticModels';
 
 export type DeepSpaceStage = ExoticBodyId | 'ton618';
-export type ViewMode = 'solar' | 'neighborhood' | 'milkyway' | DeepSpaceStage;
+export type ViewMode =
+  | 'solar'
+  | 'neighborhood'
+  | 'milkyway'
+  | ExtragalacticTier
+  | DeepSpaceStage;
 export type CameraMode = 'orbit' | 'free';
 export type GraphicsTheme = 'natural' | 'vibrant' | 'spectral';
 export type ExposureMode = 'auto-hdr' | 'physical-irradiance';
@@ -87,13 +94,26 @@ export interface NeighborhoodWaypointRequest {
   nonce: number;
 }
 
+export interface CosmicScaleSeekRequest {
+  u: number;
+  nonce: number;
+  focusEarth?: boolean;
+}
+
+export interface CosmicTourRuntimeState {
+  playing: boolean;
+  direction: 'out' | 'in';
+  speed: 0.5 | 1 | 2;
+}
+
 export interface SeamlessHandoffState {
   active: boolean;
-  toStage: 'solar' | 'neighborhood';
+  toStage: 'solar' | 'neighborhood' | 'milkyway' | ExtragalacticTier;
   dirVec: { x: number; y: number; z: number };
   targetStellarId: string | null;
+  targetDistUnits?: number;
   preserveView?: boolean;
-  consumedStage?: 'solar' | 'neighborhood';
+  consumedStage?: ViewMode;
   consumedAt?: number;
 }
 
@@ -106,6 +126,10 @@ export interface SolarSystemCanvasProps {
   selectedId: CelestialBodyId | null;
   selectedStellarId: string | null;
   selectedLocalBodyId: string | null;
+  selectedExtragalacticId?: string | null;
+  extragalacticFocusNonce?: number;
+  cosmicScaleSeekRequest?: CosmicScaleSeekRequest | null;
+  cosmicTour?: CosmicTourRuntimeState;
   neighborhoodControls: NeighborhoodControlsState;
   neighborhoodFlyNonce: number;
   neighborhoodWaypoint: NeighborhoodWaypointRequest | null;
@@ -133,6 +157,7 @@ export interface SolarSystemCanvasProps {
   onSelectBody: (id: CelestialBodyId | null) => void;
   onSelectStellarId: (id: string | null) => void;
   onSelectLocalBody: (localBodyId: string | null, parentStellarId?: string | null) => void;
+  onSelectExtragalacticId?: (id: string | null) => void;
   onAutoCaptureStellar?: (stellarId: string | null) => void;
   onSolarBridgeHandoff?: (
     toStage: 'solar' | 'neighborhood',
@@ -140,6 +165,12 @@ export interface SolarSystemCanvasProps {
     targetStellarId?: string | null,
     silentRelease?: boolean
   ) => void;
+  onCosmicTierHandoff?: (
+    toStage: 'solar' | 'neighborhood' | 'milkyway' | ExtragalacticTier,
+    targetDistUnits: number,
+    dirVec: { x: number; y: number; z: number }
+  ) => void;
+  onUserInterruptTour?: () => void;
   onSimulationTick: (snapshot: SimulationSnapshot) => void;
   onFlySpeedChange?: (speed: number) => void;
   onWarpProgress?: (status: {
@@ -159,6 +190,8 @@ export interface CanvasRuntimeProps {
   selectedId: CelestialBodyId | null;
   selectedStellarId: string | null;
   selectedLocalBodyId: string | null;
+  selectedExtragalacticId?: string | null;
+  cosmicTour?: CosmicTourRuntimeState;
   neighborhoodControls: NeighborhoodControlsState;
   isPlaying: boolean;
   speedDaysPerSec: number;
@@ -175,6 +208,7 @@ export interface CanvasRuntimeProps {
   onSelectBody: (id: CelestialBodyId | null) => void;
   onSelectStellarId: (id: string | null) => void;
   onSelectLocalBody: (localBodyId: string | null, parentStellarId?: string | null) => void;
+  onSelectExtragalacticId?: (id: string | null) => void;
   onAutoCaptureStellar?: (stellarId: string | null) => void;
   onSolarBridgeHandoff?: (
     toStage: 'solar' | 'neighborhood',
@@ -182,6 +216,12 @@ export interface CanvasRuntimeProps {
     targetStellarId?: string | null,
     silentRelease?: boolean
   ) => void;
+  onCosmicTierHandoff?: (
+    toStage: 'solar' | 'neighborhood' | 'milkyway' | ExtragalacticTier,
+    targetDistUnits: number,
+    dirVec: { x: number; y: number; z: number }
+  ) => void;
+  onUserInterruptTour?: () => void;
   onSimulationTick: (snapshot: SimulationSnapshot) => void;
   onFlySpeedChange?: (speed: number) => void;
   onWarpProgress?: (status: {
@@ -197,6 +237,7 @@ export interface TransitionState {
   targetId: CelestialBodyId | null;
   stellarTargetId?: string | null;
   localBodyTargetId?: string | null;
+  extragalacticTargetId?: string | null;
   toOverview: boolean;
   customPos: THREE.Vector3 | null;
   customTarget: THREE.Vector3 | null;
@@ -292,6 +333,9 @@ export interface SolarSceneHandles {
   ensureTon618Stage: () => Ton618StageHandles;
   getNeighborhoodStage: () => NeighborhoodStageHandles | null;
   ensureNeighborhoodStage: () => NeighborhoodStageHandles;
+  getExtragalacticStage: () => ExtragalacticStageHandles | null;
+  ensureExtragalacticStage: () => ExtragalacticStageHandles;
+  setHdrMsaaSamplesZero: () => void;
   disposeScene: () => void;
 }
 
@@ -353,6 +397,10 @@ export function isExoticView(mode: ViewMode): mode is ExoticBodyId {
 
 export function isDeepSpaceView(mode: ViewMode): mode is DeepSpaceStage {
   return mode === 'ton618' || isExoticView(mode);
+}
+
+export function isExtragalacticView(mode: ViewMode): mode is ExtragalacticTier {
+  return mode === 'localgroup' || mode === 'supercluster' || mode === 'universe';
 }
 
 // Relative planetary mass weights for dynamic Spacetime Gravity Well dips

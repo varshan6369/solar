@@ -59,8 +59,12 @@ export function createSpacetimeMatrixAssembly(): SpacetimeMatrixAssembly {
 
   const restCoords = new Float32Array(TOTAL_NODES * 3);
   const deformedCoords = new Float32Array(TOTAL_NODES * 3);
-  const nodeCurvature = new Float32Array(TOTAL_NODES);
-  const nodeProbeBoost = new Float32Array(TOTAL_NODES);
+  const nodeColorRGB = new Float32Array(TOTAL_NODES * 3);
+  const relWellX = new Float32Array(16);
+  const relWellY = new Float32Array(16);
+  const relWellZ = new Float32Array(16);
+  const relWellMass = new Float32Array(16);
+  const relWellSoftSq = new Float32Array(16);
 
   for (let iy = 0; iy < NY; iy++) {
     const ny = NY > 1 ? (iy / (NY - 1)) * 2 - 1 : 0;
@@ -212,6 +216,18 @@ export function createSpacetimeMatrixAssembly(): SpacetimeMatrixAssembly {
       probeMarker.visible = false;
     }
 
+    const wellCount = Math.min(16, massWells.length);
+    const pullGain = isFunnel ? 0.064 : isWaves ? 0.032 : 0.044;
+    const dipGain = isFunnel ? 0.024 : 0.0085;
+    for (let w = 0; w < wellCount; w++) {
+      const well = massWells[w];
+      relWellX[w] = well.x - centerOffset.x;
+      relWellY[w] = well.y - centerOffset.y;
+      relWellZ[w] = well.z - centerOffset.z;
+      relWellMass[w] = well.massWeight;
+      relWellSoftSq[w] = well.softening * well.softening;
+    }
+
     for (let i = 0; i < TOTAL_NODES; i++) {
       const rx = restCoords[i * 3] * scaleRadius;
       const ry = restCoords[i * 3 + 1] * (isFunnel ? scaleRadius * 0.45 : scaleRadius);
@@ -222,37 +238,31 @@ export function createSpacetimeMatrixAssembly(): SpacetimeMatrixAssembly {
       let dzAcc = 0;
       let curvAcc = 0;
 
-      for (let w = 0; w < massWells.length; w++) {
-        const well = massWells[w];
-        const wx = well.x - centerOffset.x;
-        const wy = well.y - centerOffset.y;
-        const wz = well.z - centerOffset.z;
-
-        const vx = wx - rx;
-        const vy = wy - ry;
-        const vz = wz - rz;
+      for (let w = 0; w < wellCount; w++) {
+        const vx = relWellX[w] - rx;
+        const vy = relWellY[w] - ry;
+        const vz = relWellZ[w] - rz;
         const distSq = vx * vx + vy * vy + vz * vz;
-        const softSq = well.softening * well.softening;
+        const softSq = relWellSoftSq[w];
         const effDist = Math.sqrt(distSq + softSq);
+        const wMass = relWellMass[w];
 
         // Radial 3D spacetime contraction toward mass well
-        const pullGain = isFunnel ? 0.064 : isWaves ? 0.032 : 0.044;
         const pullFactor = Math.min(
           0.68,
-          (well.massWeight * warpStrength * scaleRadius * pullGain) / (distSq + softSq * 1.1)
+          (wMass * warpStrength * scaleRadius * pullGain) / (distSq + softSq * 1.1)
         );
         dxAcc += vx * pullFactor;
         dyAcc += vy * pullFactor;
         dzAcc += vz * pullFactor;
 
         // Relativistic Flamm's paraboloid / Einstein-Rosen funnel dip
-        const dipGain = isFunnel ? 0.024 : 0.0085;
         const potentialDip =
-          (well.massWeight * warpStrength * scaleRadius * dipGain) / Math.max(1.2, effDist);
+          (wMass * warpStrength * scaleRadius * dipGain) / Math.max(1.2, effDist);
         dyAcc -= potentialDip;
 
         curvAcc +=
-          (well.massWeight * warpStrength * 0.22) /
+          (wMass * warpStrength * 0.22) /
           Math.max(0.45, effDist / (scaleRadius * 0.14));
       }
 
@@ -283,7 +293,6 @@ export function createSpacetimeMatrixAssembly(): SpacetimeMatrixAssembly {
       deformedCoords[i * 3 + 2] = fz;
 
       const cNorm = Math.min(1, Math.pow(curvAcc, 0.72));
-      nodeCurvature[i] = cNorm;
 
       let pBoost = 0;
       if (probeWorldPos) {
@@ -292,7 +301,6 @@ export function createSpacetimeMatrixAssembly(): SpacetimeMatrixAssembly {
           pBoost = 1.0 - pDist / probeInfluenceR;
         }
       }
-      nodeProbeBoost[i] = pBoost;
 
       _nodePos.set(fx, fy, fz);
       const s = nodeBaseScale * (0.72 + cNorm * 1.18 + pBoost * 0.95);
@@ -301,6 +309,9 @@ export function createSpacetimeMatrixAssembly(): SpacetimeMatrixAssembly {
       nodeInstanced.setMatrixAt(i, _nodeMatrix);
 
       computeColorFromCurvature(cNorm, pBoost, themeIntensity, _nodeColor);
+      nodeColorRGB[i * 3] = _nodeColor.r;
+      nodeColorRGB[i * 3 + 1] = _nodeColor.g;
+      nodeColorRGB[i * 3 + 2] = _nodeColor.b;
       nodeInstanced.setColorAt(i, _nodeColor);
     }
 
@@ -310,26 +321,24 @@ export function createSpacetimeMatrixAssembly(): SpacetimeMatrixAssembly {
     }
 
     for (let e = 0; e < edgeCount; e++) {
-      const a = edgeIndices[e * 2];
-      const b = edgeIndices[e * 2 + 1];
+      const a = edgeIndices[e * 2] * 3;
+      const b = edgeIndices[e * 2 + 1] * 3;
 
       const outIdx = e * 6;
-      linePositions[outIdx] = deformedCoords[a * 3];
-      linePositions[outIdx + 1] = deformedCoords[a * 3 + 1];
-      linePositions[outIdx + 2] = deformedCoords[a * 3 + 2];
-      linePositions[outIdx + 3] = deformedCoords[b * 3];
-      linePositions[outIdx + 4] = deformedCoords[b * 3 + 1];
-      linePositions[outIdx + 5] = deformedCoords[b * 3 + 2];
+      linePositions[outIdx] = deformedCoords[a];
+      linePositions[outIdx + 1] = deformedCoords[a + 1];
+      linePositions[outIdx + 2] = deformedCoords[a + 2];
+      linePositions[outIdx + 3] = deformedCoords[b];
+      linePositions[outIdx + 4] = deformedCoords[b + 1];
+      linePositions[outIdx + 5] = deformedCoords[b + 2];
 
-      computeColorFromCurvature(nodeCurvature[a], nodeProbeBoost[a], themeIntensity, _nodeColor);
-      lineColors[outIdx] = _nodeColor.r;
-      lineColors[outIdx + 1] = _nodeColor.g;
-      lineColors[outIdx + 2] = _nodeColor.b;
+      lineColors[outIdx] = nodeColorRGB[a];
+      lineColors[outIdx + 1] = nodeColorRGB[a + 1];
+      lineColors[outIdx + 2] = nodeColorRGB[a + 2];
 
-      computeColorFromCurvature(nodeCurvature[b], nodeProbeBoost[b], themeIntensity, _nodeColor);
-      lineColors[outIdx + 3] = _nodeColor.r;
-      lineColors[outIdx + 4] = _nodeColor.g;
-      lineColors[outIdx + 5] = _nodeColor.b;
+      lineColors[outIdx + 3] = nodeColorRGB[b];
+      lineColors[outIdx + 4] = nodeColorRGB[b + 1];
+      lineColors[outIdx + 5] = nodeColorRGB[b + 2];
     }
 
     posAttr.needsUpdate = true;
