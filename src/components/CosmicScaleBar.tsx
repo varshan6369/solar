@@ -95,14 +95,16 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
         {isOnLadder && showStory && (
           <div
             data-testid="scale-story-caption"
-            className="hidden md:flex items-baseline justify-between gap-4 pb-1 border-b border-white/[0.06] text-[11px] leading-snug transition-opacity duration-200"
+            className="hidden sm:flex items-baseline justify-between gap-4 pb-1.5 border-b border-white/10 text-[12px] leading-snug transition-opacity duration-200"
           >
-            <div className="min-w-0 truncate text-slate-300">
-              <span className="font-display font-medium text-white">{story.title}</span>
-              <span className="mx-2 text-slate-600" aria-hidden="true">·</span>
-              <span className="text-slate-400">{story.comparison}</span>
+            <div className="min-w-0 truncate flex items-baseline gap-2">
+              <span className="font-display font-semibold tracking-tight text-white shrink-0">
+                {story.title}
+              </span>
+              <span className="text-sky-400/60 shrink-0" aria-hidden="true">·</span>
+              <span className="text-slate-300 truncate">{story.comparison}</span>
             </div>
-            <span className="font-mono tabular-nums text-[10px] text-slate-500 whitespace-nowrap shrink-0">
+            <span className="font-mono tabular-nums text-[10px] tracking-wider uppercase text-sky-300/85 whitespace-nowrap shrink-0">
               {story.scaleLabel}
             </span>
           </div>
@@ -167,7 +169,7 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
               type="button"
               onClick={() => setShowStory((s) => !s)}
               aria-pressed={showStory}
-              className={`hidden md:inline-flex items-center gap-1 px-2 py-1 rounded border text-[10px] tracking-wide transition-colors cursor-pointer ${
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded border text-[10px] tracking-wide transition-colors cursor-pointer ${
                 showStory
                   ? 'bg-white/[0.07] border-sky-400/35 text-sky-200'
                   : 'bg-white/[0.03] border-white/10 text-slate-400 hover:text-slate-100'

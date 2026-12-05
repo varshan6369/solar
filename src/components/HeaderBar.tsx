@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Box,
+  ChevronDown,
   Compass,
   Info,
   Navigation,
@@ -8,6 +9,7 @@ import {
   Palette,
   Radio,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Stars,
   Volume2,
@@ -50,15 +52,46 @@ interface HeaderBarProps {
   onOpenCredits: () => void;
 }
 
-function formatUtcTimestamp(date: Date): string {
+function formatUtcCompact(date: Date): string {
   const y = date.getUTCFullYear();
   const m = String(date.getUTCMonth() + 1).padStart(2, '0');
   const d = String(date.getUTCDate()).padStart(2, '0');
   const hh = String(date.getUTCHours()).padStart(2, '0');
   const mm = String(date.getUTCMinutes()).padStart(2, '0');
-  const ss = String(date.getUTCSeconds()).padStart(2, '0');
-  return `${y}-${m}-${d} ${hh}:${mm}:${ss} UTC`;
+  return `${y}-${m}-${d} ${hh}:${mm} UTC`;
 }
+
+const DEEP_SPACE_ITEMS: ReadonlyArray<{
+  id: ViewMode;
+  testId: string;
+  label: string;
+  sub: string;
+}> = [
+  {
+    id: 'pulsar',
+    testId: 'view-pulsar-btn',
+    label: 'Crab Pulsar & M1',
+    sub: 'NASA Chandra 3D X-ray shell',
+  },
+  {
+    id: 'neutron-star',
+    testId: 'view-neutron-star-btn',
+    label: 'Neutron Star',
+    sub: 'Relativistic Einstein lensing',
+  },
+  {
+    id: 'stephenson-218',
+    testId: 'view-stephenson-218-btn',
+    label: 'Stephenson 2-18',
+    sub: 'Red hypergiant convection',
+  },
+  {
+    id: 'ton618',
+    testId: 'view-ton618-btn',
+    label: 'TON 618 Quasar',
+    sub: 'Raymarched Kerr black hole',
+  },
+];
 
 const HeaderBarInner: React.FC<HeaderBarProps> = ({
   utcDate,
@@ -94,310 +127,174 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
   onSyncLive,
   onOpenCredits,
 }) => {
+  const [deepMenuOpen, setDeepMenuOpen] = useState(false);
+  const [layersMenuOpen, setLayersMenuOpen] = useState(false);
+  const deepRef = useRef<HTMLDivElement>(null);
+  const layersRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (deepRef.current && !deepRef.current.contains(e.target as Node)) {
+        setDeepMenuOpen(false);
+      }
+      if (layersRef.current && !layersRef.current.contains(e.target as Node)) {
+        setLayersMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, []);
+
   const themeLabel =
     graphicsTheme === 'vibrant' ? 'Vibrant' : graphicsTheme === 'spectral' ? 'Spectral' : 'Natural';
   const isExtragalactic =
     viewMode === 'localgroup' || viewMode === 'supercluster' || viewMode === 'universe';
+  const isDeepSpace =
+    viewMode === 'pulsar' ||
+    viewMode === 'neutron-star' ||
+    viewMode === 'stephenson-218' ||
+    viewMode === 'ton618';
+  const activeDeepItem = DEEP_SPACE_ITEMS.find((i) => i.id === viewMode);
 
   return (
-    <header
-      className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-2.5"
-      style={{
-        background:
-          'linear-gradient(to bottom, rgba(5, 7, 13, 0.94) 0%, rgba(5, 7, 13, 0.62) 72%, rgba(5, 7, 13, 0) 100%)',
-      }}
-    >
-      {/* Zone 1: Brand + Stage View Switcher (Solar | Milky Way | Pulsar | Neutron Star | Stephenson 2-18 | TON 618) */}
-      <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
-        <button
-          type="button"
-          onClick={onReturnOverview}
-          className="font-display text-base sm:text-lg font-semibold tracking-tight text-slate-100 hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 rounded"
-        >
-          Helios
-        </button>
+    <header className="pointer-events-none fixed top-0 left-0 right-0 z-30 flex items-center justify-between gap-4 sm:gap-6 px-4 sm:px-6 h-12 bg-gradient-to-b from-[#05070E]/95 via-[#05070E]/75 to-transparent">
+      {/* Zone 1: Single-line Brand Wordmark */}
+      <button
+        type="button"
+        onClick={onReturnOverview}
+        className="pointer-events-auto font-display text-lg font-semibold tracking-tight text-white hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded"
+      >
+        Helios
+      </button>
 
-        <div
-          role="group"
-          aria-label="Scale view switcher"
-          className="flex items-center p-0.5 rounded-lg bg-[#0A101D] border border-slate-800 shrink-0 overflow-x-auto max-w-[66vw] sm:max-w-none"
-        >
-          <button
-            type="button"
-            data-testid="view-solar-btn"
-            onClick={() => onChangeViewMode('solar')}
-            aria-pressed={viewMode === 'solar'}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              viewMode === 'solar'
-                ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
-            }`}
-          >
-            <span className="xl:hidden">Solar</span>
-            <span className="hidden xl:inline">Solar System</span>
-          </button>
-          <button
-            type="button"
-            data-testid="view-neighborhood-btn"
-            onClick={() => onChangeViewMode('neighborhood')}
-            aria-pressed={viewMode === 'neighborhood'}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-teal-400 ${
-              viewMode === 'neighborhood'
-                ? 'bg-teal-500/20 text-teal-200 border border-teal-400/45'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
-            }`}
-          >
-            <span className="xl:hidden">Nearby</span>
-            <span className="hidden xl:inline">Stellar Neighborhood</span>
-          </button>
-          <button
-            type="button"
-            data-testid="view-milkyway-btn"
-            onClick={() => onChangeViewMode('milkyway')}
-            aria-pressed={viewMode === 'milkyway'}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              viewMode === 'milkyway'
-                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
-            }`}
-          >
-            <span className="md:hidden">MW</span>
-            <span className="hidden md:inline">Milky Way</span>
-          </button>
-          <button
-            type="button"
-            data-testid="view-pulsar-btn"
-            onClick={() => onChangeViewMode('pulsar')}
-            aria-pressed={viewMode === 'pulsar'}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              viewMode === 'pulsar'
-                ? 'bg-sky-500/25 text-sky-100 border border-sky-400/50'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
-            }`}
-          >
-            <span className="lg:hidden">Pulsar</span>
-            <span className="hidden lg:inline">Crab Pulsar</span>
-          </button>
-          <button
-            type="button"
-            data-testid="view-neutron-star-btn"
-            onClick={() => onChangeViewMode('neutron-star')}
-            aria-pressed={viewMode === 'neutron-star'}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
-              viewMode === 'neutron-star'
-                ? 'bg-cyan-500/20 text-cyan-100 border border-cyan-400/50'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
-            }`}
-          >
-            <span className="lg:hidden">Neutron</span>
-            <span className="hidden lg:inline">Neutron Star</span>
-          </button>
-          <button
-            type="button"
-            data-testid="view-stephenson-218-btn"
-            onClick={() => onChangeViewMode('stephenson-218')}
-            aria-pressed={viewMode === 'stephenson-218'}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-rose-400 ${
-              viewMode === 'stephenson-218'
-                ? 'bg-amber-500/20 text-rose-100 border border-rose-400/50'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
-            }`}
-          >
-            <span className="lg:hidden">St2-18</span>
-            <span className="hidden lg:inline">Stephenson 2-18</span>
-          </button>
-          <button
-            type="button"
-            data-testid="view-ton618-btn"
-            onClick={() => onChangeViewMode('ton618')}
-            aria-pressed={viewMode === 'ton618'}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-rose-400 ${
-              viewMode === 'ton618'
-                ? 'bg-rose-500/20 text-rose-200 border border-rose-400/45'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
-            }`}
-          >
-            TON 618
-          </button>
-        </div>
-      </div>
-
-      {/* Zone 2: Camera Mode, 3D Spacetime Matrix, Physics & Layer Toggles */}
+      {/* Zone 2: Clean Single-Line Stage Navigation (Never overflows laptop screens) */}
       <nav
-        aria-label="Viewport navigation and layers"
-        className="pointer-events-auto hidden lg:flex items-center gap-3 text-xs font-medium shrink-0"
+        aria-label="Cosmic scale stages"
+        className="pointer-events-auto flex items-center gap-3 sm:gap-5 text-xs font-medium min-w-0"
       >
         <button
           type="button"
-          data-testid="camera-mode-btn"
-          onClick={onToggleCameraMode}
-          aria-pressed={cameraMode === 'free'}
-          title="Toggle between Orbit and Free Fly 6-DOF camera (F)"
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-            cameraMode === 'free'
-              ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/50'
-              : 'bg-[#0D1322] text-slate-300 border-slate-700 hover:text-white hover:border-slate-500'
+          data-testid="view-solar-btn"
+          onClick={() => onChangeViewMode('solar')}
+          aria-pressed={viewMode === 'solar'}
+          className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            viewMode === 'solar'
+              ? 'text-white border-sky-400'
+              : 'text-slate-400 border-transparent hover:text-slate-100'
           }`}
         >
-          {cameraMode === 'free' ? (
-            <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
-          ) : (
-            <Orbit className="w-3.5 h-3.5" aria-hidden="true" />
-          )}
-          <span>{cameraMode === 'free' ? 'Free Fly' : 'Orbit Cam'}</span>
+          Solar System
         </button>
 
-        {viewMode !== 'neighborhood' && !isExtragalactic && (
+        <button
+          type="button"
+          data-testid="view-neighborhood-btn"
+          onClick={() => onChangeViewMode('neighborhood')}
+          aria-pressed={viewMode === 'neighborhood'}
+          className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            viewMode === 'neighborhood'
+              ? 'text-white border-teal-400'
+              : 'text-slate-400 border-transparent hover:text-slate-100'
+          }`}
+        >
+          Nearby Stars
+        </button>
+
+        <button
+          type="button"
+          data-testid="view-milkyway-btn"
+          onClick={() => onChangeViewMode('milkyway')}
+          aria-pressed={viewMode === 'milkyway'}
+          className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            viewMode === 'milkyway'
+              ? 'text-white border-amber-400'
+              : 'text-slate-400 border-transparent hover:text-slate-100'
+          }`}
+        >
+          Milky Way
+        </button>
+
+        {/* Deep Space Dropdown (Crab Pulsar Chandra 3D, Neutron Star, St 2-18, TON 618) */}
+        <div ref={deepRef} className="relative shrink-0">
           <button
             type="button"
-            data-testid="spacetime-matrix-btn"
-            onClick={onToggleSpacetimeMatrix}
-            aria-pressed={showSpacetimeMatrix}
-            title="Toggle volumetric 3D Spacetime Metric Matrix Viewer (X)"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
-              showSpacetimeMatrix
-                ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/55'
-                : 'bg-[#0D1322] text-slate-300 border-slate-700 hover:text-white hover:border-cyan-400/40'
+            data-testid="deep-space-menu-btn"
+            onClick={() => {
+              setDeepMenuOpen((v) => !v);
+              setLayersMenuOpen(false);
+            }}
+            aria-expanded={deepMenuOpen}
+            className={`inline-flex items-center gap-1 py-1 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+              isDeepSpace
+                ? 'text-white border-sky-400'
+                : 'text-slate-400 border-transparent hover:text-slate-100'
             }`}
           >
-            <Box className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
-            <span>3D Matrix</span>
+            <span>{activeDeepItem ? activeDeepItem.label : 'Deep Space'}</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform duration-150 ${deepMenuOpen ? 'rotate-180' : ''}`}
+              aria-hidden="true"
+            />
           </button>
-        )}
 
-        {viewMode === 'solar' && (
-          <button
-            type="button"
-            data-testid="helical-mode-btn"
-            onClick={onToggleHelical}
-            aria-pressed={helicalMode}
-            title="Show Solar System traveling along its galactic helical trajectory"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              helicalMode
-                ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
-                : 'bg-[#0D1322] text-slate-300 border-slate-700 hover:text-white hover:border-slate-500'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Helical</span>
-          </button>
-        )}
-
-        {viewMode !== 'neighborhood' && (
-          <button
-            type="button"
-            data-testid="theme-cycle-btn"
-            onClick={onCycleTheme}
-            title="Switch color & graphics spectrum (Natural / Vibrant / Spectral)"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border bg-[#0D1322] text-slate-200 border-slate-700 hover:border-fuchsia-400/50 hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            <Palette className="w-3.5 h-3.5 text-fuchsia-400" aria-hidden="true" />
-            <span>{themeLabel}</span>
-          </button>
-        )}
-
-        {viewMode === 'solar' && (
-          <button
-            type="button"
-            data-testid="gravity-well-btn"
-            onClick={onToggleGravityWell}
-            aria-pressed={showGravityWell}
-            className={`whitespace-nowrap shrink-0 pb-0.5 border-b transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              showGravityWell
-                ? 'text-fuchsia-200 border-fuchsia-400'
-                : 'text-slate-400 border-transparent hover:text-slate-200'
-            }`}
-          >
-            Gravity Well
-          </button>
-        )}
-
-        {viewMode !== 'ton618' && viewMode !== 'neighborhood' && (
-          <>
-            {!isExtragalactic && (
-              <button
-                type="button"
-                data-testid="physics-vectors-btn"
-                onClick={onToggleVectors}
-                aria-pressed={showVectors}
-                className={`whitespace-nowrap shrink-0 pb-0.5 border-b transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                  showVectors
-                    ? 'text-emerald-200 border-emerald-400'
-                    : 'text-slate-400 border-transparent hover:text-slate-200'
-                }`}
-              >
-                Vectors
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onToggleOrbits}
-              aria-pressed={showOrbits}
-              className={`whitespace-nowrap shrink-0 pb-0.5 border-b transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                showOrbits
-                  ? 'text-slate-100 border-sky-400'
-                  : 'text-slate-400 border-transparent hover:text-slate-200'
-              }`}
-            >
-              {isExtragalactic ? 'Rings' : 'Orbits'}
-            </button>
-          </>
-        )}
-
-        {viewMode === 'solar' && (
-          <button
-            type="button"
-            onClick={onToggleBelts}
-            aria-pressed={showBelts}
-            className={`whitespace-nowrap shrink-0 pb-0.5 border-b transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              showBelts
-                ? 'text-slate-100 border-sky-400'
-                : 'text-slate-400 border-transparent hover:text-slate-200'
-            }`}
-          >
-            Belts
-          </button>
-        )}
-
-        {viewMode === 'milkyway' && (
-          <button
-            type="button"
-            data-testid="constellations-toggle-btn"
-            onClick={onToggleConstellations}
-            aria-pressed={showConstellations}
-            title="Toggle major celestial constellation lines (C)"
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 pb-0.5 border-b transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              showConstellations
-                ? 'text-sky-200 border-sky-400'
-                : 'text-slate-400 border-transparent hover:text-slate-200'
-            }`}
-          >
-            <Stars className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Constellations</span>
-          </button>
-        )}
-
-        {viewMode !== 'neighborhood' && (
-          <button
-            type="button"
-            onClick={onToggleLabels}
-            aria-pressed={showLabels}
-            className={`whitespace-nowrap shrink-0 pb-0.5 border-b transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              showLabels
-                ? 'text-slate-100 border-sky-400'
-                : 'text-slate-400 border-transparent hover:text-slate-200'
-            }`}
-          >
-            Labels
-          </button>
-        )}
+          {deepMenuOpen && (
+            <div className="absolute left-0 top-full mt-2 w-60 rounded-xl bg-[#080D18]/98 backdrop-blur-md border border-slate-800 shadow-2xl py-1.5 z-40">
+              {DEEP_SPACE_ITEMS.map((item) => {
+                const active = viewMode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={item.testId}
+                    onClick={() => {
+                      onChangeViewMode(item.id);
+                      setDeepMenuOpen(false);
+                    }}
+                    className={`w-full text-left px-3.5 py-2 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-sky-500/15 text-white'
+                        : 'text-slate-200 hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <div className="text-xs font-medium">{item.label}</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">{item.sub}</div>
+                  </button>
+                );
+              })}
+              <div className="my-1 border-t border-slate-800" />
+              {(
+                [
+                  { id: 'localgroup', label: 'Local Group', sub: 'Milky Way & Andromeda · 10 Mly' },
+                  { id: 'supercluster', label: 'Laniakea Supercluster', sub: '100,000 galaxies · 520 Mly' },
+                  { id: 'universe', label: 'Observable Universe', sub: 'Cosmic web & CMB · 93 Gly' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onChangeViewMode(item.id);
+                    setDeepMenuOpen(false);
+                  }}
+                  className={`w-full text-left px-3.5 py-1.5 transition-colors cursor-pointer ${
+                    viewMode === item.id
+                      ? 'bg-sky-500/15 text-white'
+                      : 'text-slate-300 hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <div className="text-xs font-medium">{item.label}</div>
+                  <div className="text-[10px] text-slate-500">{item.sub}</div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         {hasSelection && (
           <button
             type="button"
             onClick={onReturnOverview}
-            className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 pb-0.5 border-b border-transparent text-amber-300 hover:text-amber-200 transition-colors focus-visible:outline-2 focus-visible:outline-sky-400"
+            className="hidden md:inline-flex items-center gap-1 py-1 border-b-2 border-transparent text-amber-300 hover:text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Compass className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Overview</span>
@@ -405,127 +302,190 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
         )}
       </nav>
 
-      {/* Zone 3: Mobile Matrix + Camera + Constellations + Live UTC Clock & Sync */}
-      <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-3 shrink-0">
-        <button
-          type="button"
-          data-testid="spacetime-matrix-mobile-btn"
-          onClick={onToggleSpacetimeMatrix}
-          aria-pressed={showSpacetimeMatrix}
-          title="Toggle 3D Spacetime Matrix"
-          className={`lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap shrink-0 ${
-            showSpacetimeMatrix
-              ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50'
-              : 'bg-[#0D1322] text-slate-300 border-slate-700'
-          }`}
+      {/* Zone 3: Focused Utility Controls + Primary Live Feeds Action */}
+      <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+        <span
+          data-testid="sim-utc-clock"
+          className="hidden xl:inline font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap pr-1"
         >
-          <Box className="w-3 h-3 text-cyan-400" aria-hidden="true" />
-          <span className="hidden sm:inline">Matrix</span>
-        </button>
+          {formatUtcCompact(utcDate)}
+        </span>
 
-        {viewMode === 'milkyway' && (
-          <button
-            type="button"
-            data-testid="constellations-toggle-mobile-btn"
-            onClick={onToggleConstellations}
-            aria-pressed={showConstellations}
-            title="Toggle constellation lines"
-            className={`lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap shrink-0 ${
-              showConstellations
-                ? 'bg-sky-500/20 text-sky-200 border-sky-400/50'
-                : 'bg-[#0D1322] text-slate-300 border-slate-700'
-            }`}
-          >
-            <Stars className="w-3 h-3" aria-hidden="true" />
-            <span className="hidden sm:inline">Constellations</span>
-          </button>
-        )}
-
+        {/* Camera Orbit / Free Fly */}
         <button
           type="button"
+          data-testid="camera-mode-btn"
           onClick={onToggleCameraMode}
           aria-pressed={cameraMode === 'free'}
-          className={`lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap shrink-0 ${
+          title="Toggle Orbit vs Free Fly 6-DOF camera (F)"
+          className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             cameraMode === 'free'
               ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/50'
-              : 'bg-[#0D1322] text-slate-300 border-slate-700'
+              : 'bg-[#0B101B]/90 text-slate-300 border-slate-800 hover:text-white hover:border-slate-600'
           }`}
         >
           {cameraMode === 'free' ? (
-            <Navigation className="w-3 h-3" aria-hidden="true" />
+            <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
           ) : (
-            <Orbit className="w-3 h-3" aria-hidden="true" />
+            <Orbit className="w-3.5 h-3.5" aria-hidden="true" />
           )}
-          <span>{cameraMode === 'free' ? 'Free' : 'Orbit'}</span>
+          <span>{cameraMode === 'free' ? 'Free Fly' : 'Orbit'}</span>
         </button>
 
-        <span
-          data-testid="sim-utc-clock"
-          className="hidden xl:inline font-mono text-xs text-slate-300 tabular-nums whitespace-nowrap shrink-0"
-        >
-          {formatUtcTimestamp(utcDate)}
-        </span>
+        {/* Layers & View Options Popover */}
+        <div ref={layersRef} className="relative shrink-0">
+          <button
+            type="button"
+            data-testid="layers-menu-btn"
+            onClick={() => {
+              setLayersMenuOpen((v) => !v);
+              setDeepMenuOpen(false);
+            }}
+            aria-expanded={layersMenuOpen}
+            title="Viewport layers, physics overlays, theme & credits"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              layersMenuOpen
+                ? 'bg-slate-800 text-white border-slate-600'
+                : 'bg-[#0B101B]/90 text-slate-300 border-slate-800 hover:text-white hover:border-slate-600'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden md:inline">View</span>
+          </button>
 
+          {layersMenuOpen && (
+            <div className="absolute right-0 top-full mt-2 w-60 rounded-xl bg-[#080D18]/98 backdrop-blur-md border border-slate-800 shadow-2xl p-2 z-40 space-y-1 text-xs">
+              <div className="px-2 py-1 text-[10px] font-mono text-slate-500">
+                Overlays & Layers
+              </div>
+              {[
+                { label: 'Orbit Lines', active: showOrbits, onClick: onToggleOrbits, show: !isDeepSpace },
+                { label: 'Asteroid & Kuiper Belts', active: showBelts, onClick: onToggleBelts, show: viewMode === 'solar' },
+                { label: 'Object Labels', active: showLabels, onClick: onToggleLabels, show: true },
+                { label: 'Velocity & Gravity Vectors', active: showVectors, onClick: onToggleVectors, show: viewMode === 'solar' || viewMode === 'milkyway' },
+                { label: 'Helical Vortex Mode', active: helicalMode, onClick: onToggleHelical, show: viewMode === 'solar' },
+                { label: 'Spacetime Gravity Well', active: showGravityWell, onClick: onToggleGravityWell, show: viewMode === 'solar' },
+                { label: 'Constellations', active: showConstellations, onClick: onToggleConstellations, show: viewMode === 'milkyway' },
+              ]
+                .filter((i) => i.show)
+                .map((row) => (
+                  <button
+                    key={row.label}
+                    type="button"
+                    onClick={row.onClick}
+                    aria-pressed={row.active}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-slate-200 hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <span>{row.label}</span>
+                    <span className={`font-mono text-[10px] ${row.active ? 'text-sky-300' : 'text-slate-500'}`}>
+                      {row.active ? 'On' : 'Off'}
+                    </span>
+                  </button>
+                ))}
+
+              {viewMode !== 'neighborhood' && !isExtragalactic && (
+                <button
+                  type="button"
+                  data-testid="spacetime-matrix-btn"
+                  onClick={onToggleSpacetimeMatrix}
+                  aria-pressed={showSpacetimeMatrix}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-slate-200 hover:bg-white/[0.06] transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Box className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
+                    <span>3D Spacetime Matrix</span>
+                  </span>
+                  <span className={`font-mono text-[10px] ${showSpacetimeMatrix ? 'text-cyan-300' : 'text-slate-500'}`}>
+                    {showSpacetimeMatrix ? 'On' : 'Off'}
+                  </span>
+                </button>
+              )}
+
+              <div className="my-1 border-t border-slate-800" />
+
+              <button
+                type="button"
+                onClick={onCycleTheme}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-slate-200 hover:bg-white/[0.06] transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Palette className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  <span>Color Profile</span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-300">{themeLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onSyncLive}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-slate-200 hover:bg-white/[0.06] transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <RotateCcw className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  <span>Sync Live UTC</span>
+                </span>
+                <span className={`font-mono text-[10px] ${isLiveMode ? 'text-sky-300' : 'text-slate-500'}`}>
+                  {isLiveMode ? 'Live' : 'Sync'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="audio-mute-btn"
+                onClick={onToggleAudioMute}
+                aria-pressed={audioMuted}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-slate-200 hover:bg-white/[0.06] transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {audioMuted ? (
+                    <VolumeX className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5 text-teal-300" aria-hidden="true" />
+                  )}
+                  <span>Soundscape</span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-400">
+                  {audioMuted ? 'Muted' : 'On'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setLayersMenuOpen(false);
+                  onOpenCredits();
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-slate-200 hover:bg-white/[0.06] transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Info className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  <span>Sources & Credits</span>
+                </span>
+                <span className="sr-only">Open credits</span>
+              </button>
+
+              <span className="sr-only">
+                <Sparkles className="w-3 h-3" />
+                <Stars className="w-3 h-3" />
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Primary Action: Live NASA / JPL Feeds & Eclipses */}
         <button
           type="button"
           data-testid="live-feeds-btn"
           onClick={onToggleLiveFeeds}
           aria-pressed={liveFeedsOpen}
-          title="Live NASA NeoWs, JPL Horizons missions, Eclipses, APOD & EPIC Earth"
-          className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
             liveFeedsOpen
-              ? 'bg-sky-500/25 text-sky-100 border-sky-400/55'
-              : 'bg-[#0D1322] text-slate-200 border-slate-700 hover:border-sky-400/45 hover:text-white'
+              ? 'bg-sky-400 text-slate-950'
+              : 'bg-sky-500/20 text-sky-100 border border-sky-400/45 hover:bg-sky-500/30'
           }`}
         >
-          <Radio className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-          <span className="hidden sm:inline">Live Feeds</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onSyncLive}
-          className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 text-[11px] sm:text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-            isLiveMode
-              ? 'bg-sky-500/20 text-sky-200 border-sky-400/50'
-              : 'bg-[#0D1322] text-slate-200 border-slate-700 hover:border-slate-500 hover:text-white'
-          }`}
-        >
-          <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">Live UTC</span>
-          <span className="sm:hidden">Live</span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="audio-mute-btn"
-          onClick={onToggleAudioMute}
-          aria-pressed={audioMuted}
-          title={audioMuted ? 'Unmute astrophysical soundscape' : 'Mute astrophysical soundscape'}
-          className={`inline-flex items-center gap-1 px-2 py-1 sm:py-1.5 text-[11px] sm:text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-            audioMuted
-              ? 'bg-[#0D1322] text-slate-400 border-slate-700 hover:text-slate-200'
-              : 'bg-teal-500/15 text-teal-200 border-teal-400/45 hover:bg-teal-500/25'
-          }`}
-        >
-          {audioMuted ? (
-            <VolumeX className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400" aria-hidden="true" />
-          ) : (
-            <Volume2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-teal-300" aria-hidden="true" />
-          )}
-          <span className="hidden md:inline">{audioMuted ? 'Muted' : 'Audio'}</span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="credits-open-btn"
-          onClick={onOpenCredits}
-          title="Mission data, ephemeris & texture credits"
-          aria-label="Mission data and asset credits"
-          className="inline-flex items-center gap-1 px-2 py-1 sm:py-1.5 text-[11px] sm:text-xs font-medium rounded-lg border bg-[#0D1322] text-slate-300 border-slate-700 hover:border-slate-500 hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
-        >
-          <Info className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-400" aria-hidden="true" />
-          <span className="hidden md:inline">Credits</span>
+          <Radio className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Live Feeds</span>
         </button>
       </div>
     </header>

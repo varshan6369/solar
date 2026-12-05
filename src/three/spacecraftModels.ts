@@ -309,11 +309,11 @@ export function buildAllSpacecraftAssemblies(): Record<SpacecraftId, SpacecraftA
     hitRadius: number;
   }> = [
     { id: 'iss', model: buildIssGroup(), scale: 1.0, glbUrl: '/models/iss.glb', glbNormalizedRadius: 0.34, orbitRadius: 1.18, hitRadius: 0.48 },
-    { id: 'hubble', model: buildIssGroup(), scale: 0.72, glbUrl: '/models/hubble.glb', glbNormalizedRadius: 0.30, orbitRadius: 1.38, hitRadius: 0.44 },
+    { id: 'hubble', model: buildIssGroup(), scale: 0.96, glbUrl: '/models/hubble.glb', glbNormalizedRadius: 0.38, orbitRadius: 1.38, hitRadius: 0.56 },
     { id: 'jwst', model: buildJwstGroup(), scale: 1.15, glbUrl: '/models/jwst.glb', glbNormalizedRadius: 0.32, hitRadius: 0.55 },
-    { id: 'parker', model: buildJunoGroup(), scale: 1.15, glbUrl: '/models/parker.glb', glbNormalizedRadius: 0.38, orbitRadius: 8.6, hitRadius: 0.9 },
+    { id: 'parker', model: buildJunoGroup(), scale: 1.75, glbUrl: '/models/parker.glb', glbNormalizedRadius: 0.44, orbitRadius: 8.6, hitRadius: 1.25 },
     { id: 'juno', model: buildJunoGroup(), scale: 1.35, glbUrl: '/models/juno.glb', glbNormalizedRadius: 0.36, orbitRadius: 2.8, hitRadius: 0.65 },
-    { id: 'cassini', model: buildVoyagerGroup(), scale: 1.05, glbUrl: '/models/cassini.glb', glbNormalizedRadius: 0.36, orbitRadius: 3.35, hitRadius: 0.7 },
+    { id: 'cassini', model: buildVoyagerGroup(), scale: 1.35, glbUrl: '/models/cassini.glb', glbNormalizedRadius: 0.38, orbitRadius: 3.35, hitRadius: 0.85 },
     { id: 'voyager1', model: buildVoyagerGroup(), scale: 3.2, glbUrl: '/models/voyager1.glb', glbNormalizedRadius: 0.42, hitRadius: 2.2 },
   ];
 

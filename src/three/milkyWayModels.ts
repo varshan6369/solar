@@ -171,6 +171,90 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
   const sinBar = Math.sin(barAngleRad);
 
   // =========================================================================
+  // PHOTOMETRIC SBbc BARRED LOGARITHMIC-SPIRAL DISK (1024x1024 continuous glow)
+  // Gives the Milky Way authentic unresolved starlight, 4 major spiral arms,
+  // 27-deg golden central bar, pink H II regions, and dark trailing dust lanes.
+  // =========================================================================
+  const diskSize = 512;
+  const diskCanvas = document.createElement('canvas');
+  diskCanvas.width = diskSize;
+  diskCanvas.height = diskSize;
+  const dCtx = diskCanvas.getContext('2d');
+  if (dCtx) {
+    const img = dCtx.createImageData(diskSize, diskSize);
+    const d = img.data;
+    const half = diskSize * 0.5;
+    for (let py = 0; py < diskSize; py++) {
+      const ny = (py - half) / half;
+      for (let px = 0; px < diskSize; px++) {
+        const nx = (px - half) / half;
+        const r = Math.hypot(nx, ny);
+        const idx = (py * diskSize + px) * 4;
+        if (r >= 0.99) continue;
+
+        const theta = Math.atan2(ny, nx);
+        const logR = Math.log(Math.max(0.03, r));
+        // 4 logarithmic arms (Scutum-Centaurus, Perseus, Sagittarius-Carina, Norma-Outer)
+        const sp4 = theta * 4.0 - logR * 13.2 + 0.55;
+        const sp2 = theta * 2.0 - logR * 6.6 + 0.55;
+        const majorArms = Math.pow(0.5 + 0.5 * Math.cos(sp2), 2.8) * 0.72;
+        const minorArms = Math.pow(0.5 + 0.5 * Math.cos(sp4), 3.4) * 0.45;
+        const spurs = Math.pow(0.5 + 0.5 * Math.cos(sp4 * 2.0 + r * 11.0), 4.5) * 0.18;
+
+        // Trailing dark molecular dust lanes on the concave inner edge of each arm
+        const dust = Math.pow(0.5 + 0.5 * Math.cos(sp4 + 0.62), 5.0) * Math.exp(-r * 1.9) * 0.56;
+
+        // 27-degree central stellar bar + warm nuclear bulge
+        const bx = nx * cosBar + ny * sinBar;
+        const by = -nx * sinBar + ny * cosBar;
+        const bar = Math.exp(-(bx * bx) / 0.055 - (by * by) / 0.0085) * 0.85;
+        const bulge = Math.exp(-r * r * 19.0) * 1.15;
+
+        const radialEnv = Math.exp(-r * 2.35) * Math.max(0, 1 - Math.pow(r, 4.0));
+        const diskBase = radialEnv * 0.24;
+        const armLight = radialEnv * (majorArms + minorArms + spurs) * (1.0 - dust);
+
+        // H II pink star-forming knots concentrated strictly along spiral shock ridges
+        const knotWave = 0.5 + 0.5 * Math.sin(nx * 41.0 + ny * 29.0) * Math.cos(ny * 37.0 - nx * 23.0);
+        const hii = Math.max(0, majorArms + minorArms - 0.52) * Math.pow(knotWave, 6.0) * radialEnv * 1.4;
+
+        const coreWeight = Math.min(1, bulge + bar * 0.85);
+        // Blend warm golden-cream bulge/bar with young blue-white OB spiral arms
+        const cr = coreWeight * 1.0 + armLight * 0.62 + diskBase * 0.78 + hii * 0.95;
+        const cg = coreWeight * 0.86 + armLight * 0.78 + diskBase * 0.74 + hii * 0.36;
+        const cb = coreWeight * 0.58 + armLight * 1.0 + diskBase * 0.82 + hii * 0.68;
+
+        const alpha = Math.min(0.86, (coreWeight * 0.78 + armLight * 0.68 + diskBase * 0.32 + hii * 0.4) * (1.0 - dust * 0.45));
+        d[idx] = Math.min(255, Math.round(cr * 255));
+        d[idx + 1] = Math.min(255, Math.round(cg * 255));
+        d[idx + 2] = Math.min(255, Math.round(cb * 255));
+        d[idx + 3] = Math.min(255, Math.round(alpha * 255));
+      }
+    }
+    dCtx.putImageData(img, 0, 0);
+  }
+  const diskTex = new THREE.CanvasTexture(diskCanvas);
+  diskTex.colorSpace = THREE.SRGBColorSpace;
+  diskTex.needsUpdate = true;
+
+  const spiralDiskMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(224, 224),
+    new THREE.MeshBasicMaterial({
+      map: diskTex,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    })
+  );
+  spiralDiskMesh.name = 'milky-way-photometric-disk';
+  spiralDiskMesh.rotation.x = -Math.PI / 2;
+  spiralDiskMesh.position.y = -0.18;
+  spiralDiskMesh.renderOrder = -1;
+  root.add(spiralDiskMesh);
+
+  // =========================================================================
   // PARTICLE SYSTEM 1: DENSE GOLDEN-WHITE CENTRAL BAR & BULGE (5,600 stars)
   // =========================================================================
   const coreCount = 5600;
@@ -696,6 +780,7 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     armPoints.rotation.y = elapsedVisual * 0.008;
     armForegroundPoints.rotation.y = elapsedVisual * 0.008;
     darkDustPoints.rotation.y = elapsedVisual * 0.008;
+    spiralDiskMesh.rotation.z = -elapsedVisual * 0.008;
 
     _tangent.set(-Math.sin(phaseRad), 0, Math.cos(phaseRad)).normalize();
     apexArrow.setDirection(_tangent);

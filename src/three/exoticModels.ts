@@ -553,8 +553,9 @@ export function buildExoticAssemblies(): ExoticSystemAssemblies {
         side: THREE.DoubleSide,
         uniforms: {
           uInnerColor: { value: new THREE.Color(0x38bdf8) },
+          uMidColor: { value: new THREE.Color(0x818cf8) },
           uOuterColor: { value: new THREE.Color(0xf97316) },
-          uOpacity: { value: 0.24 },
+          uOpacity: { value: 0.62 },
         },
         vertexShader: /* glsl */ `
           varying vec3 vNormalView;
@@ -570,6 +571,7 @@ export function buildExoticAssemblies(): ExoticSystemAssemblies {
         `,
         fragmentShader: /* glsl */ `
           uniform vec3 uInnerColor;
+          uniform vec3 uMidColor;
           uniform vec3 uOuterColor;
           uniform float uOpacity;
           varying vec3 vNormalView;
@@ -577,11 +579,12 @@ export function buildExoticAssemblies(): ExoticSystemAssemblies {
           varying float vRad;
           void main() {
             float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-            float fresnel = pow(1.0 - ndv, 1.85);
-            float t = smoothstep(0.18, 0.92, vRad);
-            vec3 col = mix(uInnerColor, uOuterColor, t);
-            float a = (0.08 + 0.92 * fresnel) * uOpacity;
-            gl_FragColor = vec4(col * a, a);
+            float fresnel = pow(1.0 - ndv, 1.35);
+            float t = smoothstep(0.14, 0.94, vRad);
+            vec3 col = mix(uInnerColor, uMidColor, smoothstep(0.0, 0.45, t));
+            col = mix(col, uOuterColor, smoothstep(0.42, 1.0, t));
+            float a = (0.14 + 0.86 * fresnel) * uOpacity;
+            gl_FragColor = vec4(col * (0.85 + 0.55 * fresnel) * a, clamp(a, 0.0, 0.92));
           }
         `,
       });
@@ -594,7 +597,7 @@ export function buildExoticAssemblies(): ExoticSystemAssemblies {
           m.material = chandraShellMat;
           m.renderOrder = 2;
         });
-        crabGroup.scale.setScalar(26.5);
+        crabGroup.scale.setScalar(29.0);
         crabGroup.rotation.set(0.28, -0.4, 0.14);
         heroCoreGroup.add(crabGroup);
       });

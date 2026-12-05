@@ -681,11 +681,15 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       const sPos = spacecraft[sId].root.getWorldPosition(scratch.target);
       const distToCraft = camera.position.distanceTo(sPos);
       const showCraft =
-        showSolarDetails && (distToCraft < 36 || curSelected === sId || (sId === 'voyager1' && distToCraft < 160));
+        showSolarDetails &&
+        (distToCraft < 36 ||
+          curSelected === sId ||
+          (sId === 'parker' && distToCraft < 75) ||
+          (sId === 'voyager1' && distToCraft < 160));
       projectLabel(
         sId,
         sPos,
-        sId === 'voyager1' ? 2.4 : 0.45,
+        sId === 'voyager1' ? 2.4 : sId === 'parker' ? 0.9 : 0.45,
         showCraft,
         curSelected === sId || hoveredId === sId,
         vw,
