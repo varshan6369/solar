@@ -50,6 +50,7 @@ import { createSpacetimeMatrixAssembly, SpacetimeMassWell } from './spacetimeMat
 import { createNeighborhoodStage, NeighborhoodStageHandles } from './neighborhoodTier';
 import { createSolarSkyBridge } from './solarSkyBridge';
 import { createExtragalacticStage, ExtragalacticStageHandles } from './extragalacticModels';
+import { detectAutoGpuTier } from '../astronomy/cosmicWebConfig';
 import {
   CanvasRuntimeProps,
   HELICAL_TRAIL_LEN,
@@ -211,7 +212,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const nebulaDome = createDeepSpaceNebulaDome();
   scene.add(nebulaDome.mesh);
 
-  const starfield = new DistantStarField(isMobileDevice ? 9_000 : 16_000);
+  const starfield = new DistantStarField(isMobileDevice ? 18_000 : 38_000);
   scene.add(starfield.points);
 
   // =========================================================================
@@ -468,7 +469,8 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
 
   const ensureExtragalacticStage = (): ExtragalacticStageHandles => {
     if (extragalacticStage) return extragalacticStage;
-    const eg = createExtragalacticStage(isMobileDevice);
+    const autoGpuTier = detectAutoGpuTier(isMobileDevice, renderer.getContext());
+    const eg = createExtragalacticStage(isMobileDevice, autoGpuTier);
     eg.root.visible = false;
     scene.add(eg.root);
     extragalacticStage = eg;

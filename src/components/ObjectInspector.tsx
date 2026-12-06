@@ -8,6 +8,7 @@ import {
 } from '../astronomy/stellarPhysicsConfig';
 import { getAssetsForTarget } from '../astronomy/assetManifest';
 import { NeighborhoodControlsState } from '../three/stellarModels';
+import { TelescopeMediaStrip } from './TelescopeMediaStrip';
 
 interface ObjectInspectorProps {
   stellarId: string;
@@ -474,6 +475,18 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
             </div>
           </div>
         )}
+
+        {/* Real Telescope Observations & Videos */}
+        <TelescopeMediaStrip
+          query={
+            entry.id === 'sol'
+              ? 'Solar Dynamics Observatory sun'
+              : `${entry.name.split('(')[0].trim()} star Hubble`
+          }
+          label="Telescope Observations"
+          includeVideo
+          limit={3}
+        />
 
         {/* Authoritative Source Citation */}
         <div className="p-2.5 rounded-lg bg-[#0A101D] border border-slate-800 flex items-start justify-between gap-2">

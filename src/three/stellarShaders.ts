@@ -1,6 +1,26 @@
 import * as THREE from 'three';
 import { GLSL_SIMPLEX_NOISE_3D, GLSL_VORONOI_3D } from './glslNoise';
 
+let cachedPhotosphereTex: THREE.Texture | null = null;
+/**
+ * Lazily loads and caches the real equirectangular NASA SDO solar photosphere texture
+ * (`/textures/sun.jpg`) so every star and neutron star wraps authentic 2D granulation
+ * instead of noisy procedural marble swirls (zero extra network requests).
+ */
+export function getSharedPhotosphereTexture(): THREE.Texture {
+  if (cachedPhotosphereTex) return cachedPhotosphereTex;
+  const loader = new THREE.TextureLoader();
+  const tex = loader.load('/textures/sun.jpg');
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.MirroredRepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedPhotosphereTex = tex;
+  return tex;
+}
+
 /**
  * GLSL Planckian blackbody(T) approximation valid from 1,000 K to 40,000 K
  * (returns linear-space RGB for ACESFilmicToneMapping + UnrealBloomPass),
@@ -80,6 +100,7 @@ export function createBlackbodyConvectiveStarMaterial(opts: {
   noiseScale: number;
   spotCoverage: number;
 }): THREE.ShaderMaterial {
+  const photoTex = getSharedPhotosphereTexture();
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -92,6 +113,7 @@ export function createBlackbodyConvectiveStarMaterial(opts: {
       uSpotCoverage: { value: opts.spotCoverage },
       uFlareBoost: { value: 0 },
       uGain: { value: 1.0 },
+      uPhotosphereMap: { value: photoTex },
     },
     vertexShader: SHARED_SPHERE_VERT,
     fragmentShader: /* glsl */ `
@@ -105,41 +127,44 @@ export function createBlackbodyConvectiveStarMaterial(opts: {
       uniform float uSpotCoverage;
       uniform float uFlareBoost;
       uniform float uGain;
+      uniform sampler2D uPhotosphereMap;
       varying vec3 vNormal;
       varying vec3 vViewDir;
       varying vec3 vLocalDir;
       varying vec2 vUv;
-      ${GLSL_SIMPLEX_NOISE_3D}
       ${GLSL_BLACKBODY}
 
       void main() {
-        vec3 p = vLocalDir * uNoiseScale;
-        float t = uTime * 0.09;
-        float n1 = fbm3(p + vec3(t, -t * 0.6, t * 0.4));
-        float n2 = fbm3(p * 2.15 - vec3(t * 0.8, t * 0.5, -t * 0.7));
-        float gran = 0.5 + 0.5 * (n1 * 0.65 + n2 * 0.35);
+        // Real 2D equirectangular photosphere wrapped seamlessly with slow counter-drifting convection layers
+        float drift = uTime * 0.0045;
+        vec2 uvA = vec2(fract(vUv.x + drift), clamp(vUv.y, 0.004, 0.996));
+        vec2 uvB = vec2(fract(vUv.x * 1.5 - drift * 0.65 + 0.37), clamp(vUv.y * 1.15, 0.004, 0.996));
+        vec3 texA = texture2D(uPhotosphereMap, uvA).rgb;
+        vec3 texB = texture2D(uPhotosphereMap, uvB).rgb;
+        float lumA = dot(texA, vec3(0.30, 0.59, 0.11));
+        float lumB = dot(texB, vec3(0.30, 0.59, 0.11));
+        // Clean granulation contrast (zero marble swirls)
+        float gran = smoothstep(0.14, 0.90, lumA * 0.72 + lumB * 0.28);
 
-        float spotField = fbm3(vLocalDir * (uNoiseScale * 0.45) + vec3(0.0, t * 0.16, 0.0));
-        float spots = smoothstep(0.56 - uSpotCoverage * 0.42, 0.78, spotField);
+        // Dark starspot pores derived naturally from low-luminance regions of the real photosphere
+        float spotMask = (1.0 - smoothstep(0.18, 0.42 + uSpotCoverage * 0.18, lumA)) * clamp(uSpotCoverage, 0.0, 1.0);
 
-        // Local temperature perturbation around measured Teff
-        float localTemp = uTeff * (0.86 + 0.24 * gran - spots * 0.28 + uFlareBoost * 0.62);
+        float localTemp = uTeff * (0.86 + 0.24 * gran - spotMask * 0.26 + uFlareBoost * 0.52);
         vec3 bbCol = blackbody(localTemp);
 
-        // Blend subtle enhanced visualization tint if user toggles Enhanced Color
-        vec3 col = mix(bbCol, mix(bbCol, uEnhancedCol, 0.42), uEnhanced);
+        vec3 col = mix(bbCol, mix(bbCol, uEnhancedCol, 0.38), uEnhanced);
 
         // Bright H-alpha / UV-white flare ribbon on active flare bursts (Proxima)
-        float flareMask = smoothstep(0.58, 0.88, n2) * uFlareBoost;
-        col += blackbody(14000.0) * flareMask * 1.45;
+        float flareMask = smoothstep(0.68, 0.92, lumB) * uFlareBoost;
+        col += blackbody(14000.0) * flareMask * 1.25;
 
+        // Clean Eddington limb darkening with subtly cooler edge chromaticity
         float mu = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
         float ld = limbDarkening(mu, uLimbU);
-        // Slightly warmer edge consistent with wavelength-dependent limb darkening
-        vec3 edgeTint = mix(blackbody(max(1000.0, uTeff * 0.78)), vec3(1.0), 0.35 + 0.65 * mu);
+        vec3 edgeTint = mix(blackbody(max(1000.0, uTeff * 0.80)), vec3(1.0), 0.38 + 0.62 * mu);
         col *= ld * edgeTint;
 
-        float radiance = uHdr * uGain * (1.0 + uFlareBoost * 0.55);
+        float radiance = uHdr * uGain * (1.0 + uFlareBoost * 0.45);
         gl_FragColor = vec4(col * radiance, 1.0);
       }
     `,
@@ -155,6 +180,7 @@ export function createHotBlackbodyStarMaterial(opts: {
   hdrIntensity: number;
   enhancedHex: string;
 }): THREE.ShaderMaterial {
+  const photoTex = getSharedPhotosphereTexture();
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -164,6 +190,7 @@ export function createHotBlackbodyStarMaterial(opts: {
       uEnhancedCol: { value: new THREE.Color(opts.enhancedHex) },
       uEnhanced: { value: 0 },
       uGain: { value: 1.0 },
+      uPhotosphereMap: { value: photoTex },
     },
     vertexShader: SHARED_SPHERE_VERT,
     fragmentShader: /* glsl */ `
@@ -174,24 +201,27 @@ export function createHotBlackbodyStarMaterial(opts: {
       uniform vec3 uEnhancedCol;
       uniform float uEnhanced;
       uniform float uGain;
+      uniform sampler2D uPhotosphereMap;
       varying vec3 vNormal;
       varying vec3 vViewDir;
       varying vec3 vLocalDir;
-      ${GLSL_SIMPLEX_NOISE_3D}
+      varying vec2 vUv;
       ${GLSL_BLACKBODY}
 
       void main() {
-        float t = uTime * 0.08;
-        float fine = 0.5 + 0.5 * fbm3(vLocalDir * 12.0 + vec3(t, -t * 0.5, t * 0.3));
-        float localTemp = uTeff * (0.96 + 0.08 * fine);
+        float drift = uTime * 0.0038;
+        vec2 uvA = vec2(fract(vUv.x + drift), clamp(vUv.y, 0.004, 0.996));
+        float lum = dot(texture2D(uPhotosphereMap, uvA).rgb, vec3(0.30, 0.59, 0.11));
+        float fine = smoothstep(0.20, 0.88, lum);
+        // Radiative envelope on hot A/B/WD stars has subtle, crisp granulation
+        float localTemp = uTeff * (0.95 + 0.10 * fine);
         vec3 bb = blackbody(localTemp);
-        vec3 col = mix(bb, mix(bb, uEnhancedCol, 0.35), uEnhanced);
+        vec3 col = mix(bb, mix(bb, uEnhancedCol, 0.32), uEnhanced);
 
         float mu = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
         float ld = limbDarkening(mu, uLimbU);
-        // Subtle blue-white chromospheric rim
-        float fresnel = pow(1.0 - mu, 3.0);
-        col = col * ld + bb * fresnel * 0.25;
+        float fresnel = pow(1.0 - mu, 3.2);
+        col = col * ld + bb * fresnel * 0.22;
 
         gl_FragColor = vec4(col * uHdr * uGain, 1.0);
       }
@@ -566,6 +596,7 @@ export function createNeutronThermalMaterial(opts: {
   tintHex: string;
   hasPolarCaps: boolean;
 }): THREE.ShaderMaterial {
+  const photoTex = getSharedPhotosphereTexture();
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -576,6 +607,7 @@ export function createNeutronThermalMaterial(opts: {
       uPolarCaps: { value: opts.hasPolarCaps ? 1.0 : 0.0 },
       uGlitchBoost: { value: 0 },
       uGain: { value: 1.0 },
+      uPhotosphereMap: { value: photoTex },
     },
     vertexShader: SHARED_SPHERE_VERT,
     fragmentShader: /* glsl */ `
@@ -587,22 +619,32 @@ export function createNeutronThermalMaterial(opts: {
       uniform float uPolarCaps;
       uniform float uGlitchBoost;
       uniform float uGain;
+      uniform sampler2D uPhotosphereMap;
       varying vec3 vNormal;
       varying vec3 vViewDir;
       varying vec3 vLocalDir;
+      varying vec2 vUv;
       ${GLSL_BLACKBODY}
 
       void main() {
+        // Real wrapped equirectangular texture remapped into high-contrast magnetized iron crust
+        vec2 uvA = vec2(fract(vUv.x + uTime * 0.012), clamp(vUv.y, 0.004, 0.996));
+        float crustLum = dot(texture2D(uPhotosphereMap, uvA).rgb, vec3(0.30, 0.59, 0.11));
+        float veins = smoothstep(0.28, 0.84, crustLum);
+
         // Above 40,000 K, visible tail saturates to Rayleigh-Jeans blue-white
         vec3 rj = blackbody(min(uTeff, 40000.0));
-        vec3 base = mix(rj, uTint, 0.34);
+        vec3 coolCrust = mix(rj * 0.58, uTint * 0.72, 0.45);
+        vec3 hotVein = mix(rj * 1.15, vec3(0.86, 0.95, 1.0), 0.42);
+        vec3 base = mix(coolCrust, hotVein, veins * 0.72 + 0.18);
 
         float mu = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
         float ld = limbDarkening(mu, uLimbU);
+        float rim = pow(1.0 - mu, 3.0) * 0.28;
 
-        // Optional magnetic polar hotspots (Vela & Geminga); strictly off for quiet RX J1856
-        float polar = pow(abs(normalize(vLocalDir).y), 6.0) * uPolarCaps;
-        vec3 col = base * (0.48 + 0.52 * ld) + vec3(1.0) * polar * (0.85 + uGlitchBoost * 1.4);
+        // Relativistic magnetic polar hotspots (bright cyan-white caps for pulsars)
+        float polar = pow(abs(normalize(vLocalDir).y), 7.5) * uPolarCaps;
+        vec3 col = base * (0.48 + 0.52 * ld) + uTint * rim + vec3(0.95, 0.98, 1.0) * polar * (1.25 + uGlitchBoost * 1.4);
 
         float radiance = uHdr * uGain * (1.0 + uGlitchBoost * 0.65);
         gl_FragColor = vec4(col * radiance, 1.0);

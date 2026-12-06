@@ -603,105 +603,10 @@ export function createTon618Assembly(ton618WorldPos: THREE.Vector3): Ton618Assem
 
   const glowTex = createSoftGlowSpriteTexture(64, 1.6);
 
-  // =========================================================================
-  // 8. INTERGALACTIC BRIDGE (Distant Background Galaxies between Milky Way & TON 618)
-  // =========================================================================
+  // 8. INTERGALACTIC BRIDGE (kept as lightweight empty group; confetti corridor & filler sprites removed)
   const intergalacticBridge = new THREE.Group();
   intergalacticBridge.name = 'intergalactic-bridge';
-
-  const galaxySpecs = [
-    { frac: 0.24, offset: new THREE.Vector3(145, 45, 70), scale: 26, rot: [0.6, 0.4, 0.2], color: 0x60a5fa },
-    { frac: 0.42, offset: new THREE.Vector3(-190, -65, -40), scale: 34, rot: [1.1, -0.3, 0.5], color: 0xc084fc },
-    { frac: 0.58, offset: new THREE.Vector3(110, -90, 120), scale: 22, rot: [-0.5, 0.8, 0.3], color: 0xfbbf24 },
-    { frac: 0.74, offset: new THREE.Vector3(-125, 85, -80), scale: 30, rot: [0.85, 0.2, -0.4], color: 0x38bdf8 },
-    { frac: 0.88, offset: new THREE.Vector3(165, -35, -140), scale: 24, rot: [0.3, -0.7, 0.6], color: 0xf472b6 },
-  ];
-
-  galaxySpecs.forEach((g) => {
-    const galGroup = new THREE.Group();
-    galGroup.position.copy(ton618WorldPos).multiplyScalar(g.frac).add(g.offset);
-    galGroup.rotation.set(g.rot[0], g.rot[1], g.rot[2]);
-
-    const galCore = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: glowTex,
-        color: g.color,
-        transparent: true,
-        opacity: 0.58,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    galCore.scale.set(g.scale * 1.4, g.scale * 0.55, 1);
-    galGroup.add(galCore);
-
-    const galBulge = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: glowTex,
-        color: 0xfef3c7,
-        transparent: true,
-        opacity: 0.75,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    galBulge.scale.set(g.scale * 0.42, g.scale * 0.42, 1);
-    galGroup.add(galBulge);
-    intergalacticBridge.add(galGroup);
-  });
-
-  // Cosmic Web Filament Dust & Extragalactic Galaxies (900 soft points along corridor + sphere)
-  const bridgeCount = 900;
-  const bridgePos = new Float32Array(bridgeCount * 3);
-  const bridgeCol = new Float32Array(bridgeCount * 3);
-  for (let i = 0; i < bridgeCount; i++) {
-    if (i < 550) {
-      const f = hash1(i * 1.93 + 0.5);
-      const spread = 240 + Math.sin(f * Math.PI) * 320;
-      const a = hash1(i * 4.71) * Math.PI * 2;
-      const r = Math.pow(hash1(i * 2.13), 0.7) * spread;
-      bridgePos[i * 3] = ton618WorldPos.x * f + Math.cos(a) * r;
-      bridgePos[i * 3 + 1] = ton618WorldPos.y * f + (hash1(i * 6.3) - 0.5) * spread * 0.65;
-      bridgePos[i * 3 + 2] = ton618WorldPos.z * f + Math.sin(a) * r;
-    } else {
-      const theta = hash1(i * 3.31) * Math.PI * 2;
-      const phi = Math.acos(2 * hash1(i * 1.79) - 1);
-      const rad = 110 + hash1(i * 5.19) * 340;
-      bridgePos[i * 3] = ton618WorldPos.x + Math.sin(phi) * Math.cos(theta) * rad;
-      bridgePos[i * 3 + 1] = ton618WorldPos.y + Math.cos(phi) * rad;
-      bridgePos[i * 3 + 2] = ton618WorldPos.z + Math.sin(phi) * Math.sin(theta) * rad;
-    }
-    const tint = hash1(i * 8.11);
-    if (tint > 0.7) {
-      tmpCol.setRGB(0.98, 0.72, 0.42);
-    } else if (tint > 0.35) {
-      tmpCol.setRGB(0.55, 0.82, 1.0);
-    } else {
-      tmpCol.setRGB(0.82, 0.55, 0.98);
-    }
-    bridgeCol[i * 3] = tmpCol.r;
-    bridgeCol[i * 3 + 1] = tmpCol.g;
-    bridgeCol[i * 3 + 2] = tmpCol.b;
-  }
-
-  const bridgeGeo = new THREE.BufferGeometry();
-  bridgeGeo.setAttribute('position', new THREE.BufferAttribute(bridgePos, 3));
-  bridgeGeo.setAttribute('color', new THREE.BufferAttribute(bridgeCol, 3));
-  const bridgePoints = new THREE.Points(
-    bridgeGeo,
-    new THREE.PointsMaterial({
-      size: 4.5,
-      map: glowTex,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      sizeAttenuation: true,
-    })
-  );
-  bridgePoints.frustumCulled = false;
-  intergalacticBridge.add(bridgePoints);
+  intergalacticBridge.visible = false;
 
   const { warpStreaks, updateWarpStreaks } = createWarpStreaksAssembly();
 

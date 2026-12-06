@@ -120,6 +120,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
   syncLookAnglesFromCamera();
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     stellarAudio.unlock();
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     keysDown.add(e.code);
@@ -527,7 +528,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
     sceneHandles.renderer.setSize(w, h);
     if (sceneHandles.composer) sceneHandles.composer.setSize(w, h);
     if (sceneHandles.bloomPass) {
-      sceneHandles.bloomPass.resolution.set(
+      sceneHandles.bloomPass.setSize(
         Math.min(640, Math.max(1, Math.floor(w * 0.5))),
         Math.min(360, Math.max(1, Math.floor(h * 0.5)))
       );

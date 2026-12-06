@@ -1,0 +1,81 @@
+import React from 'react';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
+
+interface ErrorBoundaryProps {
+  children: React.ReactNode;
+  fallbackTitle?: string;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+/**
+ * Prevents an uncaught React render error inside any HUD panel or 3D view
+ * from blanking out the entire observatory application.
+ */
+export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  public override state: ErrorBoundaryState = {
+    hasError: false,
+    message: '',
+  };
+
+  public static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      message: error?.message || 'Unexpected rendering error.',
+    };
+  }
+
+  public override componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    console.error('[ErrorBoundary]', error, info.componentStack);
+  }
+
+  private handleReload = (): void => {
+    this.setState({ hasError: false, message: '' });
+  };
+
+  public override render(): React.ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div className="fixed inset-0 z-50 bg-[#04070f] text-slate-100 flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-white/15 bg-slate-900/90 p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center gap-3 text-amber-300">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h2 className="text-sm font-semibold tracking-tight">
+                {this.props.fallbackTitle ?? 'Observatory Viewport Recovery'}
+              </h2>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              A rendering error interrupted the current view. You can reset the interface below without leaving the page.
+            </p>
+            {this.state.message && (
+              <p className="text-[10px] font-mono text-slate-400 bg-black/40 border border-white/10 rounded p-2 break-words">
+                {this.state.message}
+              </p>
+            )}
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={this.handleReload}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Recover View</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-3.5 py-2 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 border border-white/15 transition-colors cursor-pointer"
+              >
+                Reload App
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}

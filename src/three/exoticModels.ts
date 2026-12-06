@@ -387,53 +387,11 @@ export function buildExoticAssemblies(): ExoticSystemAssemblies {
     hitProxy.userData.bodyId = id as CelestialBodyId;
     root.add(hitProxy);
 
-    // =========================================================================
-    // PART B: DEEP-SPACE TRANSIT BRIDGE CORRIDOR (Milky Way -> Hero Stage)
-    // =========================================================================
+    // PART B: Transit bridge kept as a lightweight hidden placeholder (confetti corridor removed)
     const transitBridge = new THREE.Group();
     transitBridge.name = `exotic-transit-bridge-${id}`;
-    const bridgeCount = 280;
-    const bridgePos = new Float32Array(bridgeCount * 3);
-    const bridgeCol = new Float32Array(bridgeCount * 3);
-    const cPrim = new THREE.Color(spec.accentColor);
-    const cSec = new THREE.Color(spec.secondaryColor);
+    transitBridge.visible = false;
     const tmpC = new THREE.Color();
-
-    for (let i = 0; i < bridgeCount; i++) {
-      const f = hash1(i * 2.13 + (id === 'pulsar' ? 1 : id === 'neutron-star' ? 2 : 3));
-      const spread = 14 + Math.sin(f * Math.PI) * 52;
-      const a = hash1(i * 4.91) * Math.PI * 2;
-      const r = Math.pow(hash1(i * 3.17), 0.72) * spread;
-      const baseX = THREE.MathUtils.lerp(stageSpec.mwMarkerPos.x, stageSpec.stagePos.x, f);
-      const baseY = THREE.MathUtils.lerp(stageSpec.mwMarkerPos.y, stageSpec.stagePos.y, f);
-      const baseZ = THREE.MathUtils.lerp(stageSpec.mwMarkerPos.z, stageSpec.stagePos.z, f);
-      bridgePos[i * 3] = baseX + Math.cos(a) * r;
-      bridgePos[i * 3 + 1] = baseY + (hash1(i * 6.4) - 0.5) * spread * 0.55;
-      bridgePos[i * 3 + 2] = baseZ + Math.sin(a) * r;
-
-      tmpC.copy(cPrim).lerp(cSec, hash1(i * 7.3));
-      bridgeCol[i * 3] = tmpC.r;
-      bridgeCol[i * 3 + 1] = tmpC.g;
-      bridgeCol[i * 3 + 2] = tmpC.b;
-    }
-
-    const bridgeGeo = new THREE.BufferGeometry();
-    bridgeGeo.setAttribute('position', new THREE.BufferAttribute(bridgePos, 3));
-    bridgeGeo.setAttribute('color', new THREE.BufferAttribute(bridgeCol, 3));
-    const bridgePoints = new THREE.Points(
-      bridgeGeo,
-      new THREE.PointsMaterial({
-        size: 3.4,
-        map: softGlowTex,
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.62,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    bridgePoints.frustumCulled = false;
-    transitBridge.add(bridgePoints);
 
     // =========================================================================
     // PART C: FULL TON 618-SCALE DEEP-SPACE HERO STAGE ASSEMBLY

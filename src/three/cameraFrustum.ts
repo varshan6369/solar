@@ -61,31 +61,34 @@ export function computeDynamicCameraFrustum(
   // 1. Stellar Neighborhood (1 scene unit = 1 ly)
   if (viewMode === 'neighborhood') {
     const desiredFar = Math.max(4600, camDistOrigin + 2800);
-    const refDist = Math.max(0.03, Math.min(focusDist, nearestSolidDist));
-    // Continuous ramp from close-up star inspection (0.015..0.08) to deep overview (0.08..8.0)
-    const closeNear = clamp(refDist * 0.032, 0.015, 0.085);
-    const farNear = clamp(refDist * 0.009, 0.065, 8.0);
-    const blend = smoothstep(refDist, 1.4, 7.0);
-    const near = Math.min(closeNear + (farNear - closeNear) * blend, safeNearCeiling);
+    const refDist = Math.max(0.008, Math.min(focusDist, nearestSolidDist));
+    // Continuous ramp from close-up star inspection (0.002..0.06) to deep overview (0.06..6.5)
+    const closeNear = clamp(refDist * 0.038, 0.002, 0.065);
+    const farNear = clamp(refDist * 0.0085, 0.055, 6.5);
+    const blend = smoothstep(refDist, 1.2, 6.5);
+    const starSafeCeiling =
+      Number.isFinite(nearestSolidDist) && nearestSolidDist > 0
+        ? Math.max(0.002, nearestSolidDist * 0.28)
+        : 64;
+    const near = Math.min(closeNear + (farNear - closeNear) * blend, starSafeCeiling);
     // Hard depth-ratio cap keeps 24-bit Z-buffer crisp during star close-ups (eliminates shell Z-fighting).
-    // DistantStarField & nebulaDome render at skybox depth so background stars never clip when far tightens.
-    const maxSafeFar = Math.max(600, near * MAX_SAFE_DEPTH_RATIO);
+    const maxSafeFar = Math.max(520, near * MAX_SAFE_DEPTH_RATIO);
     const far = Math.min(desiredFar, maxSafeFar);
     return { near, far };
   }
 
   // 2. Solar System with scaled Neighborhood preview (outer Heliosphere zoom-out: 252..760 units)
   if (viewMode === 'solar' && !isWarping && showNbInSolar) {
-    // Smoothly expand far from inner Solar range (<=12,000) to 54,000 over 252..420 to prevent a single-frame depth-precision step
+    // Smoothly expand far from inner Solar range (<=12,000) to 46,000 over 252..520 to prevent depth-precision jumps
     const baseInnerFar = clamp(solarCamDistSun * 6 + STARFIELD_MIN_FAR, 4800, 12_000);
-    const farRamp = smoothstep(solarCamDistSun, 252, 420);
-    const far = baseInnerFar + farRamp * (54_000 - baseInnerFar);
+    const farRamp = smoothstep(solarCamDistSun, 252, 520);
+    const far = baseInnerFar + farRamp * (46_000 - baseInnerFar);
 
-    // Smooth near ramp from 6.0 (matching Tier 3 at dist=285) up to ~24.5 (matching 0.049 ly * 500 at 760)
+    // Continuous near ramp meeting inner solar smoothly at dist=252..285
     const outerRamp = smoothstep(solarCamDistSun, 252, 760);
-    const baseNear = 6.0 + outerRamp * 18.5;
+    const baseNear = 4.2 + outerRamp * 16.5;
     const precisionFloor = far / MAX_SAFE_DEPTH_RATIO;
-    const near = clamp(Math.max(baseNear, precisionFloor), 2.5, Math.min(34.0, safeNearCeiling));
+    const near = clamp(Math.max(baseNear, precisionFloor), 2.0, Math.min(28.0, safeNearCeiling));
     return { near, far };
   }
 
@@ -93,18 +96,24 @@ export function computeDynamicCameraFrustum(
   if (viewMode === 'solar') {
     const far = clamp(solarCamDistSun * 6 + STARFIELD_MIN_FAR, 4800, 12_000);
     if (hasCloseSelection) {
-      const near = clamp(focusDist * 0.025, 0.02, Math.min(2.5, safeNearCeiling));
+      const near = clamp(focusDist * 0.022, 0.008, Math.min(2.2, safeNearCeiling));
       return { near, far };
     }
-    // Smooth ramp as camera pulls back toward the Heliopause (avoids a sharp jump at dist = 285)
-    const outerBlend = smoothstep(solarCamDistSun, 140, 285);
-    const desiredNear = 0.12 + outerBlend * 5.88; // 0.12 -> 6.0 seamlessly meeting showNbInSolar
-    const near = clamp(desiredNear, 0.04, safeNearCeiling);
+    // Smooth ramp as camera pulls back toward the Heliopause (meeting showNbInSolar cleanly at 4.2)
+    const outerBlend = smoothstep(solarCamDistSun, 120, 260);
+    const desiredNear = 0.08 + outerBlend * 4.12;
+    const near = clamp(desiredNear, 0.03, safeNearCeiling);
     return { near, far };
   }
 
-  // 4. Extragalactic floating-origin tiers (localgroup, supercluster, universe — all centered at 0,0,0 within ~580 units)
-  if (viewMode === 'localgroup' || viewMode === 'supercluster' || viewMode === 'universe') {
+  // 4. Extragalactic floating-origin tiers (localgroup, virgo, supercluster, cosmicweb, universe)
+  if (
+    viewMode === 'localgroup' ||
+    viewMode === 'virgo' ||
+    viewMode === 'supercluster' ||
+    viewMode === 'cosmicweb' ||
+    viewMode === 'universe'
+  ) {
     const far = Math.max(4800, camDistOrigin + 3600);
     const baseNear = clamp(focusDist * 0.008, 0.25, 6.0);
     const precisionFloor = far / MAX_SAFE_DEPTH_RATIO;

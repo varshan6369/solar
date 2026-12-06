@@ -282,4 +282,14 @@ export const EXTRA_SOURCE_CREDITS = [
     detail: 'Live Near-Earth Objects (NeoWs), APOD, DSCOVR EPIC, and mission state vectors',
     license: 'Public Domain (NASA)',
   },
+  {
+    name: 'Cosmicflows-4 (Tully et al. 2023)',
+    detail: '3D Supergalactic distances & Local Volume groups (Virgo M87, Centaurus A, M81, M101, Ursa Major, Leo I/II, Canes Venatici)',
+    license: 'Public Scientific Catalog (ApJ 944, 94)',
+  },
+  {
+    name: 'IllustrisTNG & Millennium Simulation',
+    detail: 'Large-scale dark-matter filament morphology & WHIM/AGN thermal shock-heating color physics',
+    license: 'Public Visualization Reference',
+  },
 ] as const;

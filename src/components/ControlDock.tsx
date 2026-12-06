@@ -68,6 +68,8 @@ interface ControlDockProps {
   currentYear: number;
   selectedId: CelestialBodyId | null;
   showSolarFlares: boolean;
+  trueScalePlanets?: boolean;
+  onToggleTrueScalePlanets?: () => void;
   exposureMode: ExposureMode;
   showSpacetimeMatrix: boolean;
   matrixWarpStrength: number;
@@ -136,6 +138,8 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
   currentYear,
   selectedId,
   showSolarFlares,
+  trueScalePlanets,
+  onToggleTrueScalePlanets,
   exposureMode,
   showSpacetimeMatrix,
   matrixWarpStrength,
@@ -625,6 +629,23 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
                 {exposureMode === 'auto-hdr' ? 'Auto HDR' : '1/r² Physical'}
               </span>
             </button>
+
+            {onToggleTrueScalePlanets && viewMode === 'solar' && (
+              <button
+                type="button"
+                onClick={onToggleTrueScalePlanets}
+                aria-pressed={Boolean(trueScalePlanets)}
+                className="w-full flex items-center justify-between px-3 py-2 rounded-[10px] glass-control text-slate-200 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Globe2 className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                  <span>Planet Scale</span>
+                </span>
+                <span className={`font-mono text-[11px] ${trueScalePlanets ? 'text-sky-300' : 'text-slate-400'}`}>
+                  {trueScalePlanets ? 'True Ratio' : 'Readable'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

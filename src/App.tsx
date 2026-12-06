@@ -32,8 +32,13 @@ import { ObjectInspector } from './components/ObjectInspector';
 import { NeighborhoodDock } from './components/NeighborhoodDock';
 import { CosmicScaleBar, CosmicTourState } from './components/CosmicScaleBar';
 import { ExtragalacticInspector } from './components/ExtragalacticInspector';
+import { CosmicWebDock } from './components/CosmicWebDock';
 import { LiveFeedsDrawer } from './components/LiveFeedsDrawer';
 import { CosmicCheckpoint, ExtragalacticTier } from './astronomy/extragalacticCatalog';
+import {
+  CosmicWebSettings,
+  DEFAULT_COSMIC_WEB_SETTINGS,
+} from './astronomy/cosmicWebConfig';
 import { CosmicScaleSeekRequest } from './three/SolarSystemCanvas';
 
 const THEME_CYCLE: GraphicsTheme[] = ['vibrant', 'natural', 'spectral'];
@@ -43,7 +48,9 @@ const STAGE_LABELS: Record<ViewMode, { short: string; full: string }> = {
   neighborhood: { short: 'Neighborhood', full: 'STELLAR NEIGHBORHOOD' },
   milkyway: { short: 'Milky Way', full: 'MILKY WAY GALAXY' },
   localgroup: { short: 'Local Group', full: 'LOCAL GROUP · 10 MLY' },
+  virgo: { short: 'Virgo', full: 'VIRGO SUPERCLUSTER · 110 MLY' },
   supercluster: { short: 'Laniakea', full: 'LANIAKEA SUPERCLUSTER · 520 MLY' },
+  cosmicweb: { short: 'Cosmic Web', full: 'COSMIC WEB · 2.5 GLY' },
   universe: { short: 'Universe', full: 'OBSERVABLE UNIVERSE · 93 GLY' },
   pulsar: { short: 'Crab Pulsar', full: 'CRAB PULSAR · PSR B0531+21' },
   'neutron-star': { short: 'Neutron Star', full: 'NEUTRON STAR · SCORPIUS X-1' },
@@ -72,6 +79,9 @@ export default function App() {
   const [selectedStellarId, setSelectedStellarId] = useState<string | null>(null);
   const [selectedLocalBodyId, setSelectedLocalBodyId] = useState<string | null>(null);
   const [selectedExtragalacticId, setSelectedExtragalacticId] = useState<string | null>(null);
+  const [cosmicWebSettings, setCosmicWebSettings] = useState<CosmicWebSettings>(
+    DEFAULT_COSMIC_WEB_SETTINGS
+  );
   const [extragalacticFocusNonce, setExtragalacticFocusNonce] = useState<number>(0);
   const [cosmicScaleSeekRequest, setCosmicScaleSeekRequest] =
     useState<CosmicScaleSeekRequest | null>(null);
@@ -102,6 +112,7 @@ export default function App() {
   const [showVectors, setShowVectors] = useState<boolean>(false);
   const [showConstellations, setShowConstellations] = useState<boolean>(true);
   const [showSolarFlares, setShowSolarFlares] = useState<boolean>(true);
+  const [trueScalePlanets, setTrueScalePlanets] = useState<boolean>(false);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [showCredits, setShowCredits] = useState<boolean>(false);
   const [showLiveFeeds, setShowLiveFeeds] = useState<boolean>(false);
@@ -202,7 +213,13 @@ export default function App() {
       setNeighborhoodFlyNonce((n) => n + 1);
       return;
     }
-    if (viewMode === 'localgroup' || viewMode === 'supercluster' || viewMode === 'universe') {
+    if (
+      viewMode === 'localgroup' ||
+      viewMode === 'virgo' ||
+      viewMode === 'supercluster' ||
+      viewMode === 'cosmicweb' ||
+      viewMode === 'universe'
+    ) {
       setSelectedExtragalacticId(null);
       setOverviewNonce((n) => n + 1);
       return;
@@ -337,11 +354,15 @@ export default function App() {
   const handleEnterInnerExtragalacticTier = useCallback(() => {
     setSelectedExtragalacticId(null);
     if (viewMode === 'localgroup') {
-      setCosmicScaleSeekRequest((prev) => ({ u: 0.54, nonce: (prev?.nonce ?? 0) + 1 }));
+      setCosmicScaleSeekRequest((prev) => ({ u: 0.36, nonce: (prev?.nonce ?? 0) + 1 }));
+    } else if (viewMode === 'virgo') {
+      setCosmicScaleSeekRequest((prev) => ({ u: 0.50, nonce: (prev?.nonce ?? 0) + 1 }));
     } else if (viewMode === 'supercluster') {
-      setCosmicScaleSeekRequest((prev) => ({ u: 0.70, nonce: (prev?.nonce ?? 0) + 1 }));
+      setCosmicScaleSeekRequest((prev) => ({ u: 0.62, nonce: (prev?.nonce ?? 0) + 1 }));
+    } else if (viewMode === 'cosmicweb') {
+      setCosmicScaleSeekRequest((prev) => ({ u: 0.74, nonce: (prev?.nonce ?? 0) + 1 }));
     } else if (viewMode === 'universe') {
-      setCosmicScaleSeekRequest((prev) => ({ u: 0.85, nonce: (prev?.nonce ?? 0) + 1 }));
+      setCosmicScaleSeekRequest((prev) => ({ u: 0.87, nonce: (prev?.nonce ?? 0) + 1 }));
     }
   }, [viewMode]);
 
@@ -552,6 +573,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
@@ -622,7 +644,11 @@ export default function App() {
   const toInfo = STAGE_LABELS[warpStatus.toStage] ?? STAGE_LABELS.ton618;
   const isNeighborhood = viewMode === 'neighborhood';
   const isExtragalactic =
-    viewMode === 'localgroup' || viewMode === 'supercluster' || viewMode === 'universe';
+    viewMode === 'localgroup' ||
+    viewMode === 'virgo' ||
+    viewMode === 'supercluster' ||
+    viewMode === 'cosmicweb' ||
+    viewMode === 'universe';
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-black">
@@ -639,10 +665,12 @@ export default function App() {
         extragalacticFocusNonce={extragalacticFocusNonce}
         cosmicScaleSeekRequest={cosmicScaleSeekRequest}
         cosmicTour={cosmicTour}
+        cosmicWebSettings={cosmicWebSettings}
         neighborhoodControls={neighborhoodControls}
         neighborhoodFlyNonce={neighborhoodFlyNonce}
         neighborhoodWaypoint={neighborhoodWaypoint}
         exportPngNonce={exportPngNonce}
+        trueScalePlanets={trueScalePlanets}
         isPlaying={isPlaying}
         speedDaysPerSec={speedDaysPerSec}
         showOrbits={showOrbits}
@@ -808,6 +836,25 @@ export default function App() {
         />
       )}
 
+      {(viewMode === 'virgo' ||
+        viewMode === 'supercluster' ||
+        viewMode === 'cosmicweb' ||
+        viewMode === 'universe') && (
+        <CosmicWebDock
+          settings={cosmicWebSettings}
+          tierLabel={
+            viewMode === 'universe'
+              ? 'Observable Universe · 93 Gly'
+              : viewMode === 'cosmicweb'
+                ? 'Cosmic Web · 2.5 Gly'
+                : viewMode === 'virgo'
+                  ? 'Virgo Supercluster · 110 Mly'
+                  : 'Laniakea Supercluster · 520 Mly'
+          }
+          onChange={setCosmicWebSettings}
+        />
+      )}
+
       {!isNeighborhood && !isExtragalactic && (
         <ControlDock
           viewMode={viewMode}
@@ -819,6 +866,8 @@ export default function App() {
           currentYear={snapshot.utcDate.getUTCFullYear()}
           selectedId={selectedId}
           showSolarFlares={showSolarFlares}
+          trueScalePlanets={trueScalePlanets}
+          onToggleTrueScalePlanets={() => setTrueScalePlanets((v) => !v)}
           exposureMode={exposureMode}
           showSpacetimeMatrix={showSpacetimeMatrix}
           matrixWarpStrength={matrixWarpStrength}

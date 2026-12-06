@@ -1938,7 +1938,7 @@ export function buildStellarNeighborhoodAssemblies(
         diskMat.uniforms.uOpacity.value = clusterGain;
         debrisMat.opacity = 0.72 * clusterGain;
         diskMesh.visible = clusterGain > 0.02;
-        debrisPts.visible = clusterGain > 0.02;
+        debrisPts.visible = false;
 
         const dynR = getDynamicRadius(controls, isSelected, rawDt);
         primaryMesh.scale.set(dynR, dynR * vegaOblateRatio, dynR);
@@ -2179,17 +2179,7 @@ export function buildStellarNeighborhoodAssemblies(
         glow.sprite.scale.setScalar(baseVisualRadius * (4.8 + pulse * 0.22) * farGlowBoost * controls.starSize);
         glow.mat.opacity = THREE.MathUtils.clamp((0.55 - dimming * 0.18) * controls.starGain, 0.16, 0.88);
 
-        plumeMat.opacity = 0.34 + dimming * 0.32;
-        plumePts.scale.setScalar(controls.starSize);
-        const plumeStep = rawDt * (0.65 + dimming * 0.9);
-        for (let i = 0; i < plumeCount; i++) {
-          plumeProgress[i] = (plumeProgress[i] + plumeSpeed[i] * plumeStep) % 1;
-          const r = baseVisualRadius * (1.06 + plumeProgress[i] * 1.1);
-          plumePos[i * 3] = plumeDir[i * 3] * r;
-          plumePos[i * 3 + 1] = plumeDir[i * 3 + 1] * r;
-          plumePos[i * 3 + 2] = plumeDir[i * 3 + 2] * r;
-        }
-        plumePosAttr.needsUpdate = true;
+        plumePts.visible = false;
 
         const dynR = getDynamicRadius(controls, isSelected, rawDt);
         primaryMesh.scale.setScalar(dynR);
@@ -2275,8 +2265,8 @@ export function buildStellarNeighborhoodAssemblies(
         );
         primaryGroup.rotation.y += rawDt * 0.32;
 
-        streamPts.visible = clusterGain > 0.02;
-        streamMat.opacity = 0.78 * clusterGain;
+        streamPts.visible = false;
+        streamMat.opacity = 0;
         if (streamPts.visible) {
           // Differential Keplerian shear (inner debris orbits faster than outer stream)
           const shearRate = rawDt * (0.28 + controls.timeScale * 0.32);

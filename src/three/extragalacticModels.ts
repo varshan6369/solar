@@ -6,11 +6,37 @@ import {
   UNIVERSE_CMB_RADIUS_UNITS,
 } from '../astronomy/extragalacticCatalog';
 import { GLSL_SIMPLEX_NOISE_3D } from './glslNoise';
+import {
+  CLUSTER_SWARM_CONFIG,
+  CosmicWebSettings,
+  DEFAULT_COSMIC_WEB_SETTINGS,
+  detectAutoGpuTier,
+  getScaledCosmicWebBudget,
+  GPU_QUALITY_MULTIPLIERS,
+  GpuQualityTier,
+  SUPERCLUSTER_FILAMENT_LINKS,
+  UNIVERSE_WEB_CMB_CLAMP_RATIO,
+  VIRGO_FILAMENT_LINKS,
+  VIRGO_THERMAL_HUBS,
+} from '../astronomy/cosmicWebConfig';
+import {
+  ClusterSwarmDescriptor,
+  createCosmicWebFlythroughLayer,
+  createGalaxyClusterSwarm,
+  createLocalGroupDeepFieldBackdrop,
+  createLocalGroupTidalStreams,
+  createSuperclusterFilamentWeb,
+  createUniverseCosmicWeb,
+  createVoidBoundaryWisps,
+  UpdatableWebLayer,
+} from './cosmicWebShaders';
 
 export interface ExtragalacticStageHandles {
   root: THREE.Group;
   localGroupRoot: THREE.Group;
+  virgoRoot: THREE.Group;
   superclusterRoot: THREE.Group;
+  cosmicWebRoot: THREE.Group;
   universeRoot: THREE.Group;
   interactablesByTier: Record<ExtragalacticTier, THREE.Object3D[]>;
   getEntryWorldPos: (id: string, out: THREE.Vector3) => boolean;
@@ -21,18 +47,14 @@ export interface ExtragalacticStageHandles {
     activeTier: ExtragalacticTier | null,
     selectedId: string | null,
     hoveredId: string | null,
-    showRings: boolean
+    showRings: boolean,
+    pixelRatio?: number,
+    webSettings?: CosmicWebSettings,
+    reducedMotion?: boolean
   ) => void;
   dispose: () => void;
 }
 
-function seededRand(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
 
 function createDistanceRing(
   radius: number,
@@ -173,55 +195,6 @@ function createSpiralGalaxyDiskTexture(
   return tex;
 }
 
-/**
- * Creates a smooth physical Sérsic / de Vaucouleurs surface-brightness 3D ellipsoidal shader
- * for galactic bulges, dwarf elliptical/spheroidal galaxies, and galaxy cluster BCG cores.
- */
-function createSersicEllipsoidMaterial(
-  coreHex: string,
-  outerHex: string,
-  power: number,
-  opacity: number
-): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uCore: { value: new THREE.Color(coreHex) },
-      uOuter: { value: new THREE.Color(outerHex) },
-      uPower: { value: power },
-      uOpacity: { value: opacity },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vNormalDir;
-      varying vec3 vViewDir;
-      void main() {
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vNormalDir = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mvPos.xyz);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uCore;
-      uniform vec3 uOuter;
-      uniform float uPower;
-      uniform float uOpacity;
-      varying vec3 vNormalDir;
-      varying vec3 vViewDir;
-      void main() {
-        float ndv = clamp(abs(dot(normalize(vNormalDir), normalize(vViewDir))), 0.0, 1.0);
-        float profile = pow(ndv, uPower);
-        vec3 col = mix(uOuter, uCore, pow(ndv, 1.4));
-        float alpha = profile * uOpacity;
-        if (alpha < 0.005) discard;
-        gl_FragColor = vec4(col * (0.75 + 0.55 * profile), alpha);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.FrontSide,
-  });
-}
 
 /**
  * Creates a Planck-inspired Cosmic Microwave Background (CMB) spherical shell shader
@@ -310,7 +283,19 @@ function createSelectionReticle(radius: number, colorHex: string): {
  * and Observable Universe) using structured 3D geometric models and instanced galaxy
  * assemblies with zero random background star particles or synthetic fog clouds.
  */
-export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageHandles {
+export function createExtragalacticStage(
+  isMobile: boolean,
+  gpuTier?: GpuQualityTier
+): ExtragalacticStageHandles {
+  const resolvedTier = gpuTier ?? detectAutoGpuTier(isMobile);
+  const budget = getScaledCosmicWebBudget(isMobile, resolvedTier);
+  const swarmMult = isMobile
+    ? resolvedTier === 'low'
+      ? 0.42
+      : 0.58
+    : GPU_QUALITY_MULTIPLIERS[resolvedTier];
+  const scaleSwarm = (n: number) => Math.max(48, Math.round(n * swarmMult));
+
   const root = new THREE.Group();
   root.name = 'extragalactic-stage-root';
   root.visible = false;
@@ -320,10 +305,20 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
   localGroupRoot.visible = false;
   root.add(localGroupRoot);
 
+  const virgoRoot = new THREE.Group();
+  virgoRoot.name = 'tier-virgo';
+  virgoRoot.visible = false;
+  root.add(virgoRoot);
+
   const superclusterRoot = new THREE.Group();
   superclusterRoot.name = 'tier-supercluster';
   superclusterRoot.visible = false;
   root.add(superclusterRoot);
+
+  const cosmicWebRoot = new THREE.Group();
+  cosmicWebRoot.name = 'tier-cosmicweb';
+  cosmicWebRoot.visible = false;
+  root.add(cosmicWebRoot);
 
   const universeRoot = new THREE.Group();
   universeRoot.name = 'tier-universe';
@@ -333,7 +328,9 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
   const disposables: Array<{ dispose: () => void }> = [];
   const interactablesByTier: Record<ExtragalacticTier, THREE.Object3D[]> = {
     localgroup: [],
+    virgo: [],
     supercluster: [],
+    cosmicweb: [],
     universe: [],
   };
   const nodeById: Record<string, THREE.Object3D> = {};
@@ -341,16 +338,14 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
   const rotatingDisks: Array<{ obj: THREE.Object3D; speed: number }> = [];
   const scaleRingsGroups: THREE.Group[] = [];
 
-  // Shared unit geometries for clean instancing & multi-part models
-  const unitSphereGeo = new THREE.SphereGeometry(1, 24, 18);
-  const lowSphereGeo = new THREE.SphereGeometry(1, 10, 8);
+  // Invisible raycast-only hit sphere (zero visible sphere blobs anywhere in extragalactic tiers)
   const hitSphereGeo = new THREE.SphereGeometry(1, 12, 10);
   const hitMat = new THREE.MeshBasicMaterial({
     transparent: true,
     opacity: 0,
     depthWrite: false,
   });
-  disposables.push(unitSphereGeo, lowSphereGeo, hitSphereGeo, hitMat);
+  disposables.push(hitSphereGeo, hitMat);
 
   const registerInteractiveNode = (
     entry: ExtragalacticEntry,
@@ -419,8 +414,33 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
     disposables.push(geo, mat);
   }
 
+  // Magellanic Stream HI gas/star ribbon + M31 <-> MW mutual infall tidal bridge
+  const lmcEntry = EXTRAGALACTIC_CATALOG.find((e) => e.id === 'lg-lmc');
+  const smcEntry = EXTRAGALACTIC_CATALOG.find((e) => e.id === 'lg-smc');
+  const lgStreamsLayer =
+    mwEntry && m31Entry && lmcEntry && smcEntry
+      ? createLocalGroupTidalStreams(
+          new THREE.Vector3(mwEntry.pos.x, mwEntry.pos.y, mwEntry.pos.z),
+          new THREE.Vector3(m31Entry.pos.x, m31Entry.pos.y, m31Entry.pos.z),
+          new THREE.Vector3(lmcEntry.pos.x, lmcEntry.pos.y, lmcEntry.pos.z),
+          new THREE.Vector3(smcEntry.pos.x, smcEntry.pos.y, smcEntry.pos.z),
+          isMobile
+        )
+      : null;
+  if (lgStreamsLayer) {
+    localGroupRoot.add(lgStreamsLayer.group);
+    disposables.push({ dispose: () => lgStreamsLayer.dispose() });
+  }
+
+  // Hubble Ultra Deep Field-style distant galaxy background so Local Group feels grounded & realistic
+  const lgDeepField = createLocalGroupDeepFieldBackdrop(isMobile);
+  localGroupRoot.add(lgDeepField.group);
+  disposables.push({ dispose: () => lgDeepField.dispose() });
+
+  const lgSwarmDescs: ClusterSwarmDescriptor[] = [];
   for (const entry of EXTRAGALACTIC_CATALOG.filter((e) => e.tier === 'localgroup')) {
     const g = new THREE.Group();
+    const cPos = new THREE.Vector3(entry.pos.x, entry.pos.y, entry.pos.z);
     if (entry.kind === 'spiral') {
       const tiltGroup = new THREE.Group();
       if (entry.tilt) tiltGroup.rotation.set(entry.tilt[0], entry.tilt[1], entry.tilt[2]);
@@ -430,7 +450,7 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
       const isM33 = entry.id === 'lg-triangulum';
       const isMW = entry.id === 'lg-milky-way';
 
-      // 1. Primary logarithmic spiral galactic disk (high-res procedural texture, zero noise dots)
+      // 1. Primary logarithmic spiral galactic disk (high-res procedural texture)
       const diskTex = createSpiralGalaxyDiskTexture(
         isM33 ? 2 : isM31 ? 2 : 4,
         isM31 ? '#fde68a' : '#fff7ed',
@@ -453,47 +473,24 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
       disposables.push(diskTex, diskGeo, diskMat);
       rotatingDisks.push({ obj: diskMesh, speed: isM31 ? 0.035 : isM33 ? 0.06 : 0.048 });
 
-      // 2. Subtle vertical stellar thick-disk silhouette (gives true 3D thickness when viewed edge-on)
-      const thickMat = createSersicEllipsoidMaterial(
-        isM31 ? '#fef3c7' : '#e0f2fe',
-        entry.accentHex,
-        2.8,
-        0.2
-      );
-      const thickDisk = new THREE.Mesh(unitSphereGeo, thickMat);
-      thickDisk.scale.set(entry.visualRadius * 0.86, entry.visualRadius * 0.065, entry.visualRadius * 0.86);
-      tiltGroup.add(thickDisk);
-      disposables.push(thickMat);
+      // 2. 3D particle bulge, stellar thick-disk & globular-cluster halo (zero sphere blobs!)
+      lgSwarmDescs.push({
+        center: cPos,
+        radius: entry.visualRadius * 0.62,
+        count: scaleSwarm(CLUSTER_SWARM_CONFIG.particlesPerCluster.localgroupSpiralHalo),
+        coreColorHex: '#fff8dc',
+        outerColorHex: isM31 ? '#f59e0b' : entry.accentHex,
+        flattenY: 0.24,
+        swirlSpeed: isM31 ? 0.08 : 0.11,
+        tiltEuler: entry.tilt ? [entry.tilt[0], entry.tilt[1], entry.tilt[2]] : undefined,
+      });
 
-      // 3. 3D Oblate Spheroidal Galactic Bulge (Population II warm K/M-giant core)
-      const bulgeMat = createSersicEllipsoidMaterial(
-        '#fffbeb',
-        isM31 ? '#f59e0b' : '#fdba74',
-        2.35,
-        0.56
-      );
-      const bulge = new THREE.Mesh(unitSphereGeo, bulgeMat);
-      const bulgeR = entry.visualRadius * (isM31 ? 0.22 : isM33 ? 0.14 : 0.2);
-      bulge.scale.set(bulgeR, bulgeR * 0.52, bulgeR);
-      tiltGroup.add(bulge);
-      disposables.push(bulgeMat);
-
-      // 4. Central Galactic Bar (SBbc Milky Way & inner triaxial bar in M31)
-      if (isMW || isM31) {
-        const barMat = createSersicEllipsoidMaterial('#fffbeb', '#fcd34d', 2.4, 0.52);
-        const bar = new THREE.Mesh(unitSphereGeo, barMat);
-        bar.scale.set(entry.visualRadius * 0.42, entry.visualRadius * 0.08, entry.visualRadius * 0.11);
-        bar.rotation.y = isMW ? 0.48 : 0.22;
-        tiltGroup.add(bar);
-        disposables.push(barMat);
-      }
-
-      // 5. Crisp equatorial optical radius ring (D25 isophote)
-      const isoRing = createDistanceRing(entry.visualRadius * 1.02, new THREE.Color(entry.accentHex).getHex(), 0.22, 64);
+      // 3. Crisp equatorial optical radius ring (D25 isophote)
+      const isoRing = createDistanceRing(entry.visualRadius * 1.02, new THREE.Color(entry.accentHex).getHex(), 0.2, 64);
       tiltGroup.add(isoRing);
       disposables.push(isoRing.geometry, isoRing.material as THREE.Material);
     } else {
-      // Dwarf elliptical (dE/dSph) & barred irregular (Irr) 3D ellipsoidal models
+      // Dwarf elliptical (dE/dSph) & barred irregular (Irr) animated particle swarms
       const isIrregular =
         entry.id === 'lg-lmc' ||
         entry.id === 'lg-smc' ||
@@ -502,42 +499,29 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
       const isWarmElliptical =
         entry.id === 'lg-m32' || entry.id === 'lg-m110' || entry.id === 'lg-ngc147' || entry.id === 'lg-ngc185';
 
-      const outerMat = createSersicEllipsoidMaterial(
-        isWarmElliptical ? '#fef3c7' : '#e0f2fe',
-        entry.accentHex,
-        isWarmElliptical ? 1.85 : 2.35,
-        isIrregular ? 0.68 : 0.78
-      );
-      const body = new THREE.Mesh(unitSphereGeo, outerMat);
-      const r = entry.visualRadius;
-      if (isIrregular) {
-        body.scale.set(r * 1.15, r * 0.34, r * 0.68);
-        body.rotation.set(0.32, (entry.id.length * 0.9) % Math.PI, -0.24);
-      } else {
-        body.scale.set(r * 0.95, r * 0.62, r * 0.78);
-      }
-      g.add(body);
-      disposables.push(outerMat);
-
-      // Dense luminous inner core / star-forming bar
-      const coreMat = createSersicEllipsoidMaterial(
-        '#ffffff',
-        isWarmElliptical ? '#fcd34d' : '#7dd3fc',
-        2.0,
-        0.85
-      );
-      const core = new THREE.Mesh(unitSphereGeo, coreMat);
-      if (isIrregular) {
-        core.scale.set(r * 0.58, r * 0.16, r * 0.22);
-        core.rotation.copy(body.rotation);
-      } else {
-        core.scale.setScalar(r * 0.38);
-      }
-      g.add(core);
-      disposables.push(coreMat);
+      lgSwarmDescs.push({
+        center: cPos,
+        radius: entry.visualRadius * 0.85,
+        count: scaleSwarm(CLUSTER_SWARM_CONFIG.particlesPerCluster.localgroupDwarf),
+        coreColorHex: isWarmElliptical ? '#fef3c7' : '#e0f2fe',
+        outerColorHex: entry.accentHex,
+        flattenY: isIrregular ? 0.36 : 0.68,
+        swirlSpeed: isIrregular ? 0.13 : 0.09,
+        isIrregular,
+        tiltEuler: isIrregular ? [0.32, (entry.id.length * 0.9) % Math.PI, -0.24] : undefined,
+      });
     }
     registerInteractiveNode(entry, localGroupRoot, g);
   }
+  const lgSwarmLayer = createGalaxyClusterSwarm(
+    lgSwarmDescs,
+    'localgroup-galaxy-swarms',
+    190.0,
+    isMobile ? 16.0 : 22.0,
+    0x10ca1501
+  );
+  localGroupRoot.add(lgSwarmLayer.group);
+  disposables.push({ dispose: () => lgSwarmLayer.dispose() });
 
   // =========================================================================
   // TIER 6: VIRGO & LANIAKEA SUPERCLUSTER (1 unit = 2.0 Mly)
@@ -558,138 +542,56 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
   superclusterRoot.add(scRings);
   scaleRingsGroups.push(scRings);
 
-  // Tully et al. (2014) Laniakea gravitational flow streamlines (3D tubes converging on Great Attractor & Shapley)
-  const ga = EXTRAGALACTIC_CATALOG.find((e) => e.id === 'sc-great-attractor');
-  const shapley = EXTRAGALACTIC_CATALOG.find((e) => e.id === 'sc-shapley');
+  // Organic particle-sampled Virgo & Laniakea galaxy filaments + IllustrisTNG thermal ICM hubs
+  // Driven declaratively by SUPERCLUSTER_FILAMENT_LINKS in src/astronomy/cosmicWebConfig.ts
   const scEntries = EXTRAGALACTIC_CATALOG.filter((e) => e.tier === 'supercluster');
-  if (ga) {
-    const gaPos = new THREE.Vector3(ga.pos.x, ga.pos.y, ga.pos.z);
-    const tubeMat = new THREE.MeshBasicMaterial({
-      color: 0xf59e0b,
-      transparent: true,
-      opacity: 0.19,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const lineMat = new THREE.LineBasicMaterial({
-      color: 0xfbbf24,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-    });
-    disposables.push(tubeMat, lineMat);
-
-    for (const src of scEntries) {
-      if (src.id === 'sc-great-attractor' || src.id === 'sc-shapley' || src.id === 'sc-perseus-pisces') {
-        continue;
-      }
-      const p0 = new THREE.Vector3(src.pos.x, src.pos.y, src.pos.z);
-      const mid = p0.clone().lerp(gaPos, 0.5);
-      mid.y += (src.pos.x > 0 ? 1 : -1) * 7.5;
-      const curve = new THREE.QuadraticBezierCurve3(p0, mid, gaPos);
-      const tGeo = new THREE.TubeGeometry(curve, 28, 0.42, 6, false);
-      superclusterRoot.add(new THREE.Mesh(tGeo, tubeMat));
-      const lGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(36));
-      superclusterRoot.add(new THREE.Line(lGeo, lineMat));
-      disposables.push(tGeo, lGeo);
-    }
-
-    if (shapley) {
-      const shPos = new THREE.Vector3(shapley.pos.x, shapley.pos.y, shapley.pos.z);
-      const mid = gaPos.clone().lerp(shPos, 0.5).add(new THREE.Vector3(0, 12, -8));
-      const bridgeCurve = new THREE.QuadraticBezierCurve3(gaPos, mid, shPos);
-      const bTubeGeo = new THREE.TubeGeometry(bridgeCurve, 32, 0.72, 6, false);
-      const bTubeMat = new THREE.MeshBasicMaterial({
-        color: 0xfb923c,
-        transparent: true,
-        opacity: 0.24,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-      superclusterRoot.add(new THREE.Mesh(bTubeGeo, bTubeMat));
-      disposables.push(bTubeGeo, bTubeMat);
-    }
+  const scPosById = new Map<string, THREE.Vector3>();
+  for (const e of scEntries) {
+    scPosById.set(e.id, new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z));
   }
+  const scWebLayer = createSuperclusterFilamentWeb(
+    scPosById,
+    SUPERCLUSTER_FILAMENT_LINKS,
+    isMobile,
+    undefined,
+    budget.superclusterFilamentParticles
+  );
+  superclusterRoot.add(scWebLayer.group);
+  disposables.push({ dispose: () => scWebLayer.dispose() });
 
-  // Instanced miniature elliptical/lenticular galaxy disks strictly inside real cluster halos
-  {
-    const rng = seededRand(20140903);
-    const perCluster = isMobile ? 28 : 54;
-    const totalMembers = scEntries.length * perCluster;
-    const memberMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const inst = new THREE.InstancedMesh(lowSphereGeo, memberMat, totalMembers);
-    const dummy = new THREE.Object3D();
-    const tmpCol = new THREE.Color();
-    const warmTint = new THREE.Color('#fde68a');
-    let cursor = 0;
-
-    for (const entry of scEntries) {
-      const baseCol = new THREE.Color(entry.accentHex);
-      const haloR = entry.visualRadius * 1.85;
-      for (let k = 0; k < perCluster; k++) {
-        // NFW-like radial concentration toward cluster center
-        const u = Math.pow(rng(), 1.65);
-        const r = entry.visualRadius * 0.22 + u * haloR;
-        const theta = rng() * Math.PI * 2;
-        const phi = Math.acos(2 * rng() - 1);
-        dummy.position.set(
-          entry.pos.x + r * Math.sin(phi) * Math.cos(theta),
-          entry.pos.y + r * Math.cos(phi) * 0.62,
-          entry.pos.z + r * Math.sin(phi) * Math.sin(theta)
-        );
-        dummy.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
-        const s = (0.35 + (1 - u) * 0.65) * (0.55 + rng() * 0.55);
-        // Realistic flattened galaxy disk/ellipsoid geometry
-        dummy.scale.set(s * 1.4, s * 0.38, s * 1.1);
-        dummy.updateMatrix();
-        inst.setMatrixAt(cursor, dummy.matrix);
-
-        tmpCol.copy(baseCol).lerp(warmTint, (1 - u) * 0.55);
-        inst.setColorAt(cursor, tmpCol);
-        cursor++;
-      }
-    }
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.computeBoundingSphere();
-    superclusterRoot.add(inst);
-    disposables.push(memberMat);
-  }
-
+  // GPU-animated swirling micro-galaxy cluster swarms (ZERO solid sphere blobs!)
+  const scSwarmDescs: ClusterSwarmDescriptor[] = [];
   for (const entry of scEntries) {
     const g = new THREE.Group();
-    const isHome = entry.id === 'sc-localgroup';
+    const isHome = entry.id === 'sc-local-group';
+    const isMajor =
+      entry.id === 'sc-virgo' ||
+      entry.id === 'sc-great-attractor' ||
+      entry.id === 'sc-shapley' ||
+      entry.id === 'sc-coma' ||
+      entry.id === 'sc-centaurus' ||
+      entry.id === 'sc-perseus-pisces';
 
-    // 1. Intracluster Medium (ICM) dark-matter/X-ray gravitational potential halo shell
-    const haloMat = createSersicEllipsoidMaterial(
-      isHome ? '#7dd3fc' : '#fef3c7',
-      entry.accentHex,
-      2.4,
-      isHome ? 0.55 : 0.44
-    );
-    const halo = new THREE.Mesh(unitSphereGeo, haloMat);
-    halo.scale.set(entry.visualRadius * 1.35, entry.visualRadius * 0.92, entry.visualRadius * 1.25);
-    g.add(halo);
-    disposables.push(haloMat);
+    scSwarmDescs.push({
+      center: new THREE.Vector3(entry.pos.x, entry.pos.y, entry.pos.z),
+      radius: entry.visualRadius * (isMajor ? 1.42 : 1.18),
+      count: scaleSwarm(
+        isMajor
+          ? CLUSTER_SWARM_CONFIG.particlesPerCluster.superclusterMajor
+          : CLUSTER_SWARM_CONFIG.particlesPerCluster.superclusterMinor
+      ),
+      coreColorHex: isHome ? '#bae6fd' : '#fff7d6',
+      outerColorHex: entry.accentHex,
+      flattenY: isHome ? 0.52 : 0.66,
+      swirlSpeed: isMajor ? 0.14 : 0.18,
+      hasJet: entry.id === 'sc-virgo' || entry.id === 'sc-centaurus-a',
+    });
 
-    // 2. Central Brightest Cluster Galaxy (BCG) cD elliptical core
-    const bcgMat = createSersicEllipsoidMaterial('#ffffff', entry.accentHex, 1.8, 0.96);
-    const bcg = new THREE.Mesh(unitSphereGeo, bcgMat);
-    bcg.scale.set(entry.visualRadius * 0.48, entry.visualRadius * 0.34, entry.visualRadius * 0.42);
-    g.add(bcg);
-    disposables.push(bcgMat);
-
-    // 3. Virial radius equatorial ring
+    // Subtle virial radius equatorial indicator ring (toggled with scale rings)
     const vRing = createDistanceRing(
       entry.visualRadius * 1.35,
       new THREE.Color(entry.accentHex).getHex(),
-      isHome ? 0.42 : 0.2,
+      isHome ? 0.48 : 0.16,
       48
     );
     g.add(vRing);
@@ -697,6 +599,15 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
 
     registerInteractiveNode(entry, superclusterRoot, g);
   }
+  const scSwarmLayer = createGalaxyClusterSwarm(
+    scSwarmDescs,
+    'supercluster-galaxy-swarms',
+    245.0,
+    isMobile ? 18.0 : 26.0,
+    0x20140903
+  );
+  superclusterRoot.add(scSwarmLayer.group);
+  disposables.push({ dispose: () => scSwarmLayer.dispose() });
 
   // =========================================================================
   // TIER 7: OBSERVABLE UNIVERSE & COSMIC WEB (1 unit = 0.12 Gly, R_CMB = 387.5)
@@ -717,107 +628,25 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
   universeRoot.add(uniRings);
   scaleRingsGroups.push(uniRings);
 
-  // Deterministic 3D filamentary Cosmic Web graph (supercluster nodes + connecting ridges)
-  {
-    const rng = seededRand(93000001);
-    const maxWebR = UNIVERSE_CMB_RADIUS_UNITS * 0.91;
-    const nodeCount = isMobile ? 160 : 280;
-    const bootes = EXTRAGALACTIC_CATALOG.find((e) => e.id === 'uni-bootes-void');
-    const bootesPos = bootes ? new THREE.Vector3(bootes.pos.x, bootes.pos.y, bootes.pos.z) : null;
-    const bootesClearR = bootes ? bootes.visualRadius * 1.15 : 0;
-
-    const nodes: THREE.Vector3[] = [];
-    let guard = 0;
-    while (nodes.length < nodeCount && guard < nodeCount * 8) {
-      guard++;
-      const r = maxWebR * Math.cbrt(rng());
-      const theta = rng() * Math.PI * 2;
-      const phi = Math.acos(2 * rng() - 1);
-      const p = new THREE.Vector3(
-        r * Math.sin(phi) * Math.cos(theta),
-        r * Math.cos(phi),
-        r * Math.sin(phi) * Math.sin(theta)
-      );
-      // Respect the Boötes Void under-density
-      if (bootesPos && p.distanceTo(bootesPos) < bootesClearR) continue;
-      nodes.push(p);
-    }
-
-    // Connect nearby supercluster nodes into clean cosmic-web filaments (nearest 3 neighbors within threshold)
-    const maxEdgeLen = isMobile ? 102 : 84;
-    const edgeVerts: number[] = [];
-    const edgeCols: number[] = [];
-    const cNode = new THREE.Color('#93c5fd');
-    const cWarm = new THREE.Color('#fde68a');
-    const seen = new Set<number>();
-
-    for (let i = 0; i < nodes.length; i++) {
-      const a = nodes[i];
-      const neighbors: Array<{ j: number; d: number }> = [];
-      for (let j = 0; j < nodes.length; j++) {
-        if (i === j) continue;
-        const d = a.distanceTo(nodes[j]);
-        if (d < maxEdgeLen) neighbors.push({ j, d });
-      }
-      neighbors.sort((u, v) => u.d - v.d);
-      const keep = Math.min(3, neighbors.length);
-      for (let k = 0; k < keep; k++) {
-        const j = neighbors[k].j;
-        const key = i < j ? i * 10000 + j : j * 10000 + i;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const b = nodes[j];
-        edgeVerts.push(a.x, a.y, a.z, b.x, b.y, b.z);
-        const fade = 1.0 - neighbors[k].d / maxEdgeLen;
-        const col = (i + j) % 3 === 0 ? cWarm : cNode;
-        const lum = 0.25 + 0.55 * fade;
-        edgeCols.push(
-          col.r * lum, col.g * lum, col.b * lum,
-          col.r * lum, col.g * lum, col.b * lum
-        );
-      }
-    }
-
-    const edgeGeo = new THREE.BufferGeometry();
-    edgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgeVerts, 3));
-    edgeGeo.setAttribute('color', new THREE.Float32BufferAttribute(edgeCols, 3));
-    const edgeMat = new THREE.LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    universeRoot.add(new THREE.LineSegments(edgeGeo, edgeMat));
-    disposables.push(edgeGeo, edgeMat);
-
-    // Instanced 3D supercluster knots located strictly at filament vertices
-    const knotMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.88,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const knotInst = new THREE.InstancedMesh(lowSphereGeo, knotMat, nodes.length);
-    const dummy = new THREE.Object3D();
-    const tmpCol = new THREE.Color();
-    for (let i = 0; i < nodes.length; i++) {
-      dummy.position.copy(nodes[i]);
-      const s = 0.42 + rng() * 0.68;
-      dummy.scale.set(s * 1.2, s * 0.85, s);
-      dummy.rotation.set(rng() * Math.PI, rng() * Math.PI, 0);
-      dummy.updateMatrix();
-      knotInst.setMatrixAt(i, dummy.matrix);
-      tmpCol.set(i % 4 === 0 ? '#fde68a' : i % 3 === 0 ? '#c4b5fd' : '#bae6fd');
-      knotInst.setColorAt(i, tmpCol);
-    }
-    knotInst.instanceMatrix.needsUpdate = true;
-    if (knotInst.instanceColor) knotInst.instanceColor.needsUpdate = true;
-    knotInst.computeBoundingSphere();
-    universeRoot.add(knotInst);
-    disposables.push(knotMat);
-  }
+  // Void-sculpted 3D Voronoi/Delaunay Cosmic Web (Millennium + IllustrisTNG GPU shader modes)
+  // Strictly hard-clamped inside UNIVERSE_CMB_RADIUS_UNITS * UNIVERSE_WEB_CMB_CLAMP_RATIO
+  const bootesEntry = EXTRAGALACTIC_CATALOG.find((e) => e.id === 'uni-bootes-void');
+  const uniLandmarks = EXTRAGALACTIC_CATALOG.filter(
+    (e) => e.tier === 'universe' && e.kind !== 'void' && e.kind !== 'horizon'
+  ).map((e) => ({
+    pos: new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z),
+    massWeight: e.id === 'uni-hercules-wall' ? 2.1 : e.id === 'uni-sloan-wall' ? 1.9 : 1.65,
+  }));
+  const uniWebLayer = createUniverseCosmicWeb(
+    UNIVERSE_CMB_RADIUS_UNITS,
+    uniLandmarks,
+    bootesEntry ? new THREE.Vector3(bootesEntry.pos.x, bootesEntry.pos.y, bootesEntry.pos.z) : null,
+    bootesEntry ? bootesEntry.visualRadius : 0,
+    isMobile,
+    resolvedTier
+  );
+  universeRoot.add(uniWebLayer.group);
+  disposables.push({ dispose: () => uniWebLayer.dispose() });
 
   // Cosmic Microwave Background (CMB) 93 Gly spherical horizon shell
   const cmbGeo = new THREE.SphereGeometry(UNIVERSE_CMB_RADIUS_UNITS, 48, 36);
@@ -828,32 +657,23 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
   universeRoot.add(cmbMesh);
   disposables.push(cmbGeo, cmbMat);
 
+  const uniSwarmDescs: ClusterSwarmDescriptor[] = [];
+  const uniVoidWisps: UpdatableWebLayer[] = [];
+
   for (const entry of EXTRAGALACTIC_CATALOG.filter((e) => e.tier === 'universe')) {
     const g = new THREE.Group();
+    const cPos = new THREE.Vector3(entry.pos.x, entry.pos.y, entry.pos.z);
     if (entry.kind === 'void') {
-      // Geodesic wireframe bounding shell for the Boötes Supervoid (~330 Mly diameter)
-      const vGeo = new THREE.IcosahedronGeometry(entry.visualRadius, 1);
-      const wireGeo = new THREE.WireframeGeometry(vGeo);
-      vGeo.dispose();
-      const wireMat = new THREE.LineBasicMaterial({
-        color: 0x64748b,
-        transparent: true,
-        opacity: 0.48,
-        depthWrite: false,
-      });
-      g.add(new THREE.LineSegments(wireGeo, wireMat));
-      disposables.push(wireGeo, wireMat);
-
-      const voidCoreMat = new THREE.MeshBasicMaterial({
-        color: 0x020617,
-        transparent: true,
-        opacity: 0.55,
-        depthWrite: false,
-      });
-      const voidCore = new THREE.Mesh(unitSphereGeo, voidCoreMat);
-      voidCore.scale.setScalar(entry.visualRadius * 0.94);
-      g.add(voidCore);
-      disposables.push(voidCoreMat);
+      // Truly carved pitch-black Voronoi cavity with delicate boundary rim wisps (zero wireframe or solid sphere!)
+      const wisps = createVoidBoundaryWisps(
+        cPos,
+        entry.visualRadius * 1.06,
+        scaleSwarm(320),
+        0xb007e5 + entry.id.length * 131
+      );
+      universeRoot.add(wisps.group);
+      uniVoidWisps.push(wisps);
+      disposables.push({ dispose: () => wisps.dispose() });
     } else if (entry.kind === 'horizon') {
       // Represented by the CMB horizon sphere above
     } else {
@@ -861,7 +681,7 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
       const isWall = entry.kind === 'filament' || /wall|lqg/i.test(entry.id);
 
       if (isWall) {
-        // Curved multi-node 3D filament ridge for Great Walls & Large Quasar Groups
+        // Curved multi-knot Voronoi ridge particle swarm for Great Walls & LQGs (zero TubeGeometry!)
         const span = entry.visualRadius * 1.45;
         const wallCurve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(-span, -span * 0.18, span * 0.25),
@@ -869,36 +689,24 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
           new THREE.Vector3(span * 0.32, -span * 0.08, -span * 0.22),
           new THREE.Vector3(span, span * 0.2, span * 0.18),
         ]);
-        const wallTubeGeo = new THREE.TubeGeometry(wallCurve, 28, entry.visualRadius * 0.062, 8, false);
-        const wallTubeMat = new THREE.MeshBasicMaterial({
-          color: new THREE.Color(entry.accentHex),
-          transparent: true,
-          opacity: 0.46,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
+        uniSwarmDescs.push({
+          center: cPos,
+          radius: entry.visualRadius,
+          count: scaleSwarm(CLUSTER_SWARM_CONFIG.particlesPerCluster.universeWall),
+          coreColorHex: '#fff5d1',
+          outerColorHex: entry.accentHex,
+          ribbonCurve: wallCurve,
         });
-        g.add(new THREE.Mesh(wallTubeGeo, wallTubeMat));
-        disposables.push(wallTubeGeo, wallTubeMat);
-
-        const knotMat = createSersicEllipsoidMaterial('#ffffff', entry.accentHex, 2.2, 0.72);
-        for (const t of [0.15, 0.42, 0.68, 0.88]) {
-          const k = new THREE.Mesh(unitSphereGeo, knotMat);
-          k.position.copy(wallCurve.getPoint(t));
-          k.scale.setScalar(entry.visualRadius * (t === 0.42 ? 0.26 : 0.17));
-          g.add(k);
-        }
-        disposables.push(knotMat);
       } else {
-        const haloMat = createSersicEllipsoidMaterial(
-          '#ffffff',
-          entry.accentHex,
-          2.0,
-          isHome ? 0.96 : 0.78
-        );
-        const node = new THREE.Mesh(unitSphereGeo, haloMat);
-        node.scale.setScalar(entry.visualRadius * (isHome ? 0.72 : 0.85));
-        g.add(node);
-        disposables.push(haloMat);
+        uniSwarmDescs.push({
+          center: cPos,
+          radius: entry.visualRadius * (isHome ? 0.85 : 0.95),
+          count: scaleSwarm(CLUSTER_SWARM_CONFIG.particlesPerCluster.universeNode),
+          coreColorHex: isHome ? '#e0f2fe' : '#ffeaa0',
+          outerColorHex: entry.accentHex,
+          flattenY: 0.78,
+          swirlSpeed: 0.11,
+        });
 
         if (isHome) {
           const homeRing = createDistanceRing(entry.visualRadius * 1.45, 0x38bdf8, 0.55, 48);
@@ -909,11 +717,385 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
     }
     registerInteractiveNode(entry, universeRoot, g);
   }
+  const uniSwarmLayer = createGalaxyClusterSwarm(
+    uniSwarmDescs,
+    'universe-landmark-swarms',
+    310.0,
+    isMobile ? 20.0 : 28.0,
+    0x9300f00d
+  );
+  universeRoot.add(uniSwarmLayer.group);
+  disposables.push({ dispose: () => uniSwarmLayer.dispose() });
+
+  // Scientifically bounded 3D deep-field galaxy populations with 5 Hubble-sequence morphologies:
+  // 0 = Elliptical (E0-E6), 1 = Grand-design spiral (Sa/Sc + H-II knots), 2 = Barred spiral (SBb/SBc),
+  // 3 = Edge-on dusty disk (S0/Sb with dark equatorial dust lane), 4 = Irregular blue dwarf (Irr).
+  const addDeepFieldGalaxyCloud = (
+    parent: THREE.Group,
+    count: number,
+    minR: number,
+    maxR: number,
+    baseSizeMin: number,
+    baseSizeMax: number,
+    seedInit: number,
+    filamentBias: boolean
+  ) => {
+    let s = seedInit >>> 0;
+    const rng = () => {
+      s |= 0;
+      s = (s + 0x6d2b79f5) | 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    const pos = new Float32Array(count * 3);
+    const size = new Float32Array(count);
+    const bright = new Float32Array(count);
+    const gal = new Float32Array(count * 4); // angle, axisRatio, morphClass(0..4), tintSeed
+
+    for (let i = 0; i < count; i++) {
+      const r = minR + (maxR - minR) * Math.pow(rng(), filamentBias ? 0.62 : 0.72);
+      const u = rng() * 2 - 1;
+      const phi = rng() * Math.PI * 2;
+      const sq = Math.sqrt(Math.max(0, 1 - u * u));
+      let x = sq * Math.cos(phi) * r;
+      let y = u * r * (filamentBias ? 0.78 : 0.88);
+      let z = sq * Math.sin(phi) * r;
+
+      if (filamentBias && rng() < 0.52) {
+        // Organic clustering along cosmic-web sheets and filaments
+        const wave = Math.sin(x * 0.028) * Math.cos(z * 0.028) * 16;
+        y = y * 0.52 + wave;
+      }
+
+      // Hard spherical clamp so ZERO galaxies can ever leak past maxR (especially CMB horizon!)
+      const finalR = Math.hypot(x, y, z);
+      if (finalR > maxR) {
+        const shrink = (maxR * (0.94 + 0.05 * rng())) / finalR;
+        x *= shrink;
+        y *= shrink;
+        z *= shrink;
+      }
+
+      pos[i * 3] = x;
+      pos[i * 3 + 1] = y;
+      pos[i * 3 + 2] = z;
+
+      // Realistic observed Hubble-sequence population mix
+      const mRoll = rng();
+      let morph = 0;
+      let axisRatio = 0.65;
+      if (mRoll < 0.26) {
+        morph = 0; // E0-E6 warm elliptical
+        axisRatio = 0.52 + rng() * 0.44;
+      } else if (mRoll < 0.54) {
+        morph = 1; // Sa/Sc grand-design spiral
+        axisRatio = 0.34 + rng() * 0.56;
+      } else if (mRoll < 0.76) {
+        morph = 2; // SBb/SBc barred spiral
+        axisRatio = 0.36 + rng() * 0.52;
+      } else if (mRoll < 0.90) {
+        morph = 3; // Edge-on disk with dark equatorial dust lane
+        axisRatio = 0.14 + rng() * 0.14;
+      } else {
+        morph = 4; // Irregular / blue compact star-forming dwarf
+        axisRatio = 0.48 + rng() * 0.40;
+      }
+
+      const roll = Math.pow(rng(), 2.6);
+      size[i] = baseSizeMin + roll * (baseSizeMax - baseSizeMin);
+      bright[i] = 0.22 + roll * 0.82;
+      gal[i * 4] = rng() * Math.PI;
+      gal[i * 4 + 1] = axisRatio;
+      gal[i * 4 + 2] = morph;
+      gal[i * 4 + 3] = rng();
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    geo.setAttribute('aBright', new THREE.BufferAttribute(bright, 1));
+    geo.setAttribute('aGal', new THREE.BufferAttribute(gal, 4));
+
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: /* glsl */ `
+        attribute float aSize;
+        attribute float aBright;
+        attribute vec4 aGal;
+        varying float vBright;
+        varying vec4 vGal;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          float d = max(12.0, -mv.z);
+          gl_PointSize = clamp(aSize * (270.0 / d), 1.6, 28.0);
+          vBright = aBright * smoothstep(1050.0, 260.0, d);
+          vGal = aGal;
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying float vBright;
+        varying vec4 vGal;
+        void main() {
+          if (vBright <= 0.005) discard;
+          vec2 uv = (gl_PointCoord - vec2(0.5)) * 2.0;
+          float rOut = length(uv);
+          if (rOut > 1.0) discard;
+          float outerMask = smoothstep(1.0, 0.46, rOut);
+
+          float ang = vGal.x;
+          float c = cos(ang);
+          float s = sin(ang);
+          vec2 rot = vec2(c * uv.x - s * uv.y, s * uv.x + c * uv.y);
+          float ar = vGal.y;
+          vec2 diskUv = vec2(rot.x, rot.y / ar);
+          float rDisk = length(diskUv);
+          float morph = vGal.z;
+          float seed = vGal.w;
+
+          vec3 col = vec3(1.0);
+          float lum = 0.0;
+
+          if (morph < 0.5) {
+            // 0: E0-E6 Giant/Dwarf Elliptical (smooth warm de Vaucouleurs r^1/4 falloff)
+            float profile = exp(-4.4 * pow(max(0.01, rDisk), 0.58));
+            float core = exp(-rDisk * rDisk * 18.0);
+            lum = (profile * 0.85 + core * 0.72) * outerMask;
+            vec3 gold = mix(vec3(1.0, 0.82, 0.58), vec3(1.0, 0.90, 0.74), seed);
+            col = mix(gold, vec3(1.0, 0.97, 0.90), clamp(core * 0.85, 0.0, 1.0));
+          } else if (morph < 1.5) {
+            // 1: Grand-design 2-arm Spiral (Sa/Sc) with subtle H-II pink star-forming knots
+            float bulge = exp(-dot(rot, rot) * 26.0);
+            float disk = exp(-rDisk * 3.1) * smoothstep(1.0, 0.22, rDisk);
+            float theta = atan(diskUv.y, diskUv.x);
+            float twist = mix(3.8, 6.2, seed);
+            float armWave = 0.5 + 0.5 * cos(2.0 * theta - log(max(0.04, rDisk)) * twist);
+            float armSharp = pow(armWave, 1.45);
+            float knots = pow(0.5 + 0.5 * sin(theta * 7.0 + rDisk * 16.0 + seed * 12.0), 4.0) * armSharp;
+            float spiralMod = mix(1.0, 0.35 + 0.95 * armSharp, smoothstep(0.10, 0.36, rDisk));
+            lum = (bulge * 1.15 + disk * 0.68 * spiralMod) * outerMask;
+            vec3 armCol = mix(vec3(0.66, 0.82, 1.0), vec3(0.84, 0.90, 1.0), seed * 0.6);
+            armCol = mix(armCol, vec3(1.0, 0.64, 0.78), knots * 0.36 * smoothstep(0.2, 0.65, rDisk));
+            col = mix(armCol, vec3(1.0, 0.93, 0.80), clamp(bulge * 0.92, 0.0, 1.0));
+          } else if (morph < 2.5) {
+            // 2: Barred Spiral (SBb/SBc) — elongated central stellar bar feeding open arms
+            float bar = exp(-rot.x * rot.x * 11.0 - (rot.y / max(0.18, ar * 0.55)) * (rot.y / max(0.18, ar * 0.55)) * 28.0);
+            float core = exp(-dot(rot, rot) * 32.0);
+            float disk = exp(-rDisk * 2.95) * smoothstep(1.0, 0.24, rDisk);
+            float theta = atan(diskUv.y, diskUv.x);
+            float arms = pow(0.5 + 0.5 * cos(2.0 * theta - log(max(0.08, rDisk)) * 4.2), 1.5);
+            float ring = exp(-pow((rDisk - 0.36) * 7.5, 2.0)) * 0.28;
+            lum = (core * 1.0 + bar * 0.72 + (disk * (0.38 + 0.82 * arms) + ring) * smoothstep(0.18, 0.42, rDisk)) * outerMask;
+            vec3 barGold = vec3(1.0, 0.89, 0.70);
+            vec3 armBlue = mix(vec3(0.70, 0.85, 1.0), vec3(0.86, 0.92, 1.0), seed);
+            col = mix(armBlue, barGold, clamp((core + bar) * 0.88, 0.0, 1.0));
+          } else if (morph < 3.5) {
+            // 3: Edge-on Disk / Lenticular (S0/Sb) bisected by a dark equatorial dust lane
+            float spindle = exp(-abs(rot.x) * 2.9) * exp(-abs(rot.y / ar) * 3.4) * smoothstep(1.0, 0.25, abs(rot.x));
+            float bulge = exp(-dot(rot, rot) * 20.0);
+            float dustLane = 1.0 - 0.74 * exp(-pow((rot.y / max(0.08, ar * 0.35)), 2.0)) * smoothstep(0.95, 0.15, abs(rot.x));
+            lum = (bulge * 1.05 + spindle * 0.85) * dustLane * outerMask;
+            vec3 warmCore = vec3(1.0, 0.90, 0.72);
+            vec3 edgeBlue = mix(vec3(0.86, 0.88, 0.95), vec3(0.74, 0.85, 1.0), seed);
+            col = mix(edgeBlue, warmCore, clamp(bulge * 0.85, 0.0, 1.0));
+          } else {
+            // 4: Irregular / Blue Compact Star-Forming Dwarf (clumpy sapphire-cyan knots)
+            float env = exp(-rDisk * rDisk * 3.8) * outerMask;
+            float k1 = exp(-dot(diskUv - vec2(0.18, 0.10), diskUv - vec2(0.18, 0.10)) * 22.0);
+            float k2 = exp(-dot(diskUv + vec2(0.22, -0.08), diskUv + vec2(0.22, -0.08)) * 26.0);
+            float k3 = exp(-dot(diskUv - vec2(-0.05, 0.22), diskUv - vec2(-0.05, 0.22)) * 30.0);
+            lum = (env * 0.45 + (k1 + k2 * 0.8 + k3 * 0.65) * 0.62) * outerMask;
+            col = mix(vec3(0.62, 0.84, 1.0), vec3(0.95, 0.82, 1.0), k3 * 0.5);
+          }
+
+          float finalLum = lum * vBright;
+          if (finalLum <= 0.004) discard;
+          gl_FragColor = vec4(col * finalLum, clamp(finalLum, 0.0, 1.0));
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const pts = new THREE.Points(geo, mat);
+    pts.name = `${parent.name}-deep-field-galaxies`;
+    pts.frustumCulled = false;
+    pts.renderOrder = -1;
+    parent.add(pts);
+    disposables.push(geo, mat);
+    return pts;
+  };
+
+  const lgGalCloud = addDeepFieldGalaxyCloud(
+    localGroupRoot,
+    budget.localGroupGalaxySprites,
+    24,
+    285,
+    2.2,
+    13.5,
+    0x17a4d21b,
+    false
+  );
+  const scGalCloud = addDeepFieldGalaxyCloud(
+    superclusterRoot,
+    budget.superclusterGalaxySprites,
+    14,
+    330,
+    2.6,
+    16.5,
+    0x39b8e14f,
+    true
+  );
+  // Strictly bounded INSIDE the 93 Gly CMB horizon sphere (never leaking outside the universe!)
+  const uniGalCloud = addDeepFieldGalaxyCloud(
+    universeRoot,
+    budget.universeGalaxySprites,
+    28,
+    UNIVERSE_CMB_RADIUS_UNITS * UNIVERSE_WEB_CMB_CLAMP_RATIO,
+    2.4,
+    16.5,
+    0x61c2f983,
+    true
+  );
+
+  // =========================================================================
+  // TIER 5B: VIRGO SUPERCLUSTER ATLAS (1 unit = 0.50 Mly, ~110 Mly span)
+  // =========================================================================
+  const vgRings = new THREE.Group();
+  for (const [r, major] of [
+    [40, false],  // 20 Mly
+    [108, true],  // 54 Mly (Virgo Cluster distance)
+    [180, false], // 90 Mly
+    [240, false], // 120 Mly
+  ] as const) {
+    const loop = createDistanceRing(r, major ? 0xfde047 : 0x334155, major ? 0.16 : 0.08);
+    vgRings.add(loop);
+    disposables.push(loop.geometry, loop.material as THREE.Material);
+  }
+  virgoRoot.add(vgRings);
+  scaleRingsGroups.push(vgRings);
+
+  const vgEntries = EXTRAGALACTIC_CATALOG.filter((e) => e.tier === 'virgo');
+  const vgPosById = new Map<string, THREE.Vector3>();
+  for (const e of vgEntries) vgPosById.set(e.id, new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z));
+  const vgWebLayer = createSuperclusterFilamentWeb(
+    vgPosById,
+    VIRGO_FILAMENT_LINKS,
+    isMobile,
+    VIRGO_THERMAL_HUBS,
+    budget.virgoFilamentParticles
+  );
+  virgoRoot.add(vgWebLayer.group);
+  disposables.push({ dispose: () => vgWebLayer.dispose() });
+
+  const vgDeepField = createLocalGroupDeepFieldBackdrop(isMobile);
+  virgoRoot.add(vgDeepField.group);
+  disposables.push({ dispose: () => vgDeepField.dispose() });
+
+  // GPU-animated Virgo Local Volume micro-galaxy swarms (M87 core with relativistic jet + spiral groups)
+  const vgSwarmDescs: ClusterSwarmDescriptor[] = [];
+  for (const entry of vgEntries) {
+    const g = new THREE.Group();
+    const isCore = entry.id === 'vg-virgo-core';
+    const isCenA = entry.id === 'vg-centaurus-a';
+    vgSwarmDescs.push({
+      center: new THREE.Vector3(entry.pos.x, entry.pos.y, entry.pos.z),
+      radius: entry.visualRadius * (isCore ? 1.15 : 0.95),
+      count: scaleSwarm(
+        isCore
+          ? CLUSTER_SWARM_CONFIG.particlesPerCluster.virgoCore
+          : CLUSTER_SWARM_CONFIG.particlesPerCluster.virgoGroup
+      ),
+      coreColorHex: isCore ? '#fff8d6' : entry.kind === 'spiral' ? '#e0f2fe' : '#fef3c7',
+      outerColorHex: entry.accentHex,
+      flattenY: entry.kind === 'spiral' ? 0.28 : 0.68,
+      swirlSpeed: isCore ? 0.14 : 0.19,
+      hasJet: isCore || isCenA,
+    });
+    registerInteractiveNode(entry, virgoRoot, g);
+  }
+  const vgSwarmLayer = createGalaxyClusterSwarm(
+    vgSwarmDescs,
+    'virgo-cluster-swarms',
+    240.0,
+    isMobile ? 18.0 : 26.0,
+    0x71960a87
+  );
+  virgoRoot.add(vgSwarmLayer.group);
+  disposables.push({ dispose: () => vgSwarmLayer.dispose() });
+
+  // =========================================================================
+  // TIER 6B: COSMIC WEB FLYTHROUGH (1 unit = 12 Mly, true 3D Voronoi purple/magenta/gold)
+  // =========================================================================
+  const cwEntries = EXTRAGALACTIC_CATALOG.filter((e) => e.tier === 'cosmicweb');
+  const cwLandmarks = cwEntries
+    .filter((e) => e.kind !== 'void')
+    .map((e) => ({
+      pos: new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z),
+      weight: e.kind === 'attractor' ? 2.6 : 1.85,
+    }));
+  const cwAnchoredVoids = cwEntries
+    .filter((e) => e.kind === 'void')
+    .map((e) => ({
+      pos: new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z),
+      radius: e.visualRadius,
+    }));
+  const cwWebLayer = createCosmicWebFlythroughLayer(
+    cwLandmarks,
+    isMobile,
+    cwAnchoredVoids,
+    resolvedTier
+  );
+  cosmicWebRoot.add(cwWebLayer.group);
+  disposables.push({ dispose: () => cwWebLayer.dispose() });
+
+  const cwSwarmDescs: ClusterSwarmDescriptor[] = [];
+  const cwVoidWisps: UpdatableWebLayer[] = [];
+  for (const entry of cwEntries) {
+    const g = new THREE.Group();
+    const cPos = new THREE.Vector3(entry.pos.x, entry.pos.y, entry.pos.z);
+    if (entry.kind === 'void') {
+      const wisps = createVoidBoundaryWisps(
+        cPos,
+        entry.visualRadius * 1.04,
+        scaleSwarm(240),
+        0xc05701d + entry.id.length * 79
+      );
+      cosmicWebRoot.add(wisps.group);
+      cwVoidWisps.push(wisps);
+      disposables.push({ dispose: () => wisps.dispose() });
+    } else {
+      cwSwarmDescs.push({
+        center: cPos,
+        radius: entry.visualRadius * 0.65,
+        count: scaleSwarm(CLUSTER_SWARM_CONFIG.particlesPerCluster.cosmicWebKnot),
+        coreColorHex: '#fff9dc',
+        outerColorHex: entry.accentHex,
+        flattenY: 0.74,
+        swirlSpeed: 0.13,
+      });
+    }
+    registerInteractiveNode(entry, cosmicWebRoot, g);
+  }
+  const cwSwarmLayer = createGalaxyClusterSwarm(
+    cwSwarmDescs,
+    'cosmicweb-knot-swarms',
+    305.0,
+    isMobile ? 20.0 : 28.0,
+    0xc05a1c99
+  );
+  cosmicWebRoot.add(cwSwarmLayer.group);
+  disposables.push({ dispose: () => cwSwarmLayer.dispose() });
 
   return {
     root,
     localGroupRoot,
+    virgoRoot,
     superclusterRoot,
+    cosmicWebRoot,
     universeRoot,
     interactablesByTier,
     getEntryWorldPos: (id, out) => {
@@ -926,27 +1108,69 @@ export function createExtragalacticStage(isMobile: boolean): ExtragalacticStageH
       const entry = EXTRAGALACTIC_CATALOG.find((e) => e.id === id);
       if (!entry) return 80;
       if (entry.tier === 'localgroup') return Math.max(14, entry.visualRadius * 5.2);
-      if (entry.tier === 'supercluster') return Math.max(32, entry.visualRadius * 6.5);
+      if (entry.tier === 'virgo') return Math.max(22, entry.visualRadius * 5.5);
+      if (entry.tier === 'supercluster') return Math.max(26, entry.visualRadius * 6.2);
+      if (entry.tier === 'cosmicweb') return Math.max(40, entry.visualRadius * 5.0);
       if (entry.kind === 'horizon') return 520;
       return Math.max(60, entry.visualRadius * 4.5);
     },
-    update: (rawDt, ambientTime, activeTier, selectedId, hoveredId, showRings) => {
+    update: (
+      rawDt,
+      ambientTime,
+      activeTier,
+      selectedId,
+      hoveredId,
+      showRings,
+      pixelRatio = 1,
+      webSettings = DEFAULT_COSMIC_WEB_SETTINGS,
+      reducedMotion = false
+    ) => {
       root.visible = activeTier !== null;
       if (!activeTier) return;
       localGroupRoot.visible = activeTier === 'localgroup';
+      virgoRoot.visible = activeTier === 'virgo';
       superclusterRoot.visible = activeTier === 'supercluster';
+      cosmicWebRoot.visible = activeTier === 'cosmicweb';
       universeRoot.visible = activeTier === 'universe';
 
       for (let i = 0; i < scaleRingsGroups.length; i++) {
         scaleRingsGroups[i].visible = showRings;
       }
 
-      if (activeTier === 'universe') {
+      // Only update the currently active tier's GPU uniforms for maximum efficiency
+      if (activeTier === 'localgroup') {
+        lgGalCloud.visible = true;
+        lgDeepField.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        lgStreamsLayer?.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        lgSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+      } else if (activeTier === 'virgo') {
+        vgDeepField.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        vgWebLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        vgSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+      } else if (activeTier === 'supercluster') {
+        scGalCloud.visible = webSettings.showGalaxies;
+        scWebLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        scSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+      } else if (activeTier === 'cosmicweb') {
+        cwWebLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        cwSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        for (let i = 0; i < cwVoidWisps.length; i++) {
+          cwVoidWisps[i].update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        }
+      } else if (activeTier === 'universe') {
+        uniGalCloud.visible = webSettings.showGalaxies;
         cmbMat.uniforms.uTime.value = ambientTime;
+        uniWebLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        uniSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        for (let i = 0; i < uniVoidWisps.length; i++) {
+          uniVoidWisps[i].update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
+        }
       }
 
-      for (let i = 0; i < rotatingDisks.length; i++) {
-        rotatingDisks[i].obj.rotation.y += rawDt * rotatingDisks[i].speed;
+      if (!reducedMotion) {
+        for (let i = 0; i < rotatingDisks.length; i++) {
+          rotatingDisks[i].obj.rotation.y += rawDt * rotatingDisks[i].speed;
+        }
       }
 
       for (const entry of EXTRAGALACTIC_CATALOG) {

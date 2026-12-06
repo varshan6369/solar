@@ -344,9 +344,15 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
     } else if (stage === 'localgroup') {
       outTarget.set(0, 0, 0);
       outCam.set(36, 42, 78);
+    } else if (stage === 'virgo') {
+      outTarget.set(0, 0, 0);
+      outCam.set(52, 64, 118);
     } else if (stage === 'supercluster') {
       outTarget.set(0, 0, 0);
       outCam.set(58, 68, 128);
+    } else if (stage === 'cosmicweb') {
+      outTarget.set(0, 0, 0);
+      outCam.set(76, 86, 152);
     } else if (stage === 'universe') {
       outTarget.set(0, 0, 0);
       outCam.set(140, 165, 455);
@@ -411,7 +417,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             if (bloomPass) {
               const w = renderer.domElement.clientWidth || window.innerWidth;
               const h = renderer.domElement.clientHeight || window.innerHeight;
-              bloomPass.resolution.set(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+              bloomPass.setSize(
+                Math.min(640, Math.max(1, Math.floor(w * 0.5))),
+                Math.min(360, Math.max(1, Math.floor(h * 0.5)))
+              );
             }
           }
         }
@@ -429,7 +438,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             if (bloomPass) {
               const w = renderer.domElement.clientWidth || window.innerWidth;
               const h = renderer.domElement.clientHeight || window.innerHeight;
-              bloomPass.resolution.set(Math.max(1, Math.floor(w * 0.45)), Math.max(1, Math.floor(h * 0.45)));
+              bloomPass.setSize(
+                Math.min(576, Math.max(1, Math.floor(w * 0.45))),
+                Math.min(324, Math.max(1, Math.floor(h * 0.45)))
+              );
             }
           }
         }
@@ -621,13 +633,17 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
                 : 14
               : curViewMode === 'localgroup'
                 ? 8
-                : curViewMode === 'supercluster'
-                  ? 10
-                  : curViewMode === 'universe'
-                    ? 12
-                    : curSelected === 'sun' || controls.target.distanceTo(solarGroup.position) < 6.5
-                      ? CELESTIAL_BODIES.sun.sceneRadius * 1.65
-                      : 0.45;
+                : curViewMode === 'virgo'
+                  ? 9
+                  : curViewMode === 'supercluster'
+                    ? 10
+                    : curViewMode === 'cosmicweb'
+                      ? 11
+                      : curViewMode === 'universe'
+                        ? 12
+                        : curSelected === 'sun' || controls.target.distanceTo(solarGroup.position) < 6.5
+                          ? CELESTIAL_BODIES.sun.sceneRadius * 1.65
+                          : 0.35;
         const maxZoomDist =
           curViewMode === 'solar'
             ? 810
@@ -637,11 +653,15 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
                 ? 680
                 : curViewMode === 'localgroup'
                   ? 365
-                  : curViewMode === 'supercluster'
-                    ? 430
-                    : curViewMode === 'universe'
-                      ? 580
-                      : 4200;
+                  : curViewMode === 'virgo'
+                    ? 385
+                    : curViewMode === 'supercluster'
+                      ? 430
+                      : curViewMode === 'cosmicweb'
+                        ? 460
+                        : curViewMode === 'universe'
+                          ? 580
+                          : 4200;
         const nextLen = Math.max(minZoomDist, Math.min(maxZoomDist, curDist * Math.exp(zoomStep.stepLog)));
         scratch.delta.setLength(nextLen);
         camera.position.copy(controls.target).add(scratch.delta);
@@ -761,9 +781,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       const tierPace =
         curViewMode === 'milkyway'
           ? 0.45
-          : curViewMode === 'localgroup'
+          : curViewMode === 'localgroup' || curViewMode === 'virgo'
             ? 0.76
-            : curViewMode === 'supercluster' || curViewMode === 'universe'
+            : curViewMode === 'supercluster' || curViewMode === 'cosmicweb' || curViewMode === 'universe'
               ? 0.84
               : 0.94;
       const dirSign = activeTour.direction === 'out' ? 1 : -1;
@@ -963,7 +983,13 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       if (handoffDirScratch.lengthSq() < 1e-6) handoffDirScratch.set(0.38, 0.36, 0.85);
       handoffDirScratch.normalize();
 
-      const anchor = curViewMode === 'solar' ? solarGroup.position : handoffTargetZero.set(0, 0, 0);
+      // Anchor neighborhood -> milkyway zoom-out at exact Orion Spur (solar-galactic) world position!
+      const anchor = handoffTargetZero.set(0, 0, 0);
+      if (curViewMode === 'solar') {
+        anchor.copy(solarGroup.position);
+      } else if (curViewMode === 'milkyway' && targetDist < 90) {
+        getBodyWorldPos('solar-galactic', anchor);
+      }
       controls.target.copy(anchor);
       camera.position.copy(anchor).addScaledVector(handoffDirScratch, targetDist);
       if (curViewMode === 'solar') {
@@ -1189,8 +1215,26 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           controls.zoomSpeed = computeLogDistanceVelocityScale(camDistOrigin, 'neighborhood');
         }
       } else if (isExtragalactic) {
-        controls.minDistance = curViewMode === 'localgroup' ? 8 : curViewMode === 'supercluster' ? 10 : 12;
-        controls.maxDistance = curViewMode === 'localgroup' ? 365 : curViewMode === 'supercluster' ? 430 : 580;
+        controls.minDistance =
+          curViewMode === 'localgroup'
+            ? 8
+            : curViewMode === 'virgo'
+              ? 9
+              : curViewMode === 'supercluster'
+                ? 10
+                : curViewMode === 'cosmicweb'
+                  ? 11
+                  : 12;
+        controls.maxDistance =
+          curViewMode === 'localgroup'
+            ? 365
+            : curViewMode === 'virgo'
+              ? 385
+              : curViewMode === 'supercluster'
+                ? 430
+                : curViewMode === 'cosmicweb'
+                  ? 460
+                  : 580;
         controls.zoomSpeed = computeLogDistanceVelocityScale(camDistOrigin, curViewMode);
       } else {
         controls.minDistance = isGalaxy ? (curSelected === 'solar-galactic' ? 7.5 : 14) : 0.45;
@@ -1329,8 +1373,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
     // (Seamless Solar <-> Neighborhood handoff now executes atomically before frustum calculation above)
 
-    // Real Hipparcos/HYG starfield is visible only inside the Milky Way; extragalactic space has no surrounding foreground stars.
-    // Synthetic procedural nebula dome is disabled for scientific accuracy (true black deep space).
+    // Scientifically accurate backdrop gating:
+    // Individual Milky Way / J2000 stars exist ONLY inside the galaxy (never surrounding intergalactic
+    // space or outside the Observable Universe CMB horizon).
     starfield.points.visible = !isExtragalactic;
     nebulaDome.mesh.visible = false;
 
@@ -1344,10 +1389,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           curViewMode === eId ||
           (isWarping && (warpState.fromStage === eId || warpState.toStage === eId)) ||
           (isGalaxy && camDistOrigin > 235);
-        ex.transitBridge.visible =
-          curViewMode === eId ||
-          (isWarping && (warpState.fromStage === eId || warpState.toStage === eId)) ||
-          (isGalaxy && camDistOrigin > 185);
+        ex.transitBridge.visible = false;
       }
     }
 
@@ -1356,10 +1398,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         isTon618 ||
         (isWarping && (warpState.fromStage === 'ton618' || warpState.toStage === 'ton618')) ||
         (isGalaxy && camDistOrigin > 235);
-      t6Stage.ton618.intergalacticBridge.visible =
-        isTon618 ||
-        (isWarping && (warpState.fromStage === 'ton618' || warpState.toStage === 'ton618')) ||
-        (isGalaxy && camDistOrigin > 185);
+      t6Stage.ton618.intergalacticBridge.visible = false;
     }
 
     if (egStage) {
@@ -1466,7 +1505,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         curViewMode as ExtragalacticTier,
         propsRef.current.selectedExtragalacticId ?? null,
         hoveredExtragalacticId,
-        orbitsVis
+        orbitsVis,
+        renderer.getPixelRatio(),
+        propsRef.current.cosmicWebSettings,
+        prefersReducedMotion
       );
       scratch.starAnchorPos.copy(camera.position);
       nebulaDome.mesh.position.copy(camera.position);
@@ -1685,7 +1727,12 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         if (!p || !data || !st) continue;
 
         p.root.visible = planetFade > 0.02;
-        p.root.scale.setScalar(Math.max(0.01, planetFade));
+        const trueRatioMult = propsRef.current.trueScalePlanets
+          ? Math.max(0.14, (data.diameterKm / 1392700) * (CELESTIAL_BODIES.sun.sceneRadius / Math.max(0.05, data.sceneRadius)) * 1.45)
+          : 1.0;
+        const targetPlanetScale = Math.max(0.01, planetFade * trueRatioMult);
+        const curScale = p.root.scale.x || targetPlanetScale;
+        p.root.scale.setScalar(THREE.MathUtils.damp(curScale, targetPlanetScale, 8, rawDt));
         p.orbitLine.visible = orbitsVis && solarDetailAlpha > 0.02;
 
         if (isSpectral) {
@@ -1814,10 +1861,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         gravityWell.updateGravityWell(massInputs, themeIntensity);
       }
 
-      // Artificial Satellites & Probes
+      // Artificial Satellites & Probes (aligned with safe orbital clearances outside atmospheres & Saturn rings)
       const issAngle = elapsedVisual * 0.95;
       const issIncl = 0.52;
-      const issR = 1.18;
+      const issR = 1.24;
       spacecraft.iss.root.position.set(
         Math.cos(issAngle) * issR,
         Math.sin(issAngle) * issR * Math.sin(issIncl),
@@ -1839,16 +1886,16 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       else scratch.right.normalize();
       spacecraft.jwst.root.position
         .copy(planets.earth.root.position)
-        .addScaledVector(scratch.vec, 2.25)
+        .addScaledVector(scratch.vec, 2.35)
         .addScaledVector(scratch.right, Math.cos(elapsedVisual * 0.85) * 0.28)
         .addScaledVector(scratch.up, Math.sin(elapsedVisual * 0.85) * 0.22);
       spacecraft.jwst.modelGroup.lookAt(scratch.vec2);
 
-      // Juno in eccentric elliptical polar orbit around Jupiter (faster sweep at perijove)
+      // Juno in eccentric elliptical polar orbit safely outside Jupiter's cloud tops (2.5 u)
       const junoMeanPhase = elapsedVisual * 0.65;
-      const junoEcc = 0.35;
+      const junoEcc = 0.24;
       const junoE = junoMeanPhase + junoEcc * Math.sin(junoMeanPhase);
-      const junoA = 2.8;
+      const junoA = 4.1;
       const junoR = (junoA * (1 - junoEcc * junoEcc)) / (1 + junoEcc * Math.cos(junoE));
       spacecraft.juno.root.position.set(Math.cos(junoE) * junoR, 0, Math.sin(junoE) * junoR);
       planets.jupiter.root.getWorldPosition(junoFocusScratch);
@@ -1858,7 +1905,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       // Hubble Space Telescope in 28.5-deg inclined low Earth orbit
       if (spacecraft.hubble) {
         const hAng = elapsedVisual * 1.18 + 2.1;
-        const hR = 1.38;
+        const hR = 1.44;
         const hInc = THREE.MathUtils.degToRad(28.5);
         spacecraft.hubble.root.position.set(
           Math.cos(hAng) * hR,
@@ -1868,20 +1915,20 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         spacecraft.hubble.modelGroup.rotation.y = -hAng + Math.PI * 0.5;
       }
 
-      // Parker Solar Probe sweeping fast inside Mercury's orbit with heat shield facing the Sun
+      // Parker Solar Probe sweeping fast inside Mercury's orbit safely outside solar corona
       if (spacecraft.parker) {
         const pAng = elapsedVisual * 0.92;
-        const pEcc = 0.28;
+        const pEcc = 0.22;
         const pE = pAng + pEcc * Math.sin(pAng);
-        const pR = (8.6 * (1 - pEcc * pEcc)) / (1 + pEcc * Math.cos(pE));
+        const pR = (10.2 * (1 - pEcc * pEcc)) / (1 + pEcc * Math.cos(pE));
         spacecraft.parker.root.position.set(Math.cos(pE) * pR, 0, Math.sin(pE) * pR);
         spacecraft.parker.modelGroup.lookAt(scratch.vec2);
       }
 
-      // Cassini in Grand Finale polar ring-grazing orbit around Saturn
+      // Cassini in polar orbit safely clearing Saturn's outer ring system
       if (spacecraft.cassini) {
         const cAng = elapsedVisual * 0.54 + 0.9;
-        const cR = 3.35;
+        const cR = 5.8;
         spacecraft.cassini.root.position.set(Math.cos(cAng) * cR, 0, Math.sin(cAng) * cR);
         planets.saturn.root.getWorldPosition(junoFocusScratch);
         spacecraft.cassini.modelGroup.lookAt(junoFocusScratch);
@@ -2983,15 +3030,18 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         if (curViewMode === 'milkyway') {
           getBodyWorldPos('solar-galactic', scratch.vec);
           const distToOrionSpur = camera.position.distanceTo(scratch.vec);
+          const targetDistToOrion = controls.target.distanceTo(scratch.vec);
           const orionEps = Math.max(0.03, distToOrionSpur * 0.0006);
           const movingIntoOrion =
             prevOrionSpurDist > 0 && distToOrionSpur < prevOrionSpurDist - orionEps;
           prevOrionSpurDist = distToOrionSpur;
 
-          const enteredViaOrionSpur = movingIntoOrion && distToOrionSpur < 15.5;
-          const enteredViaOrigin = movingIn && nearOrigin && curSelected !== 'sagittarius-a' && dOrig < 28;
+          // Strictly enter neighborhood ONLY when zooming directly onto the Orion Spur (`solar-galactic`)!
+          const focusedOnOrion =
+            curCamMode === 'free' || targetDistToOrion < 10.5 || curSelected === 'solar-galactic';
+          const enteredViaOrionSpur = movingIntoOrion && focusedOnOrion && distToOrionSpur < 12.0;
 
-          if (enteredViaOrionSpur || enteredViaOrigin) {
+          if (enteredViaOrionSpur) {
             nextStage = 'neighborhood';
             nextDist = 1850;
           } else if (movingOut && dOrig >= 540) {
@@ -3004,21 +3054,41 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             nextStage = 'milkyway';
             nextDist = 470;
           } else if (movingOut && dOrig >= 325) {
+            nextStage = 'virgo';
+            nextDist = 19;
+          }
+        } else if (curViewMode === 'virgo') {
+          prevOrionSpurDist = 0;
+          if (movingIn && nearOrigin && dOrig < 12.0) {
+            nextStage = 'localgroup';
+            nextDist = 275;
+          } else if (movingOut && dOrig >= 340) {
             nextStage = 'supercluster';
             nextDist = 20;
           }
         } else if (curViewMode === 'supercluster') {
+          prevOrionSpurDist = 0;
           if (movingIn && nearOrigin && dOrig < 13.0) {
-            nextStage = 'localgroup';
-            nextDist = 275;
+            nextStage = 'virgo';
+            nextDist = 285;
           } else if (movingOut && dOrig >= 385) {
+            nextStage = 'cosmicweb';
+            nextDist = 22;
+          }
+        } else if (curViewMode === 'cosmicweb') {
+          prevOrionSpurDist = 0;
+          if (movingIn && nearOrigin && dOrig < 14.0) {
+            nextStage = 'supercluster';
+            nextDist = 325;
+          } else if (movingOut && dOrig >= 410) {
             nextStage = 'universe';
             nextDist = 26;
           }
         } else if (curViewMode === 'universe') {
+          prevOrionSpurDist = 0;
           if (movingIn && nearOrigin && dOrig < 17) {
-            nextStage = 'supercluster';
-            nextDist = 330;
+            nextStage = 'cosmicweb';
+            nextDist = 345;
           }
         }
 
@@ -3053,18 +3123,43 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       prevClusterDist = 0;
     }
 
+    const dpr = renderer.getPixelRatio();
     if (starfield.points.visible) {
       const parallaxGain =
         curViewMode === 'solar' && !isWarping
           ? THREE.MathUtils.smoothstep(solarCamDistSun, 360, 740)
           : 1.0;
+      const mwCamDist = curViewMode === 'milkyway' ? camera.position.length() : 0;
+      const nbCamDist = curViewMode === 'neighborhood' ? camera.position.length() : 0;
+      // Fade out the flat inner galactic plane band smoothly as camera pulls outside the Milky Way disk
+      const extragalacticMix =
+        curViewMode === 'milkyway'
+          ? THREE.MathUtils.smoothstep(mwCamDist, 48, 175)
+          : 0.0;
+      // Keep deep isotropic background stars rich instead of crushing them to near-black when zooming out
+      const starGlobalOpacity =
+        curViewMode === 'milkyway'
+          ? 1.0 - THREE.MathUtils.smoothstep(mwCamDist, 260, 720) * 0.46
+          : 1.0;
+      // Dark-adapted exposure: reveal more faint deep-field stars as camera zooms OUT
+      const starDensityBoost =
+        curViewMode === 'solar'
+          ? 0.22 + THREE.MathUtils.smoothstep(solarCamDistSun, 28, 560) * 0.78
+          : curViewMode === 'neighborhood'
+            ? 0.45 + THREE.MathUtils.smoothstep(nbCamDist, 16, 480) * 0.55
+            : curViewMode === 'milkyway'
+              ? 0.82 + THREE.MathUtils.smoothstep(mwCamDist, 30, 260) * 0.18
+              : 0.75;
       starfield.update(
         camera.position,
         scratch.starAnchorPos,
         ambientTime,
         themeIntensity,
-        renderer.getPixelRatio(),
-        parallaxGain
+        dpr,
+        parallaxGain,
+        extragalacticMix,
+        starGlobalOpacity,
+        starDensityBoost
       );
     }
     renderFrame();

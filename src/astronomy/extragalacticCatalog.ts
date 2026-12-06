@@ -1,4 +1,4 @@
-export type ExtragalacticTier = 'localgroup' | 'supercluster' | 'universe';
+export type ExtragalacticTier = 'localgroup' | 'virgo' | 'supercluster' | 'cosmicweb' | 'universe';
 
 export interface ExtragalacticEntry {
   id: string;
@@ -28,8 +28,10 @@ export interface ExtragalacticEntry {
  *
  * Local tier scales:
  *  - localgroup:   1 unit = 0.05 Mly (50 kly)
- *  - supercluster: 1 unit = 2.0 Mly
- *  - universe:     1 unit = 0.12 Gly  (46.5 Gly comoving horizon = 387.5 units)
+ *  - virgo:        1 unit = 0.50 Mly (Local Volume & Virgo Supercluster, ~110 Mly span)
+ *  - supercluster: 1 unit = 2.0 Mly  (Laniakea Supercluster, ~520 Mly span)
+ *  - cosmicweb:    1 unit = 12.0 Mly (Large-scale dark-matter filament web, ~2.5 Gly span)
+ *  - universe:     1 unit = 0.12 Gly (46.5 Gly comoving horizon = 387.5 units)
  */
 export const EXTRAGALACTIC_CATALOG: ExtragalacticEntry[] = [
   // ================= TIER 5: LOCAL GROUP (1 unit = 0.05 Mly) =================
@@ -230,6 +232,135 @@ export const EXTRAGALACTIC_CATALOG: ExtragalacticEntry[] = [
       'Primary nearby gravitational pull shaping the Local Group velocity',
       'Contains more than 1,300 confirmed member galaxies',
     ],
+  },
+  {
+    id: 'sc-centaurus-a',
+    name: 'NGC 5128 Group (Centaurus A)',
+    shortLabel: 'Centaurus A Group',
+    tier: 'supercluster',
+    classification: 'Galaxy Group (~40 galaxies)',
+    distanceLabel: '12.4 Mly',
+    lightTimeLabel: '12.4 Myr',
+    diameterLabel: '9 Mly',
+    massOrRedshift: '~1.2 × 10¹³ M☉',
+    accentHex: '#93c5fd',
+    pos: { x: -7.5, y: 2.2, z: -13.5 },
+    visualRadius: 3.1,
+    kind: 'cluster',
+    summary:
+      'Nearest active radio-galaxy group to the Milky Way, anchored by the peculiar dusty elliptical Centaurus A (NGC 5128) and the grand-design spiral M83 subgroup.',
+    highlights: [
+      'Mapped via Cosmicflows-4 TRGB distances (~3.8 Mpc)',
+      'Centaurus A hosts relativistic radio jets spanning 1 Mly',
+    ],
+  },
+  {
+    id: 'sc-m81',
+    name: 'M81 Group (Bode’s Group)',
+    shortLabel: 'M81 Group',
+    tier: 'supercluster',
+    classification: 'Galaxy Group (~34 galaxies)',
+    distanceLabel: '11.8 Mly',
+    lightTimeLabel: '11.8 Myr',
+    diameterLabel: '6.5 Mly',
+    massOrRedshift: '~1.0 × 10¹² M☉',
+    accentHex: '#bae6fd',
+    pos: { x: 8.5, y: 4.5, z: 7.2 },
+    visualRadius: 2.5,
+    kind: 'cluster',
+    summary:
+      'A tightly interacting nearby spiral group in Ursa Major dominated by grand-design spiral M81, starburst galaxy M82, and NGC 3077 linked by neutral-hydrogen tidal bridges.',
+    highlights: ['One of the closest galaxy groups beyond our Local Group'],
+  },
+  {
+    id: 'sc-canes-venatici',
+    name: 'Canes Venatici Groups (M94 / M106)',
+    shortLabel: 'Canes Venatici',
+    tier: 'supercluster',
+    classification: 'Twin Spiral Clouds (~50+ galaxies)',
+    distanceLabel: '19.5 Mly',
+    lightTimeLabel: '19.5 Myr',
+    diameterLabel: '12 Mly',
+    massOrRedshift: '~6 × 10¹² M☉',
+    accentHex: '#a5b4fc',
+    pos: { x: 11.5, y: 8.4, z: -21.0 },
+    visualRadius: 3.4,
+    kind: 'cluster',
+    summary:
+      'Two layered loose galaxy clouds bridging our Local Sheet toward the Virgo Cluster, rich in low-surface-brightness dwarfs and bright spirals M94 and M106.',
+    highlights: ['Forms a key northern filament feeding into Virgo (M87)'],
+  },
+  {
+    id: 'sc-m101',
+    name: 'M101 Group (Pinwheel Group)',
+    shortLabel: 'M101 Group',
+    tier: 'supercluster',
+    classification: 'Loose Spiral Group (~15 galaxies)',
+    distanceLabel: '22.5 Mly',
+    lightTimeLabel: '22.5 Myr',
+    diameterLabel: '8 Mly',
+    massOrRedshift: '~1.8 × 10¹² M☉',
+    accentHex: '#7dd3fc',
+    pos: { x: 16.5, y: 10.2, z: 12.8 },
+    visualRadius: 2.9,
+    kind: 'cluster',
+    summary:
+      'Anchored by the giant face-on spiral galaxy Messier 101 (Pinwheel), lying on the northern side of the Local Supergalactic Plane between M81 and Ursa Major.',
+    highlights: ['M101 spans ~170,000 ly with over 3,000 H-II star-forming regions'],
+  },
+  {
+    id: 'sc-ursa-major',
+    name: 'Ursa Major Groups',
+    shortLabel: 'Ursa Major',
+    tier: 'supercluster',
+    classification: 'Spiral-Rich Cloud (~79 galaxies)',
+    distanceLabel: '60 Mly',
+    lightTimeLabel: '60 Myr',
+    diameterLabel: '16 Mly',
+    massOrRedshift: '~5 × 10¹³ M☉',
+    accentHex: '#c4b5fd',
+    pos: { x: 34.0, y: 12.6, z: 11.5 },
+    visualRadius: 4.1,
+    kind: 'cluster',
+    summary:
+      'A young, unvirialized spiral-dominated supercluster cloud containing M109, M108, and NGC 3992, sharing nearly the same distance as Virgo along the northern filament.',
+    highlights: ['Unusually high fraction of gas-rich H I spiral galaxies'],
+  },
+  {
+    id: 'sc-leo-i',
+    name: 'Leo I Group (M96 / Leo Triplet)',
+    shortLabel: 'Leo I Group',
+    tier: 'supercluster',
+    classification: 'Galaxy Group (~24 galaxies)',
+    distanceLabel: '35 Mly',
+    lightTimeLabel: '35 Myr',
+    diameterLabel: '10 Mly',
+    massOrRedshift: '~1.5 × 10¹³ M☉',
+    accentHex: '#fcd34d',
+    pos: { x: 22.0, y: -3.2, z: 9.8 },
+    visualRadius: 3.1,
+    kind: 'cluster',
+    summary:
+      'Prominent galaxy group along the Leo Spur hosting M96, M95, M105, and the nearby interacting Leo Triplet (M65, M66, NGC 3628), surrounded by a 650,000-ly H I gas ring.',
+    highlights: ['Contains the giant intergalactic Leo Ring of primordial hydrogen'],
+  },
+  {
+    id: 'sc-leo-ii',
+    name: 'Leo II Groups (NGC 3607)',
+    shortLabel: 'Leo II Group',
+    tier: 'supercluster',
+    classification: 'Galaxy Cloud (~45+ galaxies)',
+    distanceLabel: '70 Mly',
+    lightTimeLabel: '70 Myr',
+    diameterLabel: '18 Mly',
+    massOrRedshift: '~4 × 10¹³ M☉',
+    accentHex: '#fed7aa',
+    pos: { x: 38.5, y: -7.5, z: 18.0 },
+    visualRadius: 3.6,
+    kind: 'cluster',
+    summary:
+      'An elongated chain of lenticular and elliptical-rich subgroups anchored by NGC 3607, arcing outward from the southern flank of the Virgo Cluster.',
+    highlights: ['Key outer extension of the Virgo Supercluster plane'],
   },
   {
     id: 'sc-fornax',
@@ -473,6 +604,324 @@ export const EXTRAGALACTIC_CATALOG: ExtragalacticEntry[] = [
       'Marks the observational horizon of electromagnetic astronomy',
     ],
   },
+  // ================= TIER 5B: VIRGO SUPERCLUSTER (1 unit = 0.50 Mly) =================
+  {
+    id: 'vg-local-group',
+    name: 'Local Group',
+    shortLabel: 'Local Group · You Are Here',
+    tier: 'virgo',
+    classification: 'Galaxy Group (Milky Way + M31)',
+    distanceLabel: '0 Mly (Origin)',
+    lightTimeLabel: '0 yr',
+    diameterLabel: '10 Mly',
+    massOrRedshift: '~2.5 × 10¹² M☉',
+    accentHex: '#38bdf8',
+    pos: { x: 0, y: 0, z: 0 },
+    visualRadius: 4.4,
+    kind: 'cluster',
+    summary:
+      'Our home galaxy group on the outskirts of the Virgo Supercluster, slowly falling toward the massive Virgo Cluster core along the Local Sheet.',
+    highlights: [
+      'Zoom inward below 6.5 Mly to smoothly enter the Local Group',
+      'Contains the Milky Way, Andromeda (M31), Triangulum (M33), and ~80 dwarf galaxies',
+    ],
+  },
+  {
+    id: 'vg-virgo-core',
+    name: 'Virgo Cluster (M87 Core)',
+    shortLabel: 'Virgo Cluster (M87)',
+    tier: 'virgo',
+    classification: 'Rich Galaxy Cluster (~1,500–2,000 galaxies)',
+    distanceLabel: '53.8 Mly',
+    lightTimeLabel: '53.8 Myr',
+    diameterLabel: '15 Mly core',
+    massOrRedshift: '~1.2 × 10¹⁵ M☉ · z = 0.0038',
+    accentHex: '#fde047',
+    pos: { x: 38, y: 6, z: -26 },
+    visualRadius: 11.5,
+    kind: 'attractor',
+    summary:
+      'The blazing gravitational heart of the Virgo Supercluster, anchored by the supergiant elliptical galaxy Messier 87 and its 6.5-billion-solar-mass black hole.',
+    highlights: [
+      'Central node of the Local Supercluster filament web',
+      'Draws the Local Group inward with a virgocentric infall velocity of ~180–250 km/s',
+    ],
+  },
+  {
+    id: 'vg-centaurus-a',
+    name: 'Centaurus A / M83 Group',
+    shortLabel: 'Centaurus A (NGC 5128)',
+    tier: 'virgo',
+    classification: 'Loose Galaxy Group (2 subgroups)',
+    distanceLabel: '12.4 Mly',
+    lightTimeLabel: '12.4 Myr',
+    diameterLabel: '9 Mly',
+    massOrRedshift: '~1.5 × 10¹² M☉',
+    accentHex: '#f59e0b',
+    pos: { x: -28, y: -6, z: -18 },
+    visualRadius: 5.2,
+    kind: 'spiral',
+    summary:
+      'Closest active radio galaxy group to the Milky Way, dominated by the dust-laned merger remnant Centaurus A (NGC 5128) and the grand-design spiral M83.',
+    highlights: ['Cosmicflows-4 nearby filament anchor bridging toward Virgo'],
+  },
+  {
+    id: 'vg-m81',
+    name: 'M81 / M82 Group',
+    shortLabel: 'M81 Group',
+    tier: 'virgo',
+    classification: 'Nearby Galaxy Group (~34 galaxies)',
+    distanceLabel: '11.7 Mly',
+    lightTimeLabel: '11.7 Myr',
+    diameterLabel: '6.5 Mly',
+    massOrRedshift: '~1.1 × 10¹² M☉',
+    accentHex: '#93c5fd',
+    pos: { x: 14, y: 12, z: 22 },
+    visualRadius: 4.5,
+    kind: 'spiral',
+    summary:
+      'One of the nearest galaxy groups outside our own, featuring the interacting spiral M81 (Bode’s Galaxy) and the starburst cigar galaxy M82.',
+    highlights: ['Bound by luminous neutral hydrogen tidal streams'],
+  },
+  {
+    id: 'vg-canes-venatici',
+    name: 'Canes Venatici I & II Clouds',
+    shortLabel: 'Canes Venatici Groups',
+    tier: 'virgo',
+    classification: 'Filamentary Galaxy Cloud',
+    distanceLabel: '21–28 Mly',
+    lightTimeLabel: '24 Myr',
+    diameterLabel: '16 Mly',
+    massOrRedshift: '~3.2 × 10¹² M☉',
+    accentHex: '#a5b4fc',
+    pos: { x: 8, y: 18, z: -58 },
+    visualRadius: 6.4,
+    kind: 'cluster',
+    summary:
+      'Rich chain of spiral and dwarf galaxies including M94, M63 (Sunflower), and M106 tracing the northern Cosmicflows-4 bridge into Virgo.',
+    highlights: ['Prominent northern inflow filament toward M87'],
+  },
+  {
+    id: 'vg-m101',
+    name: 'M101 (Pinwheel) Group',
+    shortLabel: 'M101 Group',
+    tier: 'virgo',
+    classification: 'Loose Spiral Group',
+    distanceLabel: '21.1 Mly',
+    lightTimeLabel: '21.1 Myr',
+    diameterLabel: '8 Mly',
+    massOrRedshift: '~1.8 × 10¹² M☉',
+    accentHex: '#60a5fa',
+    pos: { x: 64, y: 20, z: -64 },
+    visualRadius: 5.5,
+    kind: 'spiral',
+    summary:
+      'Anchored by the 170,000-light-year-wide Pinwheel Galaxy (M101) and its companion spirals along the outer Ursa Major spur.',
+    highlights: ['Marks the transitional arc between M81 and Ursa Major'],
+  },
+  {
+    id: 'vg-ursa-major',
+    name: 'Ursa Major Cluster',
+    shortLabel: 'Ursa Major Groups',
+    tier: 'virgo',
+    classification: 'Spiral-Rich Loose Cluster (~80 galaxies)',
+    distanceLabel: '60 Mly',
+    lightTimeLabel: '60 Myr',
+    diameterLabel: '22 Mly',
+    massOrRedshift: '~5 × 10¹³ M☉',
+    accentHex: '#c4b5fd',
+    pos: { x: 92, y: 14, z: -18 },
+    visualRadius: 7.4,
+    kind: 'cluster',
+    summary:
+      'A low-density, gas-rich supercluster subgroup dominated by luminous spiral galaxies without a single giant elliptical at its center.',
+    highlights: ['Co-moving northern partner to the Virgo Cluster'],
+  },
+  {
+    id: 'vg-leo-i',
+    name: 'Leo I Group (M96 / Leo Triplet)',
+    shortLabel: 'Leo I Group',
+    tier: 'virgo',
+    classification: 'Galaxy Group (~20 galaxies)',
+    distanceLabel: '35 Mly',
+    lightTimeLabel: '35 Myr',
+    diameterLabel: '12 Mly',
+    massOrRedshift: '~4 × 10¹² M☉',
+    accentHex: '#fcd34d',
+    pos: { x: 76, y: -12, z: 32 },
+    visualRadius: 5.8,
+    kind: 'cluster',
+    summary:
+      'Home to M95, M96, M105, and the famous Leo Triplet (M65, M66, NGC 3628), surrounded by a vast primordial intergalactic hydrogen ring.',
+    highlights: ['Connected directly to the southern wing of Virgo'],
+  },
+  {
+    id: 'vg-leo-ii',
+    name: 'Leo II Groups',
+    shortLabel: 'Leo II Groups',
+    tier: 'virgo',
+    classification: 'Southern Supercluster Chain',
+    distanceLabel: '70 Mly',
+    lightTimeLabel: '70 Myr',
+    diameterLabel: '30 Mly',
+    massOrRedshift: '~1.2 × 10¹³ M☉',
+    accentHex: '#f472b6',
+    pos: { x: 54, y: -22, z: 76 },
+    visualRadius: 6.2,
+    kind: 'filament',
+    summary:
+      'A sprawling chain of smaller galaxy groups tracing the long southern filamentary tail of the Virgo Supercluster.',
+    highlights: ['Marks the 110-million-light-year outer rim of Virgo'],
+  },
+  {
+    id: 'vg-fornax',
+    name: 'Fornax Cluster',
+    shortLabel: 'Fornax Cluster',
+    tier: 'virgo',
+    classification: 'Rich Galaxy Cluster (~340 galaxies)',
+    distanceLabel: '62 Mly',
+    lightTimeLabel: '62 Myr',
+    diameterLabel: '14 Mly',
+    massOrRedshift: '~7 × 10¹³ M☉',
+    accentHex: '#fb923c',
+    pos: { x: -72, y: -18, z: 48 },
+    visualRadius: 7.2,
+    kind: 'cluster',
+    summary:
+      'The second richest galaxy cluster within 100 million light-years after Virgo, anchored by NGC 1399 and the barred spiral NGC 1365.',
+    highlights: ['Anchors the Southern Supercluster filament strand'],
+  },
+
+  // ================= TIER 6B: COSMIC WEB (1 unit = 12.0 Mly) =================
+  {
+    id: 'cw-laniakea-node',
+    name: 'Laniakea Supercluster Node',
+    shortLabel: 'Laniakea · You Are Here',
+    tier: 'cosmicweb',
+    classification: 'Gravitational Basin Intersection',
+    distanceLabel: '0 Gly (Origin)',
+    lightTimeLabel: '0 yr',
+    diameterLabel: '520 Mly',
+    massOrRedshift: '~1 × 10¹⁷ M☉',
+    accentHex: '#ffe68a',
+    pos: { x: 0, y: 0, z: 0 },
+    visualRadius: 12.5,
+    kind: 'attractor',
+    summary:
+      'Our blazing intersection within the large-scale dark matter cosmic web, where 100,000 galaxies flow inward along violet-magenta filaments toward the Great Attractor.',
+    highlights: [
+      'Zoom inward below 170 Mly to drop directly into the Laniakea Supercluster',
+      'Surrounded by deep cosmic voids devoid of luminous matter',
+    ],
+  },
+  {
+    id: 'cw-shapley-ridge',
+    name: 'Shapley Concentration Ridge',
+    shortLabel: 'Shapley Ridge',
+    tier: 'cosmicweb',
+    classification: 'Supercluster Web Intersection',
+    distanceLabel: '650 Mly',
+    lightTimeLabel: '650 Myr',
+    diameterLabel: '400 Mly',
+    massOrRedshift: '~1 × 10¹⁸ M☉ · z = 0.046',
+    accentHex: '#fef08a',
+    pos: { x: 74, y: 22, z: -48 },
+    visualRadius: 14.0,
+    kind: 'attractor',
+    summary:
+      'The densest gravitational knot in the local billion light-years, drawing Laniakea and neighboring dark-matter filaments along a glowing amber-gold spine.',
+    highlights: ['Dominates the bulk velocity flow of the local cosmic web'],
+  },
+  {
+    id: 'cw-pisces-cetus',
+    name: 'Pisces–Cetus Supercluster Complex',
+    shortLabel: 'Pisces–Cetus Filament',
+    tier: 'cosmicweb',
+    classification: 'Galaxy Filament Complex',
+    distanceLabel: '800 Mly',
+    lightTimeLabel: '800 Myr',
+    diameterLabel: '1.0 Gly × 150 Mly',
+    massOrRedshift: '~1 × 10¹⁸ M☉',
+    accentHex: '#f274c4',
+    pos: { x: -96, y: -18, z: -56 },
+    visualRadius: 11.5,
+    kind: 'filament',
+    summary:
+      'A colossal billion-light-year ribbon of intertwined dark-matter filaments linking Laniakea, Perseus–Pegasus, and Sculptor across the local web.',
+    highlights: ['One of the largest contiguous filamentary walls discovered near us'],
+  },
+  {
+    id: 'cw-sloan-wall',
+    name: 'Sloan Great Wall',
+    shortLabel: 'Sloan Great Wall',
+    tier: 'cosmicweb',
+    classification: 'Cosmic Filament Sheet',
+    distanceLabel: '1.0 Gly',
+    lightTimeLabel: '1.0 Gyr',
+    diameterLabel: '1.38 Gly long',
+    massOrRedshift: 'z ≈ 0.073',
+    accentHex: '#e879f9',
+    pos: { x: 32, y: -38, z: 112 },
+    visualRadius: 12.0,
+    kind: 'filament',
+    summary:
+      'A luminous multi-strand wall of rich Abell galaxy clusters woven along high-density dark matter ridges mapped by the Sloan Digital Sky Survey.',
+    highlights: ['Nearly three times longer than the CfA2 Great Wall'],
+  },
+  {
+    id: 'cw-vela-supercluster',
+    name: 'Vela Supercluster',
+    shortLabel: 'Vela Supercluster',
+    tier: 'cosmicweb',
+    classification: 'Massive Filament Node',
+    distanceLabel: '865 Mly',
+    lightTimeLabel: '865 Myr',
+    diameterLabel: '380 Mly',
+    massOrRedshift: '~1 × 10¹⁷ – 10¹⁸ M☉ · z = 0.06',
+    accentHex: '#fbbf24',
+    pos: { x: -64, y: 42, z: 82 },
+    visualRadius: 11.0,
+    kind: 'cluster',
+    summary:
+      'Hidden behind the dusty Zone of Avoidance of the Milky Way until 2016, Vela is a giant merging filament nexus pulling on our local cosmic neighborhood.',
+    highlights: ['Helps explain the residual dipole motion of the Local Group'],
+  },
+  {
+    id: 'cw-sculptor-void',
+    name: 'Sculptor Supervoid',
+    shortLabel: 'Sculptor Void',
+    tier: 'cosmicweb',
+    classification: 'Underdense Cosmic Void',
+    distanceLabel: '480 Mly',
+    lightTimeLabel: '480 Myr',
+    diameterLabel: '300 Mly',
+    massOrRedshift: 'δ ≈ −0.85 underdensity',
+    accentHex: '#7c3aed',
+    pos: { x: -48, y: -46, z: 18 },
+    visualRadius: 16.0,
+    kind: 'void',
+    summary:
+      'A vast pitch-black cavern between magenta-violet dark-matter walls where cosmic expansion empties matter outward onto surrounding supercluster ridges.',
+    highlights: ['Illustrates how >75% of cosmic volume consists of sparse voids'],
+  },
+  {
+    id: 'cw-bootes-void',
+    name: 'Boötes Void',
+    shortLabel: 'Boötes Void',
+    tier: 'cosmicweb',
+    classification: 'Giant Spherical Supervoid',
+    distanceLabel: '700 Mly',
+    lightTimeLabel: '700 Myr',
+    diameterLabel: '330 Mly',
+    massOrRedshift: 'z ≈ 0.052 · ~60 galaxies',
+    accentHex: '#8b5cf6',
+    pos: { x: 88, y: -24, z: 34 },
+    visualRadius: 18.0,
+    kind: 'void',
+    summary:
+      'Known as the Great Nothing—a 330-million-light-year cavity so sparse that fewer than 60 galaxies have been identified across its entire volume.',
+    highlights: ['Carved by repulsive dark-matter evacuation toward adjacent filaments'],
+  },
 ];
 
 export const EXTRAGALACTIC_BY_ID: Record<string, ExtragalacticEntry> = Object.fromEntries(
@@ -486,7 +935,9 @@ export type CosmicLadderMode =
   | 'neighborhood'
   | 'milkyway'
   | 'localgroup'
+  | 'virgo'
   | 'supercluster'
+  | 'cosmicweb'
   | 'universe';
 
 export interface CosmicCheckpoint {
@@ -498,14 +949,16 @@ export interface CosmicCheckpoint {
   focusEarth?: boolean;
 }
 
-/** 7 inside-out milestones matching the continuous logarithmic slider (u in [0, 1]). */
+/** 9 inside-out milestones matching the 8-tier continuous logarithmic slider (u in [0, 1]). */
 export const COSMIC_CHECKPOINTS: CosmicCheckpoint[] = [
   { id: 'earth', label: 'Earth', u: 0.0, viewMode: 'solar', distUnits: 3.6, focusEarth: true },
-  { id: 'solar', label: 'Solar', u: 0.13, viewMode: 'solar', distUnits: 92 },
-  { id: 'neighborhood', label: 'Stars', u: 0.31, viewMode: 'neighborhood', distUnits: 24 },
-  { id: 'milkyway', label: 'Milky Way', u: 0.52, viewMode: 'milkyway', distUnits: 145 },
-  { id: 'localgroup', label: 'Local Group', u: 0.72, viewMode: 'localgroup', distUnits: 95 },
-  { id: 'supercluster', label: 'Laniakea', u: 0.86, viewMode: 'supercluster', distUnits: 155 },
+  { id: 'solar', label: 'Solar', u: 0.09, viewMode: 'solar', distUnits: 92 },
+  { id: 'neighborhood', label: 'Stars', u: 0.22, viewMode: 'neighborhood', distUnits: 24 },
+  { id: 'milkyway', label: 'Milky Way', u: 0.36, viewMode: 'milkyway', distUnits: 145 },
+  { id: 'localgroup', label: 'Local Group', u: 0.50, viewMode: 'localgroup', distUnits: 95 },
+  { id: 'virgo', label: 'Virgo', u: 0.62, viewMode: 'virgo', distUnits: 140 },
+  { id: 'supercluster', label: 'Laniakea', u: 0.74, viewMode: 'supercluster', distUnits: 155 },
+  { id: 'cosmicweb', label: 'Cosmic Web', u: 0.87, viewMode: 'cosmicweb', distUnits: 185 },
   { id: 'universe', label: 'Universe', u: 1.0, viewMode: 'universe', distUnits: 520 },
 ];
 
@@ -519,12 +972,14 @@ interface LadderSegment {
 }
 
 export const COSMIC_LADDER_SEGMENTS: LadderSegment[] = [
-  { mode: 'solar', uMin: 0.0, uMax: 0.22, dMin: 3.4, dMax: 760, tierTitle: 'Solar System' },
-  { mode: 'neighborhood', uMin: 0.22, uMax: 0.40, dMin: 1.55, dMax: 2200, tierTitle: 'Stellar Neighborhood' },
-  { mode: 'milkyway', uMin: 0.40, uMax: 0.65, dMin: 34, dMax: 540, tierTitle: 'Milky Way Galaxy' },
-  { mode: 'localgroup', uMin: 0.65, uMax: 0.78, dMin: 12.5, dMax: 325, tierTitle: 'Local Group' },
-  { mode: 'supercluster', uMin: 0.78, uMax: 0.90, dMin: 14.5, dMax: 385, tierTitle: 'Laniakea Supercluster' },
-  { mode: 'universe', uMin: 0.90, uMax: 1.0, dMin: 19, dMax: 560, tierTitle: 'Observable Universe' },
+  { mode: 'solar', uMin: 0.0, uMax: 0.16, dMin: 3.4, dMax: 760, tierTitle: 'Solar System' },
+  { mode: 'neighborhood', uMin: 0.16, uMax: 0.29, dMin: 1.55, dMax: 2200, tierTitle: 'Interstellar Neighbourhood' },
+  { mode: 'milkyway', uMin: 0.29, uMax: 0.44, dMin: 34, dMax: 540, tierTitle: 'Milky Way Galaxy' },
+  { mode: 'localgroup', uMin: 0.44, uMax: 0.56, dMin: 12.5, dMax: 325, tierTitle: 'Local Group' },
+  { mode: 'virgo', uMin: 0.56, uMax: 0.68, dMin: 13.0, dMax: 340, tierTitle: 'Virgo Supercluster' },
+  { mode: 'supercluster', uMin: 0.68, uMax: 0.80, dMin: 14.5, dMax: 385, tierTitle: 'Laniakea Supercluster' },
+  { mode: 'cosmicweb', uMin: 0.80, uMax: 0.91, dMin: 15.0, dMax: 410, tierTitle: 'Cosmic Web' },
+  { mode: 'universe', uMin: 0.91, uMax: 1.0, dMin: 19, dMax: 560, tierTitle: 'Observable Universe' },
 ];
 
 function clamp01(v: number): number {
@@ -613,12 +1068,29 @@ export function formatCosmicReadout(
       tierText: 'Local Group',
     };
   }
+  if (mode === 'virgo') {
+    const mly = d * 0.5;
+    return {
+      distanceText: `${Math.round(mly).toLocaleString()} Mly`,
+      lightTimeText: `${Math.round(mly).toLocaleString()} Myr`,
+      tierText: 'Virgo Supercluster',
+    };
+  }
   if (mode === 'supercluster') {
     const mly = d * 2.0;
     return {
       distanceText: mly < 1000 ? `${Math.round(mly).toLocaleString()} Mly` : `${(mly / 1000).toFixed(2)} Gly`,
       lightTimeText: mly < 1000 ? `${Math.round(mly).toLocaleString()} Myr` : `${(mly / 1000).toFixed(2)} Gyr`,
-      tierText: mly < 140 ? 'Virgo Supercluster' : 'Laniakea Supercluster',
+      tierText: 'Laniakea Supercluster',
+    };
+  }
+  if (mode === 'cosmicweb') {
+    const mly = d * 12.0;
+    const gly = mly / 1000;
+    return {
+      distanceText: gly < 1 ? `${Math.round(mly).toLocaleString()} Mly` : `${gly.toFixed(2)} Gly`,
+      lightTimeText: gly < 1 ? `${Math.round(mly).toLocaleString()} Myr` : `${gly.toFixed(2)} Gyr`,
+      tierText: 'Cosmic Web',
     };
   }
   if (mode === 'universe') {
@@ -626,7 +1098,7 @@ export function formatCosmicReadout(
     return {
       distanceText: `${gly.toFixed(1)} Gly`,
       lightTimeText: gly > 40 ? '13.8 Gyr horizon' : `${Math.min(13.8, gly * 0.36).toFixed(1)} Gyr`,
-      tierText: gly > 38 ? 'Observable Universe · 93 Gly' : 'Cosmic Web',
+      tierText: 'Observable Universe · 93 Gly',
     };
   }
   return {

@@ -36,6 +36,7 @@ import { NeighborhoodControlsState } from './stellarModels';
 import { SolarSkyBridgeAssembly } from './solarSkyBridge';
 import type { ExtragalacticTier } from '../astronomy/extragalacticCatalog';
 import type { ExtragalacticStageHandles } from './extragalacticModels';
+import type { CosmicWebSettings } from '../astronomy/cosmicWebConfig';
 
 export type DeepSpaceStage = ExoticBodyId | 'ton618';
 export type ViewMode =
@@ -130,6 +131,7 @@ export interface SolarSystemCanvasProps {
   extragalacticFocusNonce?: number;
   cosmicScaleSeekRequest?: CosmicScaleSeekRequest | null;
   cosmicTour?: CosmicTourRuntimeState;
+  cosmicWebSettings?: CosmicWebSettings;
   neighborhoodControls: NeighborhoodControlsState;
   neighborhoodFlyNonce: number;
   neighborhoodWaypoint: NeighborhoodWaypointRequest | null;
@@ -146,6 +148,7 @@ export interface SolarSystemCanvasProps {
   showVectors: boolean;
   showConstellations: boolean;
   showSolarFlares: boolean;
+  trueScalePlanets?: boolean;
   overviewNonce: number;
   flyToNonce: number;
   syncLiveNonce: number;
@@ -192,6 +195,7 @@ export interface CanvasRuntimeProps {
   selectedLocalBodyId: string | null;
   selectedExtragalacticId?: string | null;
   cosmicTour?: CosmicTourRuntimeState;
+  cosmicWebSettings?: CosmicWebSettings;
   neighborhoodControls: NeighborhoodControlsState;
   isPlaying: boolean;
   speedDaysPerSec: number;
@@ -205,6 +209,7 @@ export interface CanvasRuntimeProps {
   showVectors: boolean;
   showConstellations: boolean;
   showSolarFlares: boolean;
+  trueScalePlanets?: boolean;
   onSelectBody: (id: CelestialBodyId | null) => void;
   onSelectStellarId: (id: string | null) => void;
   onSelectLocalBody: (localBodyId: string | null, parentStellarId?: string | null) => void;
@@ -400,7 +405,13 @@ export function isDeepSpaceView(mode: ViewMode): mode is DeepSpaceStage {
 }
 
 export function isExtragalacticView(mode: ViewMode): mode is ExtragalacticTier {
-  return mode === 'localgroup' || mode === 'supercluster' || mode === 'universe';
+  return (
+    mode === 'localgroup' ||
+    mode === 'virgo' ||
+    mode === 'supercluster' ||
+    mode === 'cosmicweb' ||
+    mode === 'universe'
+  );
 }
 
 // Relative planetary mass weights for dynamic Spacetime Gravity Well dips

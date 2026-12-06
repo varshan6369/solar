@@ -308,13 +308,13 @@ export function buildAllSpacecraftAssemblies(): Record<SpacecraftId, SpacecraftA
     orbitRadius?: number;
     hitRadius: number;
   }> = [
-    { id: 'iss', model: buildIssGroup(), scale: 1.0, glbUrl: '/models/iss.glb', glbNormalizedRadius: 0.34, orbitRadius: 1.18, hitRadius: 0.48 },
-    { id: 'hubble', model: buildIssGroup(), scale: 0.96, glbUrl: '/models/hubble.glb', glbNormalizedRadius: 0.38, orbitRadius: 1.38, hitRadius: 0.56 },
-    { id: 'jwst', model: buildJwstGroup(), scale: 1.15, glbUrl: '/models/jwst.glb', glbNormalizedRadius: 0.32, hitRadius: 0.55 },
-    { id: 'parker', model: buildJunoGroup(), scale: 1.75, glbUrl: '/models/parker.glb', glbNormalizedRadius: 0.44, orbitRadius: 8.6, hitRadius: 1.25 },
-    { id: 'juno', model: buildJunoGroup(), scale: 1.35, glbUrl: '/models/juno.glb', glbNormalizedRadius: 0.36, orbitRadius: 2.8, hitRadius: 0.65 },
-    { id: 'cassini', model: buildVoyagerGroup(), scale: 1.35, glbUrl: '/models/cassini.glb', glbNormalizedRadius: 0.38, orbitRadius: 3.35, hitRadius: 0.85 },
-    { id: 'voyager1', model: buildVoyagerGroup(), scale: 3.2, glbUrl: '/models/voyager1.glb', glbNormalizedRadius: 0.42, hitRadius: 2.2 },
+    { id: 'iss', model: buildIssGroup(), scale: 0.42, glbUrl: '/models/iss.glb', glbNormalizedRadius: 0.24, orbitRadius: 1.24, hitRadius: 0.36 },
+    { id: 'hubble', model: buildIssGroup(), scale: 0.38, glbUrl: '/models/hubble.glb', glbNormalizedRadius: 0.22, orbitRadius: 1.44, hitRadius: 0.38 },
+    { id: 'jwst', model: buildJwstGroup(), scale: 0.55, glbUrl: '/models/jwst.glb', glbNormalizedRadius: 0.24, hitRadius: 0.42 },
+    { id: 'parker', model: buildJunoGroup(), scale: 0.72, glbUrl: '/models/parker.glb', glbNormalizedRadius: 0.26, orbitRadius: 10.2, hitRadius: 0.75 },
+    { id: 'juno', model: buildJunoGroup(), scale: 0.62, glbUrl: '/models/juno.glb', glbNormalizedRadius: 0.26, orbitRadius: 4.1, hitRadius: 0.58 },
+    { id: 'cassini', model: buildVoyagerGroup(), scale: 0.62, glbUrl: '/models/cassini.glb', glbNormalizedRadius: 0.26, orbitRadius: 5.8, hitRadius: 0.68 },
+    { id: 'voyager1', model: buildVoyagerGroup(), scale: 1.35, glbUrl: '/models/voyager1.glb', glbNormalizedRadius: 0.32, hitRadius: 1.45 },
   ];
 
   specs.forEach(({ id, model, scale, glbUrl, glbNormalizedRadius, orbitRadius, hitRadius }, idx) => {

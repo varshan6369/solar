@@ -17,7 +17,9 @@ import {
   searchNextSolarEclipse,
 } from '../astronomy/ephemeris';
 
-type FeedTab = 'neos' | 'missions' | 'apod' | 'epic' | 'eclipses';
+import { TelescopeMediaStrip } from './TelescopeMediaStrip';
+
+type FeedTab = 'neos' | 'missions' | 'telescope' | 'apod' | 'epic' | 'eclipses';
 
 interface NeoItem {
   id: string;
@@ -79,6 +81,8 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
   onJumpToJd,
 }) => {
   const [tab, setTab] = useState<FeedTab>('neos');
+  const [telescopePreset, setTelescopePreset] = useState<string>('James Webb Space Telescope');
+  const [telescopeVideosOnly, setTelescopeVideosOnly] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
 
   const [neosSource, setNeosSource] = useState<'idle' | 'live' | 'offline'>('idle');
@@ -100,11 +104,13 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
 
   const [solarEclipse, setSolarEclipse] = useState<EclipsePrediction | null>(null);
   const [lunarEclipse, setLunarEclipse] = useState<EclipsePrediction | null>(null);
+  const simJdRef = React.useRef(simJd);
+  simJdRef.current = simJd;
 
   const loadTab = useCallback(async (target: FeedTab, forceRefresh = false) => {
     if (target === 'eclipses') {
-      setSolarEclipse(searchNextSolarEclipse(simJd));
-      setLunarEclipse(searchNextLunarEclipse(simJd));
+      setSolarEclipse(searchNextSolarEclipse(simJdRef.current));
+      setLunarEclipse(searchNextLunarEclipse(simJdRef.current));
       return;
     }
 
@@ -160,7 +166,7 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [simJd]);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -168,11 +174,11 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
     else if (tab === 'missions' && missionsSource === 'idle') void loadTab('missions');
     else if (tab === 'apod' && apodSource === 'idle') void loadTab('apod');
     else if (tab === 'epic' && epicSource === 'idle') void loadTab('epic');
-    else if (tab === 'eclipses') {
-      setSolarEclipse(searchNextSolarEclipse(simJd));
-      setLunarEclipse(searchNextLunarEclipse(simJd));
+    else if (tab === 'eclipses' && !solarEclipse && !lunarEclipse) {
+      setSolarEclipse(searchNextSolarEclipse(simJdRef.current));
+      setLunarEclipse(searchNextLunarEclipse(simJdRef.current));
     }
-  }, [open, tab, neosSource, missionsSource, apodSource, epicSource, loadTab, simJd]);
+  }, [open, tab, neosSource, missionsSource, apodSource, epicSource, solarEclipse, lunarEclipse, loadTab]);
 
   if (!open) return null;
 
@@ -230,6 +236,7 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
           [
             { id: 'neos', label: 'NEOs' },
             { id: 'missions', label: 'Missions' },
+            { id: 'telescope', label: 'Telescope' },
             { id: 'eclipses', label: 'Eclipses' },
             { id: 'apod', label: 'APOD' },
             { id: 'epic', label: 'EPIC Earth' },
@@ -547,6 +554,49 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
               <p>{epicMsg || 'DSCOVR EPIC archive currently unavailable.'}</p>
             </div>
           )
+        )}
+        {/* TAB 6: Live NASA / JWST / Hubble / Chandra Telescope Archive & Videos */}
+        {!loading && tab === 'telescope' && (
+          <div className="space-y-3">
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Live public-domain observations and MP4 mission footage directly from NASA&apos;s Image &amp; Video Library (JWST, Hubble, Chandra, SDO).
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: 'JWST', q: 'James Webb Space Telescope', vid: false },
+                { label: 'Hubble Deep', q: 'Hubble galaxy cluster', vid: false },
+                { label: 'Chandra X-Ray', q: 'Chandra nebula black hole', vid: false },
+                { label: 'Solar SDO', q: 'Solar Dynamics Observatory flare', vid: false },
+                { label: 'Videos', q: 'James Webb Hubble nebula', vid: true },
+              ].map((chip) => {
+                const isActive =
+                  telescopePreset === chip.q && telescopeVideosOnly === chip.vid;
+                return (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={() => {
+                      setTelescopePreset(chip.q);
+                      setTelescopeVideosOnly(chip.vid);
+                    }}
+                    className={`px-2 py-1 rounded text-[10px] font-mono border transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-sky-500/20 text-sky-200 border-sky-400/50'
+                        : 'bg-white/[0.03] text-slate-400 border-white/10 hover:text-slate-100'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+            <TelescopeMediaStrip
+              query={telescopePreset}
+              label={telescopeVideosOnly ? 'Official NASA Videos (MP4)' : telescopePreset}
+              mediaMode={telescopeVideosOnly ? 'video' : 'image'}
+              limit={9}
+            />
+          </div>
         )}
       </div>
     </aside>

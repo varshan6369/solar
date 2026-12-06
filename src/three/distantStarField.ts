@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MAJOR_CONSTELLATIONS } from '../astronomy/constellations';
-import { checkRepoAssetExists } from './repoAssets';
+import { HygCatalogObject, loadHygBrightCatalog } from '../astronomy/hygCache';
 
 const J2000_OBLIQUITY_RAD = THREE.MathUtils.degToRad(23.4392911);
 const COS_OBL = Math.cos(J2000_OBLIQUITY_RAD);
@@ -149,17 +149,6 @@ const J2000_ANCHOR_STARS: ReadonlyArray<readonly [number, number, number, number
   [18.7389, 39.6699, 4.60, 0.16],    // Epsilon Lyr
 ];
 
-type HygCatalogObject = {
-  ra?: number;
-  raHours?: number;
-  dec?: number;
-  decDeg?: number;
-  mag: number;
-  ci?: number;
-  bv?: number;
-};
-
-type HygCatalogRow = readonly [number, number, number, number] | HygCatalogObject;
 
 function equatorialToEclipticScene(
   raHours: number,
@@ -245,6 +234,7 @@ export class DistantStarField {
     const twinkleSpeeds = new Float32Array(starCount);
     const seeds = new Float32Array(starCount);
     const scintAmps = new Float32Array(starCount);
+    const starKinds = new Float32Array(starCount); // 0=MS, 1=O/B halo, 2=K/M giant pulser, 3=visual binary
 
     const tempPos = new THREE.Vector3();
     const tempCol = new THREE.Color();
@@ -263,17 +253,39 @@ export class DistantStarField {
       positions[slot * 3 + 2] = tempPos.z;
       depths[slot] = 1.0;
 
-      const clampedMag = Math.max(-1.5, Math.min(7.5, vMag));
-      const starSize = THREE.MathUtils.clamp(14.5 - clampedMag * 2.0, 2.2, 16.2);
+      const clampedMag = Math.max(-1.5, Math.min(8.5, vMag));
+      // True wide-dynamic-range astronomical flux feel: anchor stars pop crisply over fine faint background
+      const starSize = THREE.MathUtils.clamp(16.0 - clampedMag * 2.15, 1.85, 18.5);
       sizes[slot] = starSize;
-      magnitudes[slot] = Math.max(0.24, Math.min(1.6, Math.pow(10, -0.18 * (clampedMag - 3.4))));
+      magnitudes[slot] = Math.max(0.18, Math.min(1.85, Math.pow(10, -0.20 * (clampedMag - 3.3))));
 
       bvIndexToLinearRgb(bvIndex, tempCol);
-      const lumScale = 0.58 + 0.42 * Math.min(1.25, magnitudes[slot]);
-      colors[slot * 3] = tempCol.r * lumScale;
-      colors[slot * 3 + 1] = tempCol.g * lumScale;
-      colors[slot * 3 + 2] = tempCol.b * lumScale;
-      scintAmps[slot] = clampedMag < 2.0 ? 0.12 : 0.07;
+      // Subtle realistic blackbody color purity without oversaturated confetti tints
+      const avg = (tempCol.r + tempCol.g + tempCol.b) / 3;
+      const satBoost = bvIndex < 0.0 || bvIndex > 0.9 ? 1.08 : 1.03;
+      const sr = THREE.MathUtils.clamp(avg + (tempCol.r - avg) * satBoost, 0, 1);
+      const sg = THREE.MathUtils.clamp(avg + (tempCol.g - avg) * satBoost, 0, 1);
+      const sb = THREE.MathUtils.clamp(avg + (tempCol.b - avg) * satBoost, 0, 1);
+      const lumScale = 0.56 + 0.44 * Math.min(1.3, magnitudes[slot]);
+      colors[slot * 3] = sr * lumScale;
+      colors[slot * 3 + 1] = sg * lumScale;
+      colors[slot * 3 + 2] = sb * lumScale;
+
+      // Classify real catalog star into physically motivated visual class using B-V color & brightness
+      if (bvIndex <= -0.05 && clampedMag < 4.4) {
+        starKinds[slot] = 1.0; // Hot O/B supergiant / blue-white star with sapphire optical corona
+        scintAmps[slot] = 0.14;
+      } else if (bvIndex >= 1.15 && clampedMag < 5.0) {
+        starKinds[slot] = 2.0; // Evolved K/M red-orange giant / supergiant (slow irregular variability)
+        scintAmps[slot] = 0.22;
+      } else if (clampedMag < 4.8 && ((slot * 2654435761) >>> 0) % 13 === 0) {
+        starKinds[slot] = 3.0; // Tight visual binary pair (e.g. Albireo / Mizar / Castor character)
+        sizes[slot] = Math.max(starSize, 6.4);
+        scintAmps[slot] = 0.11;
+      } else {
+        starKinds[slot] = 0.0;
+        scintAmps[slot] = clampedMag < 2.4 ? 0.16 : 0.10;
+      }
     };
 
     // Build deduplicated combined J2000 bright sky catalog (anchor table + all constellation stars)
@@ -296,12 +308,183 @@ export class DistantStarField {
       }
     }
 
-    // Reserve slots strictly for verified J2000 catalog stars (zero synthetic random particles)
+    // Deterministic pseudo-random generator for faint unresolved galactic & deep-field stars (V > 6.4)
+    let seedState = 0x2c1b3c6d;
+    const nextRand = (): number => {
+      seedState |= 0;
+      seedState = (seedState + 0x6d2b79f5) | 0;
+      let t = Math.imul(seedState ^ (seedState >>> 15), 1 | seedState);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    // True J2000 IAU Galactic frame basis in ecliptic scene coordinates:
+    // North Galactic Pole: RA = 12h 51m 26.28s (12.8573h), Dec = +27.1283°
+    // Galactic Center (Sgr A*): RA = 17h 45m 40.04s (17.7611h), Dec = -29.0078°
+    const galPole = new THREE.Vector3();
+    const galCenter = new THREE.Vector3();
+    equatorialToEclipticScene(12.8573, 27.1283, 1, galPole);
+    galPole.normalize();
+    equatorialToEclipticScene(17.7611, -29.0078, 1, galCenter);
+    galCenter.addScaledVector(galPole, -galCenter.dot(galPole)).normalize();
+    const galEast = new THREE.Vector3().crossVectors(galPole, galCenter).normalize();
+
+    // Real-sky inspired open-cluster & globular-cluster knot centers (galactic lon lDeg, lat bDeg, spreadDeg, isYoungOB)
+    const clusterCenters: Array<readonly [number, number, number, boolean]> = [
+      [166.6, -23.5, 1.4, true],  // Pleiades-like OB knot
+      [209.0, -19.4, 2.2, true],  // Orion OB1 association
+      [134.8, -3.7, 1.3, true],   // Double Cluster in Perseus
+      [287.6, -0.6, 2.4, true],   // Carina OB star cloud
+      [353.2, 0.7, 2.1, true],    // Scorpius / Butterfly region
+      [75.5, 1.2, 2.6, true],     // Cygnus star cloud
+      [6.0, -1.3, 2.8, false],    // Sagittarius Lagoon/M24 cloud
+      [2.5, -3.4, 3.2, false],    // Baade's Window warm bulge knot
+      [309.1, 14.9, 0.9, false],  // Omega Centauri globular knot
+      [59.0, 40.9, 0.7, false],   // M13 Hercules globular knot
+      [305.9, -44.9, 0.8, false], // 47 Tucanae globular knot
+      [280.5, -32.9, 3.4, true],  // Large Magellanic Cloud direction
+      [302.8, -44.3, 1.8, true],  // Small Magellanic Cloud direction
+      [205.5, -1.7, 1.6, true],   // Rosette / Monoceros OB knot
+    ];
+
+    const fillUnresolvedDeepField = (startSlot: number) => {
+      seedState = 0x2c1b3c6d;
+      const rSphere = maxRadius * 0.992;
+      for (let i = startSlot; i < starCount; i++) {
+        const popRoll = nextRand();
+        let isGalacticBand = false;
+        let bv = 0.45;
+
+        if (popRoll < 0.08) {
+          // 8%: Open-cluster, globular-cluster, and Magellanic star-cloud knots
+          isGalacticBand = true;
+          const [lDeg, bDeg, spreadDeg, isYoungOB] =
+            clusterCenters[Math.floor(nextRand() * clusterCenters.length)];
+          const u1 = Math.max(1e-5, nextRand());
+          const u2 = nextRand();
+          const rad = Math.sqrt(-2.0 * Math.log(u1)) * spreadDeg * 0.48;
+          const ang = u2 * Math.PI * 2;
+          const lRad = THREE.MathUtils.degToRad(lDeg + Math.cos(ang) * rad);
+          const bRad = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(bDeg + Math.sin(ang) * rad, -88, 88));
+          const cosB = Math.cos(bRad);
+          tempPos
+            .copy(galCenter)
+            .multiplyScalar(cosB * Math.cos(lRad))
+            .addScaledVector(galEast, cosB * Math.sin(lRad))
+            .addScaledVector(galPole, Math.sin(bRad))
+            .multiplyScalar(rSphere);
+
+          const magRoll = Math.pow(nextRand(), 2.3);
+          sizes[i] = 1.2 + magRoll * 3.1;
+          magnitudes[i] = 0.09 + magRoll * 0.34;
+          bv = isYoungOB ? -0.25 + nextRand() * 0.55 : 0.42 + nextRand() * 0.95;
+          starKinds[i] = isYoungOB && magRoll > 0.72 ? 1.0 : !isYoungOB && magRoll > 0.76 ? 2.0 : 0.0;
+          depths[i] = 0.94 + nextRand() * 0.06;
+        } else if (popRoll < 0.66) {
+          // 58%: Unresolved IAU Galactic plane starlight band with Great Rift dark dust lanes
+          isGalacticBand = true;
+          const u1 = Math.max(1e-5, nextRand());
+          const u2 = nextRand();
+          const gauss = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+          const sigmaDeg = nextRand() < 0.66 ? 5.8 : 14.8;
+          const bRad = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(gauss * sigmaDeg, -68, 68));
+          let lRad = nextRand() * Math.PI * 2;
+          if (nextRand() < 0.36) {
+            lRad = (nextRand() - 0.5) * Math.PI * 0.90;
+          }
+          const cosB = Math.cos(bRad);
+          tempPos
+            .copy(galCenter)
+            .multiplyScalar(cosB * Math.cos(lRad))
+            .addScaledVector(galEast, cosB * Math.sin(lRad))
+            .addScaledVector(galPole, Math.sin(bRad))
+            .multiplyScalar(rSphere);
+
+          // Multi-harmonic Great Rift & Cygnus-Aquila dark molecular dust-lane extinction
+          const riftCenter = 0.012 * Math.sin(lRad * 3.0 + 0.4);
+          const riftWave =
+            0.48 +
+            0.30 * Math.sin(lRad * 2.0 - 0.6) +
+            0.22 * Math.cos(lRad * 5.0 + 1.2);
+          const distFromRift = Math.abs(bRad - riftCenter);
+          const dustAtten =
+            distFromRift < 0.072
+              ? 0.22 + 0.78 * THREE.MathUtils.smoothstep(distFromRift, 0.008, 0.072) * riftWave
+              : 1.0;
+
+          const centerBoost = 0.68 + 0.48 * Math.max(0, Math.cos(lRad));
+          const magRoll = Math.pow(nextRand(), 2.8);
+          sizes[i] = 1.0 + magRoll * 2.6;
+          magnitudes[i] = (0.055 + magRoll * 0.25) * dustAtten * centerBoost;
+          // Galactic bulge is warmer old K/G population; outer arms mix hot O/B blue-white & M dwarfs
+          const nearBulge = Math.cos(lRad) > 0.45 && Math.abs(bRad) < 0.22;
+          bv = nearBulge ? 0.38 + nextRand() * 1.15 : -0.28 + nextRand() * 1.55;
+          starKinds[i] =
+            magRoll > 0.88 && bv < 0.0
+              ? 1.0
+              : magRoll > 0.86 && bv > 1.2
+                ? 2.0
+                : magRoll > 0.94 && nextRand() < 0.35
+                  ? 3.0
+                  : 0.0;
+          depths[i] = 0.90 + nextRand() * 0.10;
+        } else {
+          // 34%: Isotropic faint telescopic field stars (V = 6.5 .. 11.2) across full spectral range
+          const z = nextRand() * 2.0 - 1.0;
+          const phi = nextRand() * Math.PI * 2.0;
+          const rXY = Math.sqrt(Math.max(0, 1.0 - z * z));
+          tempPos.set(rXY * Math.cos(phi), z, rXY * Math.sin(phi)).multiplyScalar(rSphere);
+
+          const magRoll = Math.pow(nextRand(), 3.0);
+          sizes[i] = 0.95 + magRoll * 2.8;
+          magnitudes[i] = 0.06 + magRoll * 0.29;
+          // Realistic Salpeter/IMF-inspired B-V distribution (rich mix of K/M warm, G/F ivory, A/B blue-white)
+          const spec = nextRand();
+          bv =
+            spec < 0.12
+              ? -0.28 + nextRand() * 0.28
+              : spec < 0.40
+                ? 0.0 + nextRand() * 0.48
+                : spec < 0.72
+                  ? 0.48 + nextRand() * 0.45
+                  : 0.93 + nextRand() * 0.85;
+          starKinds[i] =
+            magRoll > 0.88 && bv > 1.2
+              ? 2.0
+              : magRoll > 0.92 && bv < -0.05
+                ? 1.0
+                : magRoll > 0.95 && nextRand() < 0.4
+                  ? 3.0
+                  : 0.0;
+          depths[i] = 0.84 + nextRand() * 0.16;
+        }
+
+        bvIndexToLinearRgb(bv, tempCol);
+        const avg = (tempCol.r + tempCol.g + tempCol.b) / 3;
+        const sat = 1.06;
+        positions[i * 3] = tempPos.x;
+        positions[i * 3 + 1] = tempPos.y;
+        positions[i * 3 + 2] = tempPos.z;
+        colors[i * 3] = THREE.MathUtils.clamp(avg + (tempCol.r - avg) * sat, 0, 1);
+        colors[i * 3 + 1] = THREE.MathUtils.clamp(avg + (tempCol.g - avg) * sat, 0, 1);
+        colors[i * 3 + 2] = THREE.MathUtils.clamp(avg + (tempCol.b - avg) * sat, 0, 1);
+        phases[i] = nextRand() * Math.PI * 2.0;
+        twinkleSpeeds[i] = starKinds[i] === 2.0 ? 0.35 + nextRand() * 0.65 : 0.75 + nextRand() * 1.45;
+        seeds[i] = isGalacticBand ? 1.0 : 0.0;
+        scintAmps[i] = starKinds[i] === 2.0 ? 0.22 : 0.11;
+      }
+    };
+
+    // Reserve leading slots for verified J2000 catalog stars, then fill unresolved galactic & deep-field layer
     const initialCatalogCount = Math.min(brightCatalog.length, starCount);
     for (let k = 0; k < initialCatalogCount; k++) {
       const [ra, dec, mag, bv] = brightCatalog[k];
       writeCatalogStar(k, ra, dec, mag, bv);
+      phases[k] = nextRand() * Math.PI * 2.0;
+      twinkleSpeeds[k] = starKinds[k] === 2.0 ? 0.25 + nextRand() * 0.4 : 0.4 + nextRand() * 0.8;
+      seeds[k] = 0.0;
     }
+    fillUnresolvedDeepField(initialCatalogCount);
 
     this.geometry = new THREE.BufferGeometry();
     const posAttr = new THREE.BufferAttribute(positions, 3);
@@ -309,29 +492,29 @@ export class DistantStarField {
     const sizeAttr = new THREE.BufferAttribute(sizes, 1);
     const depthAttr = new THREE.BufferAttribute(depths, 1);
     const magAttr = new THREE.BufferAttribute(magnitudes, 1);
+    const phaseAttr = new THREE.BufferAttribute(phases, 1);
+    const speedAttr = new THREE.BufferAttribute(twinkleSpeeds, 1);
+    const seedAttr = new THREE.BufferAttribute(seeds, 1);
     const scintAttr = new THREE.BufferAttribute(scintAmps, 1);
+    const kindAttr = new THREE.BufferAttribute(starKinds, 1);
 
     this.geometry.setAttribute('position', posAttr);
     this.geometry.setAttribute('aColor', colAttr);
     this.geometry.setAttribute('aSize', sizeAttr);
     this.geometry.setAttribute('aDepth', depthAttr);
     this.geometry.setAttribute('aMag', magAttr);
-    this.geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-    this.geometry.setAttribute('aTwinkleSpeed', new THREE.BufferAttribute(twinkleSpeeds, 1));
-    this.geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+    this.geometry.setAttribute('aPhase', phaseAttr);
+    this.geometry.setAttribute('aTwinkleSpeed', speedAttr);
+    this.geometry.setAttribute('aSeed', seedAttr);
     this.geometry.setAttribute('aScintAmp', scintAttr);
+    this.geometry.setAttribute('aStarKind', kindAttr);
     const geom = this.geometry;
-    geom.setDrawRange(0, initialCatalogCount);
+    geom.setDrawRange(0, starCount);
 
-    // Load real J2000 Hipparcos / HYG naked-eye star catalog (~5,044 stars, V <= 6.0)
+    // Load real J2000 Hipparcos / HYG star catalog (~13,144 stars) via shared singleton cache
     void (async () => {
-      if (!(await checkRepoAssetExists('/data/hyg_bright.json'))) return;
       try {
-        const res = await fetch('/data/hyg_bright.json');
-        if (!res.ok || this.disposed) return;
-        const ct = (res.headers.get('content-type') || '').toLowerCase();
-        if (ct.includes('text/html')) return;
-        const rows = (await res.json()) as HygCatalogRow[];
+        const rows = await loadHygBrightCatalog();
         if (!Array.isArray(rows) || this.disposed) return;
 
         const maxCatalog = Math.min(rows.length, starCount);
@@ -349,14 +532,20 @@ export class DistantStarField {
               obj.ci ?? obj.bv ?? 0.35
             );
           }
+          seeds[i] = 0.0;
         }
-        geom.setDrawRange(0, maxCatalog);
+        fillUnresolvedDeepField(maxCatalog);
+        geom.setDrawRange(0, starCount);
         posAttr.needsUpdate = true;
         colAttr.needsUpdate = true;
         sizeAttr.needsUpdate = true;
         depthAttr.needsUpdate = true;
         magAttr.needsUpdate = true;
+        phaseAttr.needsUpdate = true;
+        speedAttr.needsUpdate = true;
+        seedAttr.needsUpdate = true;
         scintAttr.needsUpdate = true;
+        kindAttr.needsUpdate = true;
       } catch {
         // Keep built-in J2000 anchor stars + galactic background cleanly
       }
@@ -369,6 +558,9 @@ export class DistantStarField {
         uPixelRatio: { value: 1.0 },
         uParallaxDelta: { value: new THREE.Vector3() },
         uParallaxScale: { value: 0.0 },
+        uExtragalacticMix: { value: 0.0 },
+        uGlobalOpacity: { value: 1.0 },
+        uDensityBoost: { value: 0.45 },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aColor;
@@ -379,39 +571,49 @@ export class DistantStarField {
         attribute float aTwinkleSpeed;
         attribute float aSeed;
         attribute float aScintAmp;
+        attribute float aStarKind;
 
         uniform float uTime;
         uniform float uPixelRatio;
         uniform vec3 uParallaxDelta;
         uniform float uParallaxScale;
+        uniform float uExtragalacticMix;
+        uniform float uGlobalOpacity;
+        uniform float uDensityBoost;
 
         varying vec3 vColor;
         varying float vFlare;
         varying float vTwinkle;
         varying float vMag;
-        varying float vChromaShift;
-
-        float hash11(float p) {
-          p = fract(p * 0.1031);
-          p *= p + 33.33;
-          p *= p + p;
-          return fract(p);
-        }
-
-        float valueNoise1D(float x) {
-          float i = floor(x);
-          float f = fract(x);
-          float u = f * f * (3.0 - 2.0 * f);
-          return mix(hash11(i), hash11(i + 1.0), u);
-        }
+        varying float vKind;
+        varying float vPhase;
 
         void main() {
           vColor = aColor;
-          vMag = aMag;
-          // In the vacuum of outer space stars do not undergo atmospheric scintillation
-          vTwinkle = 1.0;
-          vChromaShift = 0.0;
-          vFlare = 0.0;
+          vKind = aStarKind;
+          vPhase = aPhase;
+
+          // Asynchronous multi-harmonic optical scintillation so stars subtly breathe and sparkle naturally
+          float h1 = sin(uTime * aTwinkleSpeed + aPhase);
+          float h2 = sin(uTime * aTwinkleSpeed * 1.61803 + aPhase * 2.31);
+          float h3 = sin(uTime * aTwinkleSpeed * 0.43 + aPhase * 0.77);
+          float wave = 0.50 * h1 + 0.32 * h2 + 0.18 * h3;
+          float glint = pow(max(0.0, 0.5 + 0.5 * sin(uTime * aTwinkleSpeed * 0.87 + aPhase * 3.17)), 7.0)
+                        * smoothstep(0.55, 1.45, aMag) * 0.24;
+          vTwinkle = clamp(1.0 + wave * aScintAmp + glint, 0.72, 1.42);
+
+          // Dark-adapted zoom-out exposure: faint deep-field stars progressively emerge as you zoom out
+          float faintFactor = 1.0 - smoothstep(0.18, 0.72, aMag);
+          float zoomDensityReveal = mix(mix(0.42, 1.0, 1.0 - faintFactor), 1.0 + faintFactor * 0.65, uDensityBoost);
+
+          // As camera pulls outside the Milky Way disk, fade out the inner galactic plane band (aSeed == 1.0)
+          // while preserving rich isotropic deep-space stars around the galaxy
+          float bandMask = mix(1.0, 1.0 - aSeed * 0.92, uExtragalacticMix);
+          float scaledMag = mix(aMag * zoomDensityReveal, min(aMag * 1.15, 0.58) * 0.68, uExtragalacticMix);
+          vMag = scaledMag * bandMask * uGlobalOpacity;
+
+          // Delicate 4-point telescopic spider diffraction cross on bright anchor stars
+          vFlare = smoothstep(0.92, 1.62, aMag) * (1.0 - uExtragalacticMix * 0.65) * (0.9 + glint * 1.4);
 
           float rawShiftMag = length(uParallaxDelta);
           vec3 boundedDelta = rawShiftMag > 1e-4
@@ -421,14 +623,16 @@ export class DistantStarField {
 
           vec4 mvPosition = modelViewMatrix * vec4(shiftedPos, 1.0);
           float viewDist = max(140.0, -mvPosition.z);
+          float kindSizeMult = aStarKind > 2.5 ? 1.25 : (aStarKind > 0.5 ? 1.14 : 0.94);
+          float sizeExtraScale = mix(1.0, 0.74, uExtragalacticMix);
+          float sizeShimmer = 0.95 + 0.05 * vTwinkle;
           gl_PointSize = clamp(
-            aSize * 0.72 * uPixelRatio * (1180.0 / viewDist),
-            1.1,
-            7.5
+            aSize * 0.72 * kindSizeMult * sizeExtraScale * sizeShimmer * uPixelRatio * (1180.0 / viewDist),
+            0.85,
+            mix(10.6, 3.8, uExtragalacticMix)
           );
           vec4 clipPos = projectionMatrix * mvPosition;
           if (mvPosition.z < 0.0) {
-            // Skybox infinity depth: stays occluded behind opaque planets/stars but never far-plane clipped
             clipPos.z = clipPos.w * 0.9998;
           }
           gl_Position = clipPos;
@@ -440,21 +644,67 @@ export class DistantStarField {
         varying float vFlare;
         varying float vTwinkle;
         varying float vMag;
-        varying float vChromaShift;
+        varying float vKind;
+        varying float vPhase;
 
         void main() {
+          if (vMag <= 0.003) discard;
           vec2 uv = gl_PointCoord - vec2(0.5);
           float d = length(uv) * 2.0;
           if (d > 1.0) discard;
 
-          float edgeFade = smoothstep(1.0, 0.55, d);
-          // Crisp Airy-disk optical point spread function (zero artificial diffraction spikes)
-          float core = exp(-d * d * 28.0);
-          float halo = exp(-d * 6.2) * 0.24 * edgeFade;
+          float edgeFade = smoothstep(1.0, 0.45, d);
+          vec3 col = vColor;
+          float shapeLum = 0.0;
 
-          float lum = (core + halo) * vMag * 0.88;
-          vec3 col = mix(vColor, vec3(1.0), clamp(core * 0.45, 0.0, 0.75)) * uThemeIntensity;
-          gl_FragColor = vec4(col * lum, clamp(lum, 0.0, 1.0));
+          float r2 = d * d;
+          if (vKind > 2.5) {
+            // Class 3: Tight contrasting visual binary star pair (primary + secondary companion)
+            float ca = cos(vPhase);
+            float sa = sin(vPhase);
+            vec2 sep = vec2(ca, sa) * 0.16;
+            float d1 = length((uv - sep) * 2.0);
+            float d2 = length((uv + sep) * 2.0);
+            float pCore = exp(-d1 * d1 * 72.0) + pow(1.0 + d1 * d1 * 18.0, -2.1) * 0.22;
+            float sCore = (exp(-d2 * d2 * 88.0) + pow(1.0 + d2 * d2 * 22.0, -2.2) * 0.16) * 0.64;
+            vec3 compCol = vColor.r > vColor.b ? vec3(0.74, 0.89, 1.0) : vec3(1.0, 0.86, 0.68);
+            shapeLum = (pCore + sCore) * edgeFade;
+            float blend = sCore / max(1e-4, pCore + sCore);
+            col = mix(mix(vColor, vec3(1.0), clamp(pCore * 0.78, 0.0, 0.95)), compCol, blend);
+          } else if (vKind > 1.5) {
+            // Class 2: Evolved K/M red-orange giant / supergiant (Airy core + warm Moffat aura)
+            float core = exp(-r2 * 60.0);
+            float warmCorona = pow(1.0 + r2 * 11.5, -1.95) * 0.34 * edgeFade;
+            shapeLum = core + warmCorona;
+            vec3 warmAmber = mix(vColor, vec3(1.0, 0.85, 0.68), 0.32);
+            col = mix(warmAmber, vec3(1.0, 0.98, 0.92), clamp(core * 0.86, 0.0, 0.96));
+          } else if (vKind > 0.5) {
+            // Class 1: Hot O/B blue supergiant (incandescent core + sapphire Moffat halo + 1st Airy ring)
+            float core = exp(-r2 * 68.0);
+            float halo = pow(1.0 + r2 * 13.0, -2.0) * 0.30 * edgeFade;
+            float airyRing = exp(-pow((d - 0.33) * 18.5, 2.0)) * 0.08 * edgeFade;
+            shapeLum = core + halo + airyRing;
+            vec3 sapphire = mix(vColor, vec3(0.68, 0.85, 1.0), 0.35);
+            col = mix(sapphire, vec3(1.0), clamp(core * 0.88, 0.0, 0.97));
+          } else {
+            // Class 0: Razor-sharp main-sequence Airy + Moffat pinpoint
+            float core = exp(-r2 * 76.0);
+            float halo = pow(1.0 + r2 * 16.5, -2.15) * 0.20 * edgeFade;
+            shapeLum = core + halo;
+            col = mix(vColor, vec3(1.0), clamp(core * 0.82, 0.0, 0.95));
+          }
+
+          // Delicate 4-point telescopic spider diffraction cross on bright anchors
+          if (vFlare > 0.01) {
+            float ax = abs(uv.x) * 2.0;
+            float ay = abs(uv.y) * 2.0;
+            float spikeH = exp(-ay * 48.0) * exp(-ax * 3.5);
+            float spikeV = exp(-ax * 48.0) * exp(-ay * 3.5);
+            shapeLum += (spikeH + spikeV) * 0.34 * vFlare * edgeFade;
+          }
+
+          float lum = shapeLum * vMag * vTwinkle * 0.96;
+          gl_FragColor = vec4(col * uThemeIntensity * lum, clamp(lum, 0.0, 1.0));
         }
       `,
       transparent: true,
@@ -470,7 +720,7 @@ export class DistantStarField {
   }
 
   /**
-   * Updates parallax relative to the camera's anchoring infinity boundary and advances subtle scintillation.
+   * Updates parallax relative to the camera's anchoring infinity boundary and scale-dependent opacity.
    * Zero per-frame heap allocations.
    */
   public update(
@@ -479,16 +729,22 @@ export class DistantStarField {
     elapsedTime: number,
     themeIntensity: number,
     pixelRatio: number,
-    parallaxGain = 1.0
+    parallaxGain = 1.0,
+    extragalacticMix = 0.0,
+    globalOpacity = 1.0,
+    densityBoost = 0.45
   ): void {
     this.points.position.copy(cameraWorldPos);
     this._parallaxDelta.subVectors(cameraWorldPos, anchorInfinityPos);
 
     this.material.uniforms.uParallaxDelta.value.copy(this._parallaxDelta);
-    this.material.uniforms.uParallaxScale.value = 0.24 * parallaxGain;
+    this.material.uniforms.uParallaxScale.value = 0.30 * parallaxGain;
     this.material.uniforms.uTime.value = elapsedTime;
-    this.material.uniforms.uThemeIntensity.value = 0.88 + (themeIntensity - 1.0) * 0.45;
+    this.material.uniforms.uThemeIntensity.value = 0.92 + (themeIntensity - 1.0) * 0.45;
     this.material.uniforms.uPixelRatio.value = pixelRatio;
+    this.material.uniforms.uExtragalacticMix.value = extragalacticMix;
+    this.material.uniforms.uGlobalOpacity.value = globalOpacity;
+    this.material.uniforms.uDensityBoost.value = densityBoost;
   }
 
   public dispose(): void {

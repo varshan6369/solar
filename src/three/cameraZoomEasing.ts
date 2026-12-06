@@ -148,9 +148,27 @@ export function computeLogDistanceVelocityScale(
   }
 
   if (isExtragalacticView(viewMode)) {
-    // Smooth arch across Local Group / Supercluster / Universe matched at 1.22 on every seam
-    const midLog = viewMode === 'localgroup' ? 1.85 : viewMode === 'supercluster' ? 1.95 : 2.05;
-    const endLog = viewMode === 'localgroup' ? 2.51 : viewMode === 'supercluster' ? 2.59 : 2.74;
+    // Smooth arch across Local Group / Virgo / Laniakea / Cosmic Web / Universe matched at 1.22 on every seam
+    const midLog =
+      viewMode === 'localgroup'
+        ? 1.85
+        : viewMode === 'virgo'
+          ? 1.88
+          : viewMode === 'supercluster'
+            ? 1.95
+            : viewMode === 'cosmicweb'
+              ? 2.00
+              : 2.05;
+    const endLog =
+      viewMode === 'localgroup'
+        ? 2.51
+        : viewMode === 'virgo'
+          ? 2.53
+          : viewMode === 'supercluster'
+            ? 2.59
+            : viewMode === 'cosmicweb'
+              ? 2.62
+              : 2.74;
     const rise = smootherstep(1.05, midLog, logD);
     const settle = smootherstep(midLog + 0.05, endLog, logD);
     return 1.22 + rise * 0.12 - settle * 0.12;
@@ -195,11 +213,23 @@ export function computeBoundaryProximityFactor(
     } else {
       prox = smootherstep(Math.log10(250), Math.log10(350), logD);
     }
+  } else if (viewMode === 'virgo') {
+    if (directionSign < 0) {
+      prox = 1 - smootherstep(Math.log10(9.5), Math.log10(18), logD);
+    } else {
+      prox = smootherstep(Math.log10(265), Math.log10(365), logD);
+    }
   } else if (viewMode === 'supercluster') {
     if (directionSign < 0) {
       prox = 1 - smootherstep(Math.log10(10), Math.log10(19), logD);
     } else {
       prox = smootherstep(Math.log10(300), Math.log10(410), logD);
+    }
+  } else if (viewMode === 'cosmicweb') {
+    if (directionSign < 0) {
+      prox = 1 - smootherstep(Math.log10(11), Math.log10(21), logD);
+    } else {
+      prox = smootherstep(Math.log10(320), Math.log10(435), logD);
     }
   } else if (viewMode === 'universe' && directionSign < 0) {
     prox = 1 - smootherstep(Math.log10(13), Math.log10(25), logD);

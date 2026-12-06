@@ -197,34 +197,34 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
         // 4 logarithmic arms (Scutum-Centaurus, Perseus, Sagittarius-Carina, Norma-Outer)
         const sp4 = theta * 4.0 - logR * 13.2 + 0.55;
         const sp2 = theta * 2.0 - logR * 6.6 + 0.55;
-        const majorArms = Math.pow(0.5 + 0.5 * Math.cos(sp2), 2.8) * 0.72;
-        const minorArms = Math.pow(0.5 + 0.5 * Math.cos(sp4), 3.4) * 0.45;
-        const spurs = Math.pow(0.5 + 0.5 * Math.cos(sp4 * 2.0 + r * 11.0), 4.5) * 0.18;
+        const majorArms = Math.pow(0.5 + 0.5 * Math.cos(sp2), 3.15) * 0.86;
+        const minorArms = Math.pow(0.5 + 0.5 * Math.cos(sp4), 3.65) * 0.52;
+        const spurs = Math.pow(0.5 + 0.5 * Math.cos(sp4 * 2.0 + r * 11.5), 4.8) * 0.22;
 
-        // Trailing dark molecular dust lanes on the concave inner edge of each arm
-        const dust = Math.pow(0.5 + 0.5 * Math.cos(sp4 + 0.62), 5.0) * Math.exp(-r * 1.9) * 0.56;
+        // Sharp trailing dark molecular dust lanes on the concave inner shock front of each arm
+        const dust = Math.pow(0.5 + 0.5 * Math.cos(sp4 + 0.58), 4.4) * Math.exp(-r * 1.72) * 0.68;
 
-        // 27-degree central stellar bar + warm nuclear bulge
+        // 27-degree central stellar bar + warm triaxial nuclear bulge
         const bx = nx * cosBar + ny * sinBar;
         const by = -nx * sinBar + ny * cosBar;
-        const bar = Math.exp(-(bx * bx) / 0.055 - (by * by) / 0.0085) * 0.85;
-        const bulge = Math.exp(-r * r * 19.0) * 1.15;
+        const bar = Math.exp(-(bx * bx) / 0.052 - (by * by) / 0.0078) * 0.96;
+        const bulge = Math.exp(-r * r * 17.5) * 1.24;
 
-        const radialEnv = Math.exp(-r * 2.35) * Math.max(0, 1 - Math.pow(r, 4.0));
-        const diskBase = radialEnv * 0.24;
+        const radialEnv = Math.exp(-r * 2.25) * Math.max(0, 1 - Math.pow(r, 4.0));
+        const diskBase = radialEnv * 0.21;
         const armLight = radialEnv * (majorArms + minorArms + spurs) * (1.0 - dust);
 
-        // H II pink star-forming knots concentrated strictly along spiral shock ridges
-        const knotWave = 0.5 + 0.5 * Math.sin(nx * 41.0 + ny * 29.0) * Math.cos(ny * 37.0 - nx * 23.0);
-        const hii = Math.max(0, majorArms + minorArms - 0.52) * Math.pow(knotWave, 6.0) * radialEnv * 1.4;
+        // Distinct magenta-rose H II ionized hydrogen star-forming knots strictly along spiral shock ridges
+        const knotWave = 0.5 + 0.5 * Math.sin(nx * 46.0 + ny * 31.0) * Math.cos(ny * 41.0 - nx * 27.0);
+        const hii = Math.max(0, majorArms + minorArms - 0.44) * Math.pow(knotWave, 5.2) * radialEnv * 1.95;
 
-        const coreWeight = Math.min(1, bulge + bar * 0.85);
-        // Blend warm golden-cream bulge/bar with young blue-white OB spiral arms
-        const cr = coreWeight * 1.0 + armLight * 0.62 + diskBase * 0.78 + hii * 0.95;
-        const cg = coreWeight * 0.86 + armLight * 0.78 + diskBase * 0.74 + hii * 0.36;
-        const cb = coreWeight * 0.58 + armLight * 1.0 + diskBase * 0.82 + hii * 0.68;
+        const coreWeight = Math.min(1, bulge + bar * 0.88);
+        // Blend warm golden-ivory bulge/bar with young sapphire-white OB spiral arms and rose-magenta H II knots
+        const cr = coreWeight * 1.0 + armLight * 0.58 + diskBase * 0.74 + hii * 1.0;
+        const cg = coreWeight * 0.85 + armLight * 0.77 + diskBase * 0.70 + hii * 0.32;
+        const cb = coreWeight * 0.54 + armLight * 1.0 + diskBase * 0.82 + hii * 0.66;
 
-        const alpha = Math.min(0.86, (coreWeight * 0.78 + armLight * 0.68 + diskBase * 0.32 + hii * 0.4) * (1.0 - dust * 0.45));
+        const alpha = Math.min(0.9, (coreWeight * 0.82 + armLight * 0.74 + diskBase * 0.28 + hii * 0.48) * (1.0 - dust * 0.52));
         d[idx] = Math.min(255, Math.round(cr * 255));
         d[idx + 1] = Math.min(255, Math.round(cg * 255));
         d[idx + 2] = Math.min(255, Math.round(cb * 255));
@@ -399,13 +399,60 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     return pts;
   }
 
-  const armPoints = buildSpiralArmPoints(10_800, 0, false);
+  const armPoints = buildSpiralArmPoints(11_400, 0, false);
   armPoints.name = 'milky-way-spiral-arms';
   root.add(armPoints);
 
-  const armForegroundPoints = buildSpiralArmPoints(1_600, 3, true);
+  const armForegroundPoints = buildSpiralArmPoints(1_800, 3, true);
   armForegroundPoints.name = 'milky-way-spiral-foreground';
   root.add(armForegroundPoints);
+
+  // PARTICLE SYSTEM 2B: IONIZED H-II STAR-FORMING NEBULAR KNOTS (magenta-rose glowing clusters along arm ridges)
+  const hiiCount = 420;
+  const hiiPos = new Float32Array(hiiCount * 3);
+  const hiiCol = new Float32Array(hiiCount * 3);
+  const hiiSize = new Float32Array(hiiCount);
+  const hiiBright = new Float32Array(hiiCount);
+  for (let i = 0; i < hiiCount; i++) {
+    const isOrionKnot = i > hiiCount * 0.88;
+    let x = 0, y = 0, z = 0;
+    if (!isOrionKnot) {
+      const armIdx = i % 4;
+      const t = 0.14 + Math.pow(rand(), 0.92) * 0.74;
+      const pt = sampleLogSpiralPoint(armIdx, 4, t, 0.22);
+      const spread = 1.0 + t * 2.2;
+      x = pt.x + (rand() + rand() - 1) * spread;
+      z = pt.z + (rand() + rand() - 1) * spread;
+      y = (rand() - 0.5) * 0.55;
+    } else {
+      const st = rand();
+      const ang = 0.25 + st * 0.85;
+      const r = 48.0 + st * 10.5 + (rand() - 0.5) * 2.2;
+      x = r * Math.cos(ang);
+      z = r * Math.sin(ang);
+      y = (rand() - 0.5) * 0.5;
+    }
+    hiiPos[i * 3] = x;
+    hiiPos[i * 3 + 1] = y;
+    hiiPos[i * 3 + 2] = z;
+    // Subtle H-alpha warm rose-crimson emission tint embedded in spiral dust ridges
+    const pinkMix = rand();
+    hiiCol[i * 3] = 0.88;
+    hiiCol[i * 3 + 1] = 0.42 + pinkMix * 0.20;
+    hiiCol[i * 3 + 2] = 0.56 + pinkMix * 0.18;
+    hiiSize[i] = 3.2 + Math.pow(rand(), 2.0) * 4.4;
+    hiiBright[i] = 0.12 + rand() * 0.16;
+  }
+  const hiiGeo = new THREE.BufferGeometry();
+  hiiGeo.setAttribute('position', new THREE.BufferAttribute(hiiPos, 3));
+  hiiGeo.setAttribute('aColor', new THREE.BufferAttribute(hiiCol, 3));
+  hiiGeo.setAttribute('aSize', new THREE.BufferAttribute(hiiSize, 1));
+  hiiGeo.setAttribute('aBright', new THREE.BufferAttribute(hiiBright, 1));
+  const hiiPoints = new THREE.Points(hiiGeo, createGalacticStarShaderMaterial(0.46));
+  hiiPoints.name = 'milky-way-hii-knots';
+  hiiPoints.frustumCulled = false;
+  hiiPoints.renderOrder = 1;
+  root.add(hiiPoints);
 
   // =========================================================================
   // PARTICLE SYSTEM 3: DYNAMIC DARK INTERSTELLAR DUST LANES (3,200 unlit dark-brown clusters)
@@ -456,13 +503,13 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     darkPos[i * 3 + 1] = y;
     darkPos[i * 3 + 2] = z;
 
-    // Deep unlit dark-brown absorbing interstellar dust (#120804 .. #221109)
-    const shade = 0.65 + rand() * 0.65;
-    darkCol[i * 3] = 0.075 * shade;
-    darkCol[i * 3 + 1] = 0.036 * shade;
-    darkCol[i * 3 + 2] = 0.020 * shade;
-    darkSize[i] = ptSize;
-    darkAlpha[i] = baseOp;
+    // Deep unlit dark-brown/charcoal absorbing interstellar dust (#0e0603 .. #1e0f08)
+    const shade = 0.56 + rand() * 0.56;
+    darkCol[i * 3] = 0.068 * shade;
+    darkCol[i * 3 + 1] = 0.032 * shade;
+    darkCol[i * 3 + 2] = 0.018 * shade;
+    darkSize[i] = ptSize * 1.1;
+    darkAlpha[i] = Math.min(0.92, baseOp * 1.14);
     darkSeed[i] = rand();
   }
 
@@ -776,9 +823,11 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     (corePoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
     (armPoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
     (armForegroundPoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
-    corePoints.rotation.y = elapsedVisual * 0.014;
+    (hiiPoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
+    corePoints.rotation.y = elapsedVisual * 0.015;
     armPoints.rotation.y = elapsedVisual * 0.008;
     armForegroundPoints.rotation.y = elapsedVisual * 0.008;
+    hiiPoints.rotation.y = elapsedVisual * 0.008;
     darkDustPoints.rotation.y = elapsedVisual * 0.008;
     spiralDiskMesh.rotation.z = -elapsedVisual * 0.008;
 

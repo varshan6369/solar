@@ -225,12 +225,6 @@ export interface SolarFlaresAssembly {
   ) => void;
 }
 
-export interface StarfieldAssembly {
-  points: THREE.Points;
-  material: THREE.ShaderMaterial;
-  updateStarfield: (elapsed: number, themeIntensity: number, pixelRatio: number) => void;
-}
-
 export function createSolarPhotosphereMaterial(): THREE.ShaderMaterial {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
@@ -493,7 +487,7 @@ function createPlanetaryAtmosphereMaterial(opts: AtmosphereShaderOptions): THREE
         float rayLen = max(0.0, tEnd - tStart);
         if (rayLen <= 1e-4) discard;
 
-        const int STEPS = 4;
+        const int STEPS = 6;
         float stepLen = rayLen / float(STEPS);
         float invH = 1.0 / max(1e-4, uScaleHeight);
 
@@ -511,12 +505,12 @@ function createPlanetaryAtmosphereMaterial(opts: AtmosphereShaderOptions): THREE
 
           vec3 N = sampleP / max(1e-4, sampleR);
           float sunFacing = dot(N, sunDir);
-          float dayLight = smoothstep(-0.24, 0.38, sunFacing);
+          float dayLight = smoothstep(-0.20, 0.34, sunFacing);
 
           // Grazing sunlight path through lower atmosphere reddens terminator via Rayleigh extinction
-          float sunGrazing = exp(-pow((sunFacing + 0.02) * 4.2, 2.0));
-          vec3 extTint = mix(uDayColor, uTwilightColor, clamp(sunGrazing * 1.15, 0.0, 1.0));
-          float transmittance = exp(-opticalDepth * 1.15);
+          float sunGrazing = exp(-pow((sunFacing + 0.03) * 4.8, 2.0));
+          vec3 extTint = mix(uDayColor, uTwilightColor, clamp(sunGrazing * 1.28, 0.0, 1.0));
+          float transmittance = exp(-opticalDepth * 1.25);
 
           rayleighAccum += extTint * density * dayLight * transmittance * stepLen;
           mieAccum += density * dayLight * sunGrazing * transmittance * stepLen;
@@ -526,21 +520,24 @@ function createPlanetaryAtmosphereMaterial(opts: AtmosphereShaderOptions): THREE
         float cosTheta = dot(rd, sunDir);
         float g = uMieG;
         float g2 = g * g;
-        float phaseMie = (1.0 - g2) / max(0.08, 4.0 * 3.14159 * pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5));
+        float phaseMie = (1.0 - g2) / max(0.07, 4.0 * 3.14159 * pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5));
 
-        // Subtle high-latitude polar auroral shimmer animated smoothly with uTime
+        // Rayleigh dipole phase modulation enhances grazing blue horizon clarity
+        float phaseRayleigh = 0.75 * (1.0 + cosTheta * cosTheta * 0.45);
+
+        // Subtle high-latitude polar auroral shimmer animated smoothly with uTime (gated near night/twilight oval)
         vec3 limbDir = normalize(ro + rd * ((tStart + tEnd) * 0.5));
-        float polarOval = exp(-pow((abs(limbDir.y) - 0.84) * 9.0, 2.0));
+        float polarOval = exp(-pow((abs(limbDir.y) - 0.84) * 9.5, 2.0));
         float auroraWave = 0.5 + 0.5 * sin(atan(limbDir.z, limbDir.x) * 5.0 + uTime * 0.85);
-        vec3 auroraTint = mix(vec3(0.14, 0.92, 0.56), vec3(0.45, 0.58, 1.0), auroraWave);
+        vec3 auroraTint = mix(vec3(0.14, 0.94, 0.58), vec3(0.45, 0.58, 1.0), auroraWave);
         vec3 auroraGlow = auroraTint * polarOval * (0.4 + 0.6 * auroraWave) * 0.14 * uBaseIntensity;
 
         float pathNorm = 1.0 / max(0.05, uAtmoRadius - uPlanetRadius);
-        vec3 scatter = (rayleighAccum * 2.1 + uTwilightColor * mieAccum * (0.45 + phaseMie * 1.4))
+        vec3 scatter = (rayleighAccum * 2.25 * phaseRayleigh + uTwilightColor * mieAccum * (0.52 + phaseMie * 1.55))
           * pathNorm * uBaseIntensity * uThemeIntensity + auroraGlow;
 
         float lum = max(scatter.r, max(scatter.g, scatter.b));
-        float alpha = clamp(lum * (uIsOuter > 0.5 ? 0.92 : 0.78), 0.0, 0.92);
+        float alpha = clamp(lum * (uIsOuter > 0.5 ? 0.94 : 0.80), 0.0, 0.94);
         if (alpha <= 0.002) discard;
 
         gl_FragColor = vec4(scatter, alpha);
@@ -2166,207 +2163,6 @@ export function createPlanetAssembly(
 }
 
 /**
- * Builds a dynamic procedural deep-space star-field (5,400 multi-depth stars)
- * with Planckian spectral colors, power-law sizes, subtle random noise-driven scintillation, and diffraction flares.
- */
-export function createDynamicStarfield(count = 5400): StarfieldAssembly {
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-  const sizes = new Float32Array(count);
-  const phases = new Float32Array(count);
-  const twinkleSpeeds = new Float32Array(count);
-  const winkFactors = new Float32Array(count);
-  const seeds = new Float32Array(count);
-  const scintAmps = new Float32Array(count);
-
-  const spectralPalette = [
-    new THREE.Color('#8FB0FF'), // O/B blue supergiant
-    new THREE.Color('#BACDFF'), // B/A blue-white
-    new THREE.Color('#F4F6FF'), // A/F pure crisp white
-    new THREE.Color('#FFF3DF'), // G yellow-white
-    new THREE.Color('#FFE0A3'), // G/K warm gold
-    new THREE.Color('#FFB875'), // K amber giant
-    new THREE.Color('#FF8E6E'), // M warm red-orange
-  ];
-
-  const tiltAxis = new THREE.Vector3(1, 0, 0.35).normalize();
-  const tempPos = new THREE.Vector3();
-
-  let seed = 4219;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-
-  for (let i = 0; i < count; i++) {
-    const dist = 380 + Math.pow(rand(), 0.72) * 1160;
-    const az = rand() * Math.PI * 2;
-    const isBand = i < count * 0.54;
-    const rawEl = isBand
-      ? (rand() + rand() - 1) * 0.24
-      : Math.acos(2 * rand() - 1) - Math.PI / 2;
-
-    tempPos.set(
-      dist * Math.cos(rawEl) * Math.cos(az),
-      dist * Math.sin(rawEl),
-      dist * Math.cos(rawEl) * Math.sin(az)
-    );
-    tempPos.applyAxisAngle(tiltAxis, 0.45);
-
-    positions[i * 3] = tempPos.x;
-    positions[i * 3 + 1] = tempPos.y;
-    positions[i * 3 + 2] = tempPos.z;
-
-    const magRoll = rand();
-    const starSize =
-      magRoll > 0.96
-        ? 9.2 + rand() * 5.2
-        : magRoll > 0.78
-          ? 4.4 + rand() * 3.2
-          : 1.4 + Math.pow(rand(), 1.85) * 2.5;
-    sizes[i] = starSize;
-
-    phases[i] = rand() * Math.PI * 2;
-    twinkleSpeeds[i] = 0.75 + rand() * 2.4;
-    // ~22% of stars exhibit occasional gentle optical scintillation glints
-    winkFactors[i] = rand() > 0.78 ? 0.55 + rand() * 0.45 : 0.14;
-    seeds[i] = rand() * 997.3;
-    // Brighter foreground stars show slightly clearer subtle scintillation; faint field stars remain calm
-    scintAmps[i] = (0.09 + rand() * 0.14) * (magRoll > 0.74 ? 1.25 : 0.85);
-
-    const paletteRoll = rand();
-    const colorIdx = isBand
-      ? Math.min(spectralPalette.length - 1, Math.floor(Math.pow(paletteRoll, 1.35) * spectralPalette.length))
-      : Math.floor(paletteRoll * spectralPalette.length);
-    const col = spectralPalette[colorIdx];
-    const brightness = 0.72 + rand() * 0.28;
-    colors[i * 3] = col.r * brightness;
-    colors[i * 3 + 1] = col.g * brightness;
-    colors[i * 3 + 2] = col.b * brightness;
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-  geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-  geo.setAttribute('aTwinkleSpeed', new THREE.BufferAttribute(twinkleSpeeds, 1));
-  geo.setAttribute('aWink', new THREE.BufferAttribute(winkFactors, 1));
-  geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
-  geo.setAttribute('aScintAmp', new THREE.BufferAttribute(scintAmps, 1));
-
-  const material = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uThemeIntensity: { value: 1.0 },
-      uPixelRatio: { value: 1.0 },
-    },
-    vertexShader: `
-      attribute vec3 aColor;
-      attribute float aSize;
-      attribute float aPhase;
-      attribute float aTwinkleSpeed;
-      attribute float aWink;
-      attribute float aSeed;
-      attribute float aScintAmp;
-
-      uniform float uTime;
-      uniform float uPixelRatio;
-
-      varying vec3 vColor;
-      varying float vFlare;
-      varying float vTwinkle;
-      varying float vChromaShift;
-
-      float hash11(float p) {
-        p = fract(p * 0.1031);
-        p *= p + 33.33;
-        p *= p + p;
-        return fract(p);
-      }
-
-      float valueNoise1D(float x) {
-        float i = floor(x);
-        float f = fract(x);
-        float u = f * f * (3.0 - 2.0 * f);
-        return mix(hash11(i), hash11(i + 1.0), u);
-      }
-
-      void main() {
-        vColor = aColor;
-
-        // Subtle, asynchronous random scintillation combining smooth 1D value noise and irrational harmonics
-        float t = uTime * aTwinkleSpeed;
-        float nSlow = valueNoise1D(t * 0.55 + aSeed) * 2.0 - 1.0;
-        float nFast = valueNoise1D(t * 1.47 + aSeed * 2.31) * 2.0 - 1.0;
-        float irrWave = 0.55 * sin(t + aPhase) + 0.45 * sin(t * 1.61803 + aPhase * 2.71828);
-        float stochastic = 0.58 * (0.65 * nSlow + 0.35 * nFast) + 0.42 * irrWave;
-
-        // Soft occasional optical glint gated by slow random envelope so stars never pulse in unison
-        float gate = smoothstep(0.62, 0.96, valueNoise1D(t * 0.38 + aSeed * 1.73));
-        float winkPulse = pow(0.5 + 0.5 * sin(t * 1.13 + aPhase * 1.41), 5.0) * aWink * gate;
-
-        float shimmer = 1.0 + stochastic * aScintAmp;
-        vTwinkle = clamp(shimmer + winkPulse * 0.45, 0.72, 1.48);
-        vChromaShift = stochastic * 0.12;
-        vFlare = clamp(smoothstep(8.5, 13.5, aSize) + winkPulse * 0.65, 0.0, 1.2);
-
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-        float dist = max(120.0, -mvPosition.z);
-        float sizePulse = 0.92 + 0.08 * shimmer + 0.22 * winkPulse;
-        gl_PointSize = clamp(aSize * uPixelRatio * (620.0 / dist) * sizePulse, 2.2, 26.0);
-        gl_Position = projectionMatrix * mvPosition;
-      }
-    `,
-    fragmentShader: `
-      uniform float uThemeIntensity;
-      varying vec3 vColor;
-      varying float vFlare;
-      varying float vTwinkle;
-      varying float vChromaShift;
-
-      void main() {
-        vec2 uv = gl_PointCoord - vec2(0.5);
-        float d = length(uv) * 2.0;
-        if (d > 1.0) discard;
-
-        float edgeFade = smoothstep(1.0, 0.68, d);
-        float core = exp(-d * d * 20.0);
-        float halo = exp(-d * 4.4) * 0.58 * edgeFade;
-
-        float ax = abs(uv.x);
-        float ay = abs(uv.y);
-        float spikeX = exp(-ay * 32.0) * exp(-ax * 5.8);
-        float spikeY = exp(-ax * 32.0) * exp(-ay * 5.8);
-        float spikes = (spikeX + spikeY) * 0.56 * vFlare * edgeFade;
-
-        // Subtle atmospheric/optical chromatic micro-scintillation in star tint
-        vec3 scintTint = vColor * vec3(1.0 + vChromaShift * 0.45, 1.0, 1.0 - vChromaShift * 0.45);
-        float lum = (core + halo + spikes) * vTwinkle;
-        vec3 col = mix(scintTint, vec3(1.0), clamp(core * 0.52 + spikes * 0.4, 0.0, 0.88)) * uThemeIntensity;
-        gl_FragColor = vec4(col * lum, clamp(lum, 0.0, 1.0));
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-
-  const points = new THREE.Points(geo, material);
-  points.name = 'dynamic-starfield';
-  points.frustumCulled = false;
-  points.renderOrder = -5;
-
-  function updateStarfield(elapsed: number, themeIntensity: number, pixelRatio: number) {
-    material.uniforms.uTime.value = elapsed;
-    material.uniforms.uThemeIntensity.value = 0.88 + (themeIntensity - 1.0) * 0.45;
-    material.uniforms.uPixelRatio.value = pixelRatio;
-  }
-
-  return { points, material, updateStarfield };
-}
-
-/**
  * Builds the Main Asteroid Belt (2.15 - 3.30 AU) as a Group of instanced rocky meshes,
  * rendering immediately with sculpted fallback rocks and upgrading seamlessly to
  * multi-variant 3D rock geometries from `/models/asteroidPack.glb`.
@@ -2431,15 +2227,19 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
   group.add(fallbackMesh);
 
   Promise.all([
-    loadNormalizedGltfParts('/models/asteroidPack.glb'),
     loadNormalizedGltfParts('/models/bennu.glb'),
-  ]).then(([packAsset, bennuAsset]) => {
+    loadNormalizedGltfParts('/models/phobos.glb'),
+    loadNormalizedGltfParts('/models/deimos.glb'),
+    loadNormalizedGltfParts('/models/asteroidPack.glb'),
+  ]).then(([bennuAsset, phobosAsset, deimosAsset, packAsset]) => {
     const combinedParts = [
       ...(bennuAsset?.parts ?? []),
+      ...(phobosAsset?.parts ?? []),
+      ...(deimosAsset?.parts ?? []),
       ...(packAsset?.parts ?? []),
     ];
     if (combinedParts.length === 0) return;
-    const variantCount = Math.min(7, combinedParts.length);
+    const variantCount = Math.min(9, combinedParts.length);
     const buckets: number[][] = Array.from({ length: variantCount }, () => []);
     for (let i = 0; i < count; i++) {
       buckets[i % variantCount].push(i);
@@ -2448,22 +2248,26 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
     group.remove(fallbackMesh);
     fallbackGeo.dispose();
 
-    const scaleMat = new THREE.Matrix4().makeScale(0.115, 0.115, 0.115);
+    const scaleMat = new THREE.Matrix4().makeScale(0.118, 0.118, 0.118);
     const composed = new THREE.Matrix4();
 
     for (let v = 0; v < variantCount; v++) {
       const part = combinedParts[v];
       const indices = buckets[v];
       if (indices.length === 0) continue;
+      if (!part.geometry.getAttribute('normal')) {
+        part.geometry.computeVertexNormals();
+      }
 
       const vMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: part.map,
         normalMap: part.normalMap,
         bumpMap: part.bumpMap,
-        roughness: 0.94,
-        metalness: 0.06,
-        envMapIntensity: 0.02,
+        bumpScale: part.bumpMap ? 0.035 : 0,
+        roughness: 0.90,
+        metalness: 0.08,
+        envMapIntensity: 0.06,
       });
 
       const inst = new THREE.InstancedMesh(part.geometry, vMat, indices.length);
@@ -2543,15 +2347,19 @@ export function createKuiperBeltInstanced(count = 520): THREE.Group {
   group.add(fallbackMesh);
 
   Promise.all([
-    loadNormalizedGltfParts('/models/asteroidPack.glb'),
     loadNormalizedGltfParts('/models/bennu.glb'),
-  ]).then(([packAsset, bennuAsset]) => {
+    loadNormalizedGltfParts('/models/phobos.glb'),
+    loadNormalizedGltfParts('/models/deimos.glb'),
+    loadNormalizedGltfParts('/models/asteroidPack.glb'),
+  ]).then(([bennuAsset, phobosAsset, deimosAsset, packAsset]) => {
     const combinedParts = [
       ...(bennuAsset?.parts ?? []),
+      ...(phobosAsset?.parts ?? []),
+      ...(deimosAsset?.parts ?? []),
       ...(packAsset?.parts ?? []),
     ];
     if (combinedParts.length === 0) return;
-    const variantCount = Math.min(5, combinedParts.length);
+    const variantCount = Math.min(7, combinedParts.length);
     const buckets: number[][] = Array.from({ length: variantCount }, () => []);
     for (let i = 0; i < count; i++) {
       buckets[i % variantCount].push(i);
@@ -2567,12 +2375,19 @@ export function createKuiperBeltInstanced(count = 520): THREE.Group {
       const part = combinedParts[v];
       const indices = buckets[v];
       if (indices.length === 0) continue;
+      if (!part.geometry.getAttribute('normal')) {
+        part.geometry.computeVertexNormals();
+      }
 
       const vMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.80,
-        metalness: 0.04,
-        envMapIntensity: 0.02,
+        map: part.map,
+        normalMap: part.normalMap,
+        bumpMap: part.bumpMap,
+        bumpScale: part.bumpMap ? 0.028 : 0,
+        roughness: 0.78,
+        metalness: 0.05,
+        envMapIntensity: 0.05,
       });
 
       const inst = new THREE.InstancedMesh(part.geometry, vMat, indices.length);

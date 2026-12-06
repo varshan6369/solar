@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowLeft, Compass, Navigation, Satellite, Sparkles, X, Zap } from 'lucide-react';
+import { TelescopeMediaStrip } from './TelescopeMediaStrip';
 import {
   CELESTIAL_BODIES,
   CelestialBodyId,
@@ -998,6 +999,19 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             <li key={idx}>{item}</li>
           ))}
         </ul>
+
+        <TelescopeMediaStrip
+          query={
+            body.id === 'sun'
+              ? 'Solar Dynamics Observatory sun'
+              : body.id === 'earth'
+                ? 'Earth from space NASA'
+                : `${body.name} planet NASA`
+          }
+          label="NASA Mission Archive"
+          includeVideo
+          limit={3}
+        />
 
         {(() => {
           const prov = getProvenanceForBody(body.id);

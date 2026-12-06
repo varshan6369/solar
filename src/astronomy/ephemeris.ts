@@ -443,8 +443,29 @@ export function sampleOrbitPath(
   jd: number,
   segments = 192
 ): Float32Array {
-  const el = CELESTIAL_BODIES[planetId].elements;
+  const body = CELESTIAL_BODIES[planetId];
+  const el = body.elements;
   if (!el) return new Float32Array(0);
+
+  const periodDays = body.orbitalPeriodDays;
+  const halfPeriod = periodDays * 0.5;
+  if (
+    periodDays > 0 &&
+    jd - halfPeriod >= ASTRONOMY_MIN_JD &&
+    jd + halfPeriod <= ASTRONOMY_MAX_JD
+  ) {
+    const out = new Float32Array((segments + 1) * 3);
+    for (let i = 0; i <= segments; i++) {
+      const frac = i / segments;
+      const sampleJd = i === segments ? jd - halfPeriod : jd - halfPeriod + frac * periodDays;
+      const st = computePlanetState(planetId, sampleJd);
+      out[i * 3] = st.sceneX;
+      out[i * 3 + 1] = st.sceneY;
+      out[i * 3 + 2] = st.sceneZ;
+    }
+    return out;
+  }
+
   return sampleOrbitFromElements(el, jd, segments);
 }
 
@@ -587,7 +608,8 @@ export function computeBodyAstrophysics(
   const rM = Math.max(0.05, state.distanceAU) * AU_METERS;
   const solarPullMmS2 = (GM_SUN_M3_S2 / (rM * rM)) * 1000;
 
-  // Sum direct planetary N-body gravitational perturbations (in AU coordinates -> m/s^2 -> mm/s^2)
+  // Sum direct + indirect heliocentric N-body gravitational perturbations (mm/s^2):
+  // a_pert = sum_j GM_j * [ (r_j - r_i)/|r_j - r_i|^3 - r_j/|r_j|^3 ]
   let ax = 0;
   let ay = 0;
   let az = 0;
@@ -602,19 +624,26 @@ export function computeBodyAstrophysics(
     const dy = other.yAU - state.yAU;
     const dz = other.zAU - state.zAU;
     const distAU = Math.hypot(dx, dy, dz);
-    if (distAU < 1e-4) continue;
+    const otherRAU = Math.hypot(other.xAU, other.yAU, other.zAU);
+    if (distAU < 1e-4 || otherRAU < 1e-4) continue;
 
     const massRatio = CELESTIAL_BODIES[otherId].massEarth / SUN_MASS_EARTH;
     const gmOther = GM_SUN_M3_S2 * massRatio;
     const distM = distAU * AU_METERS;
-    const accelMagMmS2 = (gmOther / (distM * distM)) * 1000;
+    const otherRM = otherRAU * AU_METERS;
+    const directMagMmS2 = (gmOther / (distM * distM)) * 1000;
+    const indirectMagMmS2 = (gmOther / (otherRM * otherRM)) * 1000;
 
-    ax += (accelMagMmS2 * dx) / distAU;
-    ay += (accelMagMmS2 * dy) / distAU;
-    az += (accelMagMmS2 * dz) / distAU;
+    const pax = (directMagMmS2 * dx) / distAU - (indirectMagMmS2 * other.xAU) / otherRAU;
+    const pay = (directMagMmS2 * dy) / distAU - (indirectMagMmS2 * other.yAU) / otherRAU;
+    const paz = (directMagMmS2 * dz) / distAU - (indirectMagMmS2 * other.zAU) / otherRAU;
+    ax += pax;
+    ay += pay;
+    az += paz;
 
-    if (accelMagMmS2 > maxSinglePull) {
-      maxSinglePull = accelMagMmS2;
+    const singleMag = Math.hypot(pax, pay, paz);
+    if (singleMag > maxSinglePull) {
+      maxSinglePull = singleMag;
       dominantPerturber = otherId;
     }
   }

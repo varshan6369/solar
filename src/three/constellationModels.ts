@@ -52,11 +52,17 @@ export function createConstellationsAssembly(): ConstellationsAssembly {
   const accentCol = new THREE.Color();
   const starCol = new THREE.Color();
 
+  const slateGuide = new THREE.Color('#9fb3cc');
   MAJOR_CONSTELLATIONS.forEach((con, conIdx) => {
-    accentCol.set(con.accentColor);
-    const starWorldPts: THREE.Vector3[] = con.stars.map((s) =>
-      equatorialToGalacticCartesian(s.raHours, s.decDeg, CONSTELLATION_SPHERE_RADIUS, new THREE.Vector3())
-    );
+    accentCol.set(con.accentColor).lerp(slateGuide, 0.58);
+    // Assign realistic 3D radial distances so constellations exhibit authentic parallax when orbiting
+    // Brighter nearby stars trend closer, fainter/supergiant stars spread deeper into the shell (185..355 u)
+    const starWorldPts: THREE.Vector3[] = con.stars.map((s, idx) => {
+      const hash = Math.abs(Math.sin((conIdx + 1) * 19.73 + (idx + 1) * 43.17 + s.raHours * 7.11));
+      const magDepth = THREE.MathUtils.clamp((s.mag + 1.5) / 6.0, 0, 1);
+      const radialDist = 185 + (magDepth * 0.45 + hash * 0.55) * 170;
+      return equatorialToGalacticCartesian(s.raHours, s.decDeg, radialDist, new THREE.Vector3());
+    });
 
     centroid.set(0, 0, 0);
     starWorldPts.forEach((pt, idx) => {
@@ -67,12 +73,12 @@ export function createConstellationsAssembly(): ConstellationsAssembly {
       starColors.push(starCol.r, starCol.g, starCol.b);
       // Map apparent magnitude (-1.5 .. 4.6) to crisp visual point size
       const magWeight = Math.max(0.15, (4.8 - spec.mag) / 6.3);
-      starSizes.push(7.5 + magWeight * 12.0);
+      starSizes.push(6.0 + magWeight * 10.5);
       starPhases.push((conIdx * 1.37 + idx * 0.89) % (Math.PI * 2));
     });
 
     if (starWorldPts.length > 0) {
-      centroid.normalize().multiplyScalar(CONSTELLATION_SPHERE_RADIUS);
+      centroid.divideScalar(starWorldPts.length);
       labelAnchors.push({
         id: con.id,
         name: con.name,
@@ -81,17 +87,33 @@ export function createConstellationsAssembly(): ConstellationsAssembly {
       });
     }
 
+    const midA = new THREE.Vector3();
+    const midB = new THREE.Vector3();
     for (const [iA, iB] of con.edges) {
       tmpA.copy(starWorldPts[iA]);
       tmpB.copy(starWorldPts[iB]);
-      linePositions.push(tmpA.x, tmpA.y, tmpA.z, tmpB.x, tmpB.y, tmpB.z);
+      // Softly tapered 3-segment line that fades cleanly as it approaches each star (avoids harsh stick-figure joints)
+      midA.lerpVectors(tmpA, tmpB, 0.16);
+      midB.lerpVectors(tmpA, tmpB, 0.84);
+      const edgeFade = 0.08;
+      const midBright = 0.56;
+      // Segment 1: star A -> inner A
+      linePositions.push(tmpA.x, tmpA.y, tmpA.z, midA.x, midA.y, midA.z);
       lineColors.push(
-        accentCol.r,
-        accentCol.g,
-        accentCol.b,
-        accentCol.r * 0.86 + 0.14,
-        accentCol.g * 0.86 + 0.14,
-        accentCol.b * 0.86 + 0.14
+        accentCol.r * edgeFade, accentCol.g * edgeFade, accentCol.b * edgeFade,
+        accentCol.r * midBright, accentCol.g * midBright, accentCol.b * midBright
+      );
+      // Segment 2: inner A -> inner B
+      linePositions.push(midA.x, midA.y, midA.z, midB.x, midB.y, midB.z);
+      lineColors.push(
+        accentCol.r * midBright, accentCol.g * midBright, accentCol.b * midBright,
+        accentCol.r * midBright, accentCol.g * midBright, accentCol.b * midBright
+      );
+      // Segment 3: inner B -> star B
+      linePositions.push(midB.x, midB.y, midB.z, tmpB.x, tmpB.y, tmpB.z);
+      lineColors.push(
+        accentCol.r * midBright, accentCol.g * midBright, accentCol.b * midBright,
+        accentCol.r * edgeFade, accentCol.g * edgeFade, accentCol.b * edgeFade
       );
     }
   });
@@ -140,10 +162,12 @@ export function createConstellationsAssembly(): ConstellationsAssembly {
 
       void main() {
         vColor = aColor;
-        vPulse = 0.84 + 0.16 * sin(uTime * 1.9 + aPhase);
+        float w1 = sin(uTime * 1.65 + aPhase);
+        float w2 = sin(uTime * 2.71 + aPhase * 1.93);
+        vPulse = 0.86 + 0.14 * (0.62 * w1 + 0.38 * w2);
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         float dist = max(140.0, -mvPosition.z);
-        gl_PointSize = clamp(aSize * uPixelRatio * (520.0 / dist) * vPulse, 4.5, 22.0);
+        gl_PointSize = clamp(aSize * uPixelRatio * (520.0 / dist) * (0.94 + 0.06 * vPulse), 3.2, 18.0);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -159,16 +183,16 @@ export function createConstellationsAssembly(): ConstellationsAssembly {
         float d = length(uv) * 2.0;
         if (d > 1.0) discard;
 
-        float edgeFade = smoothstep(1.0, 0.7, d);
-        float core = exp(-d * d * 16.0);
-        float halo = exp(-d * 3.8) * 0.55 * edgeFade;
+        float edgeFade = smoothstep(1.0, 0.58, d);
+        float core = exp(-d * d * 42.0);
+        float halo = exp(-d * 5.2) * 0.38 * edgeFade;
 
         float ax = abs(uv.x);
         float ay = abs(uv.y);
-        float spikes = (exp(-ay * 26.0) * exp(-ax * 5.0) + exp(-ax * 26.0) * exp(-ay * 5.0)) * 0.45 * edgeFade;
+        float spikes = (exp(-ay * 38.0) * exp(-ax * 5.6) + exp(-ax * 38.0) * exp(-ay * 5.6)) * 0.52 * edgeFade;
 
         float alpha = clamp((core + halo + spikes) * vPulse * uOpacity, 0.0, 1.0);
-        vec3 col = mix(vColor, vec3(1.0), clamp(core * 0.55, 0.0, 0.85)) * uThemeIntensity;
+        vec3 col = mix(vColor, vec3(1.0), clamp(core * 0.74 + spikes * 0.35, 0.0, 0.94)) * uThemeIntensity;
         gl_FragColor = vec4(col * alpha, alpha);
       }
     `,
@@ -193,9 +217,9 @@ export function createConstellationsAssembly(): ConstellationsAssembly {
     root.visible = visible;
     if (!visible) return;
 
-    lineMaterial.opacity = Math.min(0.76, opacity * 0.66 * (0.9 + (themeIntensity - 1.0) * 0.35));
+    lineMaterial.opacity = Math.min(0.36, opacity * 0.32 * (0.9 + (themeIntensity - 1.0) * 0.35));
     starMaterial.uniforms.uTime.value = elapsed;
-    starMaterial.uniforms.uOpacity.value = Math.min(1.0, opacity * 0.96);
+    starMaterial.uniforms.uOpacity.value = Math.min(0.95, opacity * 0.90);
     starMaterial.uniforms.uThemeIntensity.value = themeIntensity;
     starMaterial.uniforms.uPixelRatio.value = pixelRatio;
   }

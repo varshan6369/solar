@@ -97,8 +97,10 @@ const COSMIC_LADDER_ITEMS: ReadonlyArray<{
   sub: string;
 }> = [
   { id: 'localgroup', label: 'Local Group', sub: 'Milky Way & Andromeda · 10 Mly' },
+  { id: 'virgo', label: 'Virgo Supercluster', sub: 'M87 & Local Volume · 110 Mly' },
   { id: 'supercluster', label: 'Laniakea Supercluster', sub: '100,000 galaxies · 520 Mly' },
-  { id: 'universe', label: 'Observable Universe', sub: 'Cosmic web & CMB · 93 Gly' },
+  { id: 'cosmicweb', label: 'Cosmic Web', sub: 'Dark-matter filaments · 2.5 Gly' },
+  { id: 'universe', label: 'Observable Universe', sub: 'CMB horizon · 93 Gly' },
 ];
 
 const HeaderBarInner: React.FC<HeaderBarProps> = ({
@@ -166,7 +168,11 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
   const themeLabel =
     graphicsTheme === 'vibrant' ? 'Vibrant' : graphicsTheme === 'spectral' ? 'Spectral' : 'Natural';
   const isExtragalactic =
-    viewMode === 'localgroup' || viewMode === 'supercluster' || viewMode === 'universe';
+    viewMode === 'localgroup' ||
+    viewMode === 'virgo' ||
+    viewMode === 'supercluster' ||
+    viewMode === 'cosmicweb' ||
+    viewMode === 'universe';
   const isDeepSpace =
     viewMode === 'pulsar' ||
     viewMode === 'neutron-star' ||

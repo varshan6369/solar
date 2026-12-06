@@ -1,6 +1,7 @@
 import React from 'react';
 import { Crosshair, X } from 'lucide-react';
 import { EXTRAGALACTIC_BY_ID } from '../astronomy/extragalacticCatalog';
+import { TelescopeMediaStrip } from './TelescopeMediaStrip';
 
 interface ExtragalacticInspectorProps {
   selectedId: string | null;
@@ -10,9 +11,11 @@ interface ExtragalacticInspectorProps {
 }
 
 const TIER_TITLES: Record<string, string> = {
-  localgroup: 'Local Group · Tier 5',
+  localgroup: 'Local Group · Tier 4',
+  virgo: 'Virgo Supercluster · Tier 5',
   supercluster: 'Laniakea Supercluster · Tier 6',
-  universe: 'Observable Universe · Tier 7',
+  cosmicweb: 'Cosmic Web · Tier 7',
+  universe: 'Observable Universe · Tier 8',
 };
 
 export const ExtragalacticInspector: React.FC<ExtragalacticInspectorProps> = ({
@@ -27,7 +30,9 @@ export const ExtragalacticInspector: React.FC<ExtragalacticInspectorProps> = ({
 
   const isHomeNode =
     entry.id === 'lg-milky-way' ||
+    entry.id === 'vg-local-group' ||
     entry.id === 'sc-local-group' ||
+    entry.id === 'cw-laniakea-node' ||
     entry.id === 'uni-laniakea';
 
   return (
@@ -99,6 +104,32 @@ export const ExtragalacticInspector: React.FC<ExtragalacticInspectorProps> = ({
             ))}
           </ul>
         )}
+
+        {/* Real Telescope Imagery & Mission Videos (NASA / Hubble / JWST / Chandra) */}
+        <TelescopeMediaStrip
+          query={
+            entry.id.includes('andromeda') || entry.id.includes('m31')
+              ? 'Andromeda galaxy Hubble'
+              : entry.id.includes('triangulum') || entry.id.includes('m33')
+                ? 'Triangulum galaxy M33 Hubble'
+                : entry.id.includes('virgo') || entry.id.includes('m87')
+                  ? 'M87 galaxy Hubble'
+                  : entry.id.includes('centaurus')
+                    ? 'Centaurus A galaxy'
+                    : entry.id.includes('cmb') || entry.id.includes('horizon')
+                      ? 'Planck cosmic microwave background'
+                      : entry.id.includes('magellanic') || entry.id.includes('lmc')
+                        ? 'Large Magellanic Cloud Hubble'
+                        : entry.id.includes('smc')
+                          ? 'Small Magellanic Cloud Hubble'
+                          : entry.id.includes('web') || entry.id.includes('void') || entry.id.includes('wall')
+                            ? 'cosmic web dark matter galaxy cluster'
+                            : `${entry.name.split('(')[0].trim()} galaxy telescope`
+          }
+          label="Telescope Observations"
+          includeVideo
+          limit={3}
+        />
 
         {/* Actions */}
         <div className="flex items-center gap-2 pt-1">

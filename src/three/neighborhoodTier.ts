@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { OBLIQUITY_J2000_RAD, radecToVec3 } from '../astronomy/coords';
 import { NAKED_EYE_MAG_LIMIT, STELLAR_CATALOG_BY_ID } from '../astronomy/stellarCatalog';
+import { HygCatalogObject, loadHygBrightCatalog } from '../astronomy/hygCache';
 import { buildRealGasCloudAssemblies, GasCloudsBuildResult } from './gasCloudModels';
-import { checkRepoAssetExists } from './repoAssets';
 import { stellarAudio } from './stellarAudio';
 import {
   buildStellarNeighborhoodAssemblies,
@@ -201,21 +201,328 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
   decorativeBackdropPoints.frustumCulled = false;
   root.add(decorativeBackdropPoints);
 
+  // Persistent 3D World-Space Orion-Spur & Galactic-Disk Field Stars (18,000 stars in 1 GPU draw call).
+  // Uses a progressive `aRevealTier` attribute so zooming OUT smoothly *increases* star density
+  // from ~3,200 crisp local stars up to 18,000 deep Orion-Spur / galactic-arm pinpoints.
+  const fieldStarCount = 18_000;
+  const fsPos = new Float32Array(fieldStarCount * 3);
+  const fsCol = new Float32Array(fieldStarCount * 3);
+  const fsSize = new Float32Array(fieldStarCount);
+  const fsBright = new Float32Array(fieldStarCount);
+  const fsKind = new Float32Array(fieldStarCount); // 0=MS, 1=O/B supergiant, 2=K/M giant, 3=binary, 4=white dwarf
+  const fsPhase = new Float32Array(fieldStarCount);
+  const fsReveal = new Float32Array(fieldStarCount); // 0=always visible close-up, 1=revealed at wide zoom-out
+
+  {
+    let seed = 0x71b3e9a5;
+    const rng = () => {
+      seed |= 0;
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    // 18 realistic 3D open-cluster / OB-association pockets across local & wider Orion Spur
+    const pockets: Array<{ x: number; y: number; z: number; spread: number; young: boolean; tier: number }> = [];
+    for (let p = 0; p < 18; p++) {
+      const dist = p < 8
+        ? 68 + Math.pow(rng(), 0.7) * 720
+        : 520 + Math.pow(rng(), 0.65) * 3200;
+      const theta = rng() * Math.PI * 2;
+      const yOff = (rng() - 0.5) * (dist > 600 ? 280 : 140);
+      pockets.push({
+        x: Math.cos(theta) * dist,
+        y: yOff,
+        z: Math.sin(theta) * dist,
+        spread: 16 + rng() * (dist > 600 ? 85 : 38),
+        young: rng() < 0.72,
+        tier: p < 8 ? 0.08 + rng() * 0.35 : 0.42 + rng() * 0.48,
+      });
+    }
+
+    // Authentic natural Planckian blackbody tints (white-hot center blends outward into subtle B-V wing)
+    const pickRgb = (specRoll: number): [number, number, number] => {
+      if (specRoll < 0.08) return [0.70, 0.85, 1.0];      // O/B sapphire blue-white
+      if (specRoll < 0.25) return [0.86, 0.93, 1.0];      // A crisp ice-white
+      if (specRoll < 0.54) return [0.97, 0.98, 1.0];      // F pure white
+      if (specRoll < 0.77) return [1.0, 0.96, 0.89];      // G solar warm ivory
+      if (specRoll < 0.91) return [1.0, 0.88, 0.72];      // K subtle champagne-gold
+      return [1.0, 0.76, 0.57];                           // M warm pale amber-apricot
+    };
+
+    for (let i = 0; i < fieldStarCount; i++) {
+      const frac = i / fieldStarCount;
+      // Tier 0 (0..0.18): crisp nearby/mid field always visible (~3,240 stars)
+      // Tier 1 (0.18..0.55): mid Orion-Spur disk stars revealed as camera pulls out (~6,660 stars)
+      // Tier 2 (0.55..1.00): dense outer galactic-disk & neighboring arm stars (~8,100 stars)
+      const isTier0 = frac < 0.18;
+      const isTier1 = frac >= 0.18 && frac < 0.55;
+      const inPocket = rng() < 0.13;
+
+      let x = 0;
+      let y = 0;
+      let z = 0;
+      let specRoll = rng();
+      let revealTier = 0;
+
+      if (inPocket) {
+        const pk = pockets[Math.floor(rng() * pockets.length)];
+        const u1 = Math.max(1e-5, rng());
+        const u2 = rng();
+        const g1 = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+        const u3 = Math.max(1e-5, rng());
+        const u4 = rng();
+        const g2 = Math.sqrt(-2 * Math.log(u3)) * Math.cos(2 * Math.PI * u4);
+        const g3 = Math.sqrt(-2 * Math.log(u3)) * Math.sin(2 * Math.PI * u4);
+        x = pk.x + g1 * pk.spread * 0.45;
+        y = pk.y + g2 * pk.spread * 0.38;
+        z = pk.z + g3 * pk.spread * 0.45;
+        specRoll = pk.young ? rng() * 0.34 : 0.45 + rng() * 0.55;
+        revealTier = Math.min(0.96, Math.max(0.0, pk.tier + (rng() - 0.5) * 0.18));
+      } else {
+        const minR = isTier0 ? 15.5 : isTier1 ? 42 : 120;
+        const maxR = isTier0 ? 1850 : isTier1 ? 3400 : 5400;
+        const expPow = isTier0 ? 0.68 : isTier1 ? 0.62 : 0.55;
+        const logR = Math.log(minR) + Math.pow(rng(), expPow) * (Math.log(maxR) - Math.log(minR));
+        const r = Math.exp(logR);
+
+        // Add subtle Orion-Spur / neighboring spiral-arm density clustering in deep zoom-out tiers
+        let phi = rng() * Math.PI * 2;
+        if (!isTier0 && rng() < 0.44) {
+          const armBase = rng() < 0.5 ? 0.62 : Math.PI + 0.62;
+          const spiralTwist = Math.log(Math.max(40, r) / 40) * 0.42;
+          phi = armBase + spiralTwist + (rng() + rng() - 1.0) * 0.78;
+        }
+        const u = rng() * 2 - 1;
+        const sq = Math.sqrt(Math.max(0, 1 - u * u));
+        // Natural galactic thin/thick disk flattening beyond ~110 ly (isotropic inside Local Bubble)
+        const thinness = isTier0 ? 0.32 : isTier1 ? 0.24 : 0.18;
+        const diskFlat = r > 110
+          ? THREE.MathUtils.lerp(1.0, thinness, Math.min(1, (r - 110) / 900))
+          : 1.0;
+        x = sq * Math.cos(phi) * r;
+        y = u * r * diskFlat;
+        z = sq * Math.sin(phi) * r;
+
+        revealTier = isTier0
+          ? rng() * 0.16
+          : isTier1
+            ? 0.16 + rng() * 0.40
+            : 0.50 + rng() * 0.48;
+      }
+
+      fsPos[i * 3] = x;
+      fsPos[i * 3 + 1] = y;
+      fsPos[i * 3 + 2] = z;
+
+      const [cr, cg, cb] = pickRgb(specRoll);
+      fsCol[i * 3] = cr;
+      fsCol[i * 3 + 1] = cg;
+      fsCol[i * 3 + 2] = cb;
+
+      // Steep Salpeter-like luminosity spread: ultra-crisp faint pinpoints + rare luminous giants
+      const lumPow = isTier0 ? 4.0 : isTier1 ? 4.5 : 4.9;
+      const lumRoll = Math.pow(rng(), lumPow);
+      const tierSizeScale = isTier0 ? 1.0 : isTier1 ? 0.88 : 0.78;
+      fsSize[i] = (1.15 + lumRoll * 11.2) * tierSizeScale;
+      fsBright[i] = (isTier0 ? 0.26 : isTier1 ? 0.21 : 0.17) + lumRoll * 1.18;
+      fsPhase[i] = rng() * Math.PI * 2;
+      fsReveal[i] = revealTier;
+
+      if (specRoll < 0.12 && lumRoll > 0.22) {
+        fsKind[i] = 1.0; // O/B blue supergiant with sapphire reflection halo + first Airy ring
+      } else if (specRoll > 0.80 && lumRoll > 0.20) {
+        fsKind[i] = 2.0; // Evolved K/M warm giant with gentle pulsation
+      } else if (lumRoll > 0.36 && rng() < 0.18) {
+        fsKind[i] = 3.0; // Tight contrasting visual binary pair
+        fsSize[i] = Math.max(fsSize[i], 6.4);
+      } else if (specRoll < 0.22 && lumRoll < 0.08 && rng() < 0.14) {
+        fsKind[i] = 4.0; // Ultra-tight diamond white dwarf pinpoint
+      } else {
+        fsKind[i] = 0.0;
+      }
+    }
+  }
+
+  const fieldStarsGeo = new THREE.BufferGeometry();
+  fieldStarsGeo.setAttribute('position', new THREE.BufferAttribute(fsPos, 3));
+  fieldStarsGeo.setAttribute('aColor', new THREE.BufferAttribute(fsCol, 3));
+  fieldStarsGeo.setAttribute('aSize', new THREE.BufferAttribute(fsSize, 1));
+  fieldStarsGeo.setAttribute('aBright', new THREE.BufferAttribute(fsBright, 1));
+  fieldStarsGeo.setAttribute('aKind', new THREE.BufferAttribute(fsKind, 1));
+  fieldStarsGeo.setAttribute('aPhase', new THREE.BufferAttribute(fsPhase, 1));
+  fieldStarsGeo.setAttribute('aRevealTier', new THREE.BufferAttribute(fsReveal, 1));
+
+  const fieldStarsMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uGain: { value: 1.0 },
+      uZoomReveal: { value: 0.22 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2.0) },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec3 aColor;
+      attribute float aSize;
+      attribute float aBright;
+      attribute float aKind;
+      attribute float aPhase;
+      attribute float aRevealTier;
+
+      uniform float uTime;
+      uniform float uGain;
+      uniform float uZoomReveal;
+      uniform float uPixelRatio;
+
+      varying vec3 vColor;
+      varying float vAlpha;
+      varying float vKind;
+      varying float vPhase;
+      varying float vFlare;
+      varying float vChroma;
+
+      void main() {
+        // Progressive zoom-out reveal: smoothly fades in deeper tiers as user zooms out
+        float tierMask = smoothstep(aRevealTier - 0.06, aRevealTier + 0.16, uZoomReveal);
+        if (tierMask <= 0.002) {
+          vAlpha = 0.0;
+          gl_PointSize = 0.0;
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float d = max(0.5, -mv.z);
+
+        // Extended far cutoff so zooming out NEVER thins out the surrounding starfield
+        float nearFade = smoothstep(2.5, 11.5, d);
+        float farFade = smoothstep(8200.0, 4400.0, d);
+        float distScale = clamp(96.0 / pow(d, 0.54), 0.36, 2.30);
+
+        // Asynchronous multi-harmonic scintillation across all stars
+        float speed = 0.65 + fract(sin(aPhase * 12.9898) * 43758.5453) * 1.65;
+        float w1 = sin(uTime * speed + aPhase);
+        float w2 = sin(uTime * speed * 1.61803 + aPhase * 2.41);
+        float w3 = sin(uTime * speed * 0.47 + aPhase * 0.83);
+        float wave = 0.52 * w1 + 0.30 * w2 + 0.18 * w3;
+        float amp = (aKind > 1.5 && aKind < 2.5) ? 0.24 : 0.15;
+        float glint = pow(max(0.0, 0.5 + 0.5 * sin(uTime * speed * 0.79 + aPhase * 3.71)), 8.0)
+                      * smoothstep(0.30, 1.15, aBright) * 0.38;
+        float pulse = clamp(1.0 + wave * amp + glint, 0.68, 1.54);
+
+        float kindScale = aKind > 3.5 ? 0.82 : (aKind > 2.5 ? 1.24 : (aKind > 0.5 ? 1.18 : 0.92));
+        float sizeBreath = 0.94 + 0.06 * pulse + glint * 0.18;
+        // Subtle zoom exposure lift keeps distant galactic disk stars crisp & legible when pulled far back
+        float zoomBoost = mix(1.0, 1.24, uZoomReveal);
+        float computedSize = aSize * kindScale * distScale * sizeBreath * uPixelRatio * 0.46;
+        gl_PointSize = clamp(computedSize, 0.9, 13.8);
+
+        // Delicate rotated 4-point telescopic spider diffraction spikes on bright stars & glints
+        vFlare = clamp(smoothstep(3.4, 8.6, computedSize / max(1.0, uPixelRatio)) + glint * 0.85, 0.0, 1.18);
+        vChroma = wave * 0.09;
+        vColor = aColor;
+        vAlpha = aBright * nearFade * farFade * tierMask * pulse * zoomBoost * uGain;
+        vKind = aKind;
+        vPhase = aPhase;
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vColor;
+      varying float vAlpha;
+      varying float vKind;
+      varying float vPhase;
+      varying float vFlare;
+      varying float vChroma;
+
+      void main() {
+        if (vAlpha <= 0.004) discard;
+        vec2 uv = gl_PointCoord - vec2(0.5);
+        float d = length(uv) * 2.0;
+        if (d > 1.0) discard;
+        float edge = smoothstep(1.0, 0.38, d);
+        float r2 = d * d;
+
+        vec3 tint = vColor * vec3(1.0 + vChroma * 0.40, 1.0, 1.0 - vChroma * 0.40);
+        vec3 col = tint;
+        float lum = 0.0;
+
+        if (vKind > 3.5) {
+          // Class 4: Compact diamond white dwarf (razor-tight Airy core + micro cross)
+          float core = exp(-r2 * 96.0);
+          float wing = pow(1.0 + r2 * 28.0, -2.3) * 0.24 * edge;
+          float microCross = (exp(-abs(uv.x) * 68.0) + exp(-abs(uv.y) * 68.0)) * exp(-d * 6.5) * 0.18;
+          lum = core + wing + microCross;
+          col = mix(vec3(0.76, 0.90, 1.0), vec3(1.0), clamp(core * 0.90, 0.0, 0.98));
+        } else if (vKind > 2.5) {
+          // Class 3: Resolved contrasting visual binary pair (primary + secondary)
+          vec2 sep = vec2(cos(vPhase), sin(vPhase)) * 0.16;
+          float d1 = length((uv - sep) * 2.0);
+          float d2 = length((uv + sep) * 2.0);
+          float p = exp(-d1 * d1 * 76.0) + pow(1.0 + d1 * d1 * 18.0, -2.1) * 0.24;
+          float s = (exp(-d2 * d2 * 92.0) + pow(1.0 + d2 * d2 * 22.0, -2.2) * 0.18) * 0.66;
+          vec3 comp = tint.r > tint.b ? vec3(0.74, 0.89, 1.0) : vec3(1.0, 0.87, 0.70);
+          lum = (p + s) * edge;
+          col = mix(mix(tint, vec3(1.0), clamp(p * 0.80, 0.0, 0.96)), comp, s / max(1e-4, p + s));
+        } else if (vKind > 1.5) {
+          // Class 2: Evolved K/M giant (incandescent ivory core + smooth warm Moffat chromospheric aura)
+          float core = exp(-r2 * 64.0);
+          float moffat = pow(1.0 + r2 * 11.0, -1.95) * 0.36 * edge;
+          lum = core + moffat;
+          vec3 limbCol = tint * vec3(1.04, 0.88, 0.74);
+          col = mix(limbCol, vec3(1.0, 0.98, 0.93), clamp(core * 0.88, 0.0, 0.97));
+        } else if (vKind > 0.5) {
+          // Class 1: Hot O/B blue supergiant (white-hot core + Moffat sapphire halo + crisp 1st Airy ring)
+          float core = exp(-r2 * 72.0);
+          float moffat = pow(1.0 + r2 * 12.5, -2.0) * 0.32 * edge;
+          float airyRing = exp(-pow((d - 0.33) * 19.0, 2.0)) * 0.085 * edge;
+          lum = core + moffat + airyRing;
+          vec3 sapphire = mix(tint, vec3(0.68, 0.85, 1.0), 0.36);
+          col = mix(sapphire, vec3(1.0), clamp(core * 0.90, 0.0, 0.98));
+        } else {
+          // Class 0: Precision Main-Sequence Airy + Moffat pinpoint (zero hard round edges)
+          float core = exp(-r2 * 78.0);
+          float moffat = pow(1.0 + r2 * 16.0, -2.15) * 0.22 * edge;
+          lum = core + moffat;
+          col = mix(tint, vec3(1.0), clamp(core * 0.84, 0.0, 0.96));
+        }
+
+        // Precision 4-point telescopic spider diffraction spikes with subtle secondary diagonals
+        if (vFlare > 0.02) {
+          float ang = (vPhase - 3.14159) * 0.06;
+          float ca = cos(ang);
+          float sa = sin(ang);
+          vec2 ruv = vec2(uv.x * ca - uv.y * sa, uv.x * sa + uv.y * ca);
+          float ax = abs(ruv.x) * 2.0;
+          float ay = abs(ruv.y) * 2.0;
+          float spikeH = exp(-ay * 52.0) * exp(-ax * 3.4);
+          float spikeV = exp(-ax * 52.0) * exp(-ay * 3.4);
+          float diag = (exp(-abs(ruv.x - ruv.y) * 66.0) + exp(-abs(ruv.x + ruv.y) * 66.0)) * exp(-d * 5.6) * 0.16;
+          float spikes = (spikeH + spikeV + diag) * 0.38 * vFlare * edge;
+          lum += spikes;
+          col = mix(col, vec3(1.0), clamp(spikes * 0.72, 0.0, 0.82));
+        }
+
+        float a = lum * vAlpha;
+        if (a <= 0.003) discard;
+        gl_FragColor = vec4(col * a, clamp(a, 0.0, 1.0));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const fieldStarsPoints = new THREE.Points(fieldStarsGeo, fieldStarsMat);
+  fieldStarsPoints.name = 'orion-spur-3d-field-stars';
+  fieldStarsPoints.frustumCulled = false;
+  fieldStarsPoints.renderOrder = -3;
+  root.add(fieldStarsPoints);
+
   void (async () => {
-    if (!(await checkRepoAssetExists('/data/hyg_bright.json'))) return;
     try {
-      const res = await fetch('/data/hyg_bright.json');
-      if (!res.ok || disposed) return;
-      type HygObjectRow = {
-        ra?: number;
-        raHours?: number;
-        dec?: number;
-        decDeg?: number;
-        mag?: number;
-      };
-      const rows = (await res.json()) as Array<
-        readonly [number, number, number, number] | HygObjectRow
-      >;
+      const rows = await loadHygBrightCatalog();
       if (!Array.isArray(rows) || disposed) return;
       const count = Math.min(maxBackdropStars, rows.length);
       for (let i = 0; i < count; i++) {
@@ -223,7 +530,7 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
         if (Array.isArray(r)) {
           writeStar(i, r[0] ?? 0, r[1] ?? 0, r[2] ?? 5.5);
         } else if (r && typeof r === 'object') {
-          const obj = r as HygObjectRow;
+          const obj = r as HygCatalogObject;
           writeStar(i, obj.raHours ?? obj.ra ?? 0, obj.decDeg ?? obj.dec ?? 0, obj.mag ?? 5.5);
         }
       }
@@ -358,6 +665,24 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
         solarCamDistSun === undefined && controls.showScaleRings && visibilityGain > 0.15;
       decorativeBackdropPoints.visible =
         solarCamDistSun === undefined && controls.decorativeBackdrop && visibilityGain > 0.25;
+      // Persistent 3D Orion-Spur field stars stay anchored in true 3D light-year space,
+      // progressively revealing deeper galactic-disk star tiers as the user zooms OUT.
+      const camDistLy = localCameraPos.length();
+      const zoomReveal =
+        solarCamDistSun === undefined
+          ? 0.20 + THREE.MathUtils.smoothstep(camDistLy, 18, 620) * 0.80
+          : 0.14 + THREE.MathUtils.smoothstep(solarCamDistSun, 260, 760) * 0.42;
+      const fieldGain =
+        solarCamDistSun === undefined
+          ? visibilityGain * (0.86 + THREE.MathUtils.smoothstep(camDistLy, 30, 520) * 0.28)
+          : THREE.MathUtils.smoothstep(solarCamDistSun, 240, 620) * visibilityGain * 0.76;
+      fieldStarsPoints.visible = fieldGain > 0.005;
+      if (fieldStarsPoints.visible) {
+        fieldStarsMat.uniforms.uTime.value = ambientTime;
+        fieldStarsMat.uniforms.uGain.value = fieldGain;
+        fieldStarsMat.uniforms.uZoomReveal.value = zoomReveal;
+        fieldStarsMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2.0);
+      }
       // Keep volumetric interstellar gas clouds exclusively in 1:1 Neighborhood space (they are gated past 14 ly anyway)
       const cloudGain = solarCamDistSun === undefined ? visibilityGain : 0;
       gasClouds.root.visible = controls.showGasClouds && cloudGain > 0.005;
@@ -400,6 +725,8 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
       sharedSphereGeometry.dispose();
       bgGeo.dispose();
       bgMat.dispose();
+      fieldStarsGeo.dispose();
+      fieldStarsMat.dispose();
       wpRingGeo.dispose();
       wpRingMat.dispose();
       gasClouds.dispose();

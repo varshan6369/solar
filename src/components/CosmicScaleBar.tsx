@@ -53,7 +53,9 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
     viewMode === 'neighborhood' ||
     viewMode === 'milkyway' ||
     viewMode === 'localgroup' ||
+    viewMode === 'virgo' ||
     viewMode === 'supercluster' ||
+    viewMode === 'cosmicweb' ||
     viewMode === 'universe';
 
   const logU = useMemo(
