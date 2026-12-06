@@ -76,10 +76,10 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
     <aside
       aria-label={`Object telemetry for ${entry.name}`}
       data-testid="neighborhood-object-inspector"
-      className="fixed top-16 right-3 z-20 w-[340px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-11.5rem)] md:max-h-[calc(100vh-15.5rem)] flex flex-col rounded-xl border border-slate-800 bg-[#070B14] shadow-2xl overflow-hidden"
+      className="fixed top-[68px] right-4 z-20 w-[340px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-13.5rem)] flex flex-col rounded-2xl glass-panel-elevated overflow-hidden"
     >
       {/* Header */}
-      <div className="flex items-start justify-between gap-2 px-4 py-3 border-b border-slate-800 bg-[#0B1220]">
+      <div className="flex items-start justify-between gap-2 px-4 py-3 border-b border-white/[0.08] bg-white/[0.03]">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span

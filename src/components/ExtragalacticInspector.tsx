@@ -33,7 +33,7 @@ export const ExtragalacticInspector: React.FC<ExtragalacticInspectorProps> = ({
   return (
     <aside
       data-testid="extragalactic-inspector"
-      className="fixed top-16 right-3 sm:right-5 z-30 w-[min(320px,calc(100vw-24px))] bg-[#060911]/92 backdrop-blur-md border border-white/12 rounded-lg text-slate-100 shadow-2xl overflow-hidden pointer-events-auto"
+      className="fixed top-[68px] right-3 sm:right-5 z-30 w-[min(324px,calc(100vw-24px))] glass-panel-elevated rounded-2xl text-slate-100 overflow-hidden pointer-events-auto"
     >
       {/* Accent hairline */}
       <div className="h-[2px] w-full" style={{ backgroundColor: entry.accentHex }} />

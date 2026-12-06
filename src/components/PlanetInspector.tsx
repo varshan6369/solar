@@ -62,8 +62,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       <aside
         aria-label={`${moon.name} lunar details`}
         data-testid="planet-inspector"
-        className="fixed top-12 sm:top-14 left-3 right-3 sm:left-auto sm:right-4 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-195px)] overflow-y-auto inspector-scroll rounded-xl border border-slate-700/80 shadow-2xl text-slate-100"
-        style={{ backgroundColor: 'rgba(10, 14, 24, 0.97)' }}
+        className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
       >
         <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
           <div>
@@ -175,8 +174,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       <aside
         aria-label={`${craft.name} spacecraft details`}
         data-testid="planet-inspector"
-        className="fixed top-12 sm:top-14 left-3 right-3 sm:left-auto sm:right-4 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-195px)] overflow-y-auto inspector-scroll rounded-xl border border-slate-700/80 shadow-2xl text-slate-100"
-        style={{ backgroundColor: 'rgba(10, 14, 24, 0.97)' }}
+        className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
       >
         <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
           <div>
@@ -280,8 +278,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       <aside
         aria-label={`${region.name} details`}
         data-testid="planet-inspector"
-        className="fixed top-12 sm:top-14 left-3 right-3 sm:left-auto sm:right-4 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-195px)] overflow-y-auto inspector-scroll rounded-xl border border-slate-700/80 shadow-2xl text-slate-100"
-        style={{ backgroundColor: 'rgba(10, 14, 24, 0.97)' }}
+        className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
       >
         <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
           <div>
@@ -424,8 +421,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       <aside
         aria-label={`${comet.name} comet telemetry`}
         data-testid="planet-inspector"
-        className="fixed top-12 sm:top-14 left-3 right-3 sm:left-auto sm:right-4 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-195px)] overflow-y-auto inspector-scroll rounded-xl border border-slate-700/80 shadow-2xl text-slate-100"
-        style={{ backgroundColor: 'rgba(10, 14, 24, 0.97)' }}
+        className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
       >
         <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
           <div>
@@ -587,8 +583,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       <aside
         aria-label={`${spec.name} astrophysics telemetry`}
         data-testid="planet-inspector"
-        className="fixed top-12 sm:top-14 left-3 right-3 sm:left-auto sm:right-4 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-195px)] overflow-y-auto inspector-scroll rounded-xl border border-slate-700/80 shadow-2xl text-slate-100"
-        style={{ backgroundColor: 'rgba(10, 14, 24, 0.97)' }}
+        className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
       >
         <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
           <div>
@@ -780,8 +775,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
     <aside
       aria-label={`${body.name} planetary details`}
       data-testid="planet-inspector"
-      className="fixed top-12 sm:top-14 left-3 right-3 sm:left-auto sm:right-4 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-195px)] overflow-y-auto inspector-scroll rounded-xl border border-slate-700/80 shadow-2xl text-slate-100"
-      style={{ backgroundColor: 'rgba(10, 14, 24, 0.97)' }}
+      className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">

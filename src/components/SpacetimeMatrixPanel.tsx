@@ -36,8 +36,7 @@ const SpacetimeMatrixPanelInner: React.FC<SpacetimeMatrixPanelProps> = ({
     <aside
       aria-label="3D Spacetime Matrix Viewer controls and relativistic probe"
       data-testid="spacetime-matrix-panel"
-      className="fixed top-14 sm:top-16 left-3 sm:left-4 z-20 w-[268px] rounded-xl border border-slate-700/80 shadow-2xl text-slate-100"
-      style={{ backgroundColor: 'rgba(10, 14, 24, 0.95)' }}
+      className="fixed top-[68px] left-3 sm:left-4 z-20 w-[272px] rounded-2xl glass-panel-elevated text-slate-100"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-2.5 border-b border-slate-800">

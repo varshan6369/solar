@@ -591,13 +591,18 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       for (const mId of Object.keys(MOONS_BY_ID)) projectLabel(mId, scratch.vec, 0, false, false, vw, vh);
       for (const sId of SPACECRAFT_ORDER) projectLabel(sId, scratch.vec, 0, false, false, vw, vh);
       for (const cId of COMET_ORDER) projectLabel(cId, scratch.vec, 0, false, false, vw, vh);
-      projectLabel('ton618', scratch.vec, 0, false, false, vw, vh);
+      getBodyWorldPos('ton618', scratch.vec2);
+      // Anchor TON 618 marker cleanly at the outer rim when viewing the galaxy disk so it stays easy to click
+      if (scratch.vec2.length() > 140) {
+        scratch.vec2.normalize().multiplyScalar(118);
+      }
+      projectLabel('ton618', scratch.vec2, 4.0, labelsVis, curSelected === 'ton618' || hoveredId === 'ton618', vw, vh);
 
       getBodyWorldPos('sagittarius-a', scratch.vec2);
-      projectLabel('sagittarius-a', scratch.vec2, 3.2, labelsVis, curSelected === 'sagittarius-a', vw, vh);
+      projectLabel('sagittarius-a', scratch.vec2, 3.2, labelsVis, curSelected === 'sagittarius-a' || hoveredId === 'sagittarius-a', vw, vh);
 
       getBodyWorldPos('solar-galactic', scratch.vec2);
-      projectLabel('solar-galactic', scratch.vec2, 4.4, labelsVis, curSelected === 'solar-galactic', vw, vh);
+      projectLabel('solar-galactic', scratch.vec2, 4.4, labelsVis, curSelected === 'solar-galactic' || hoveredId === 'solar-galactic', vw, vh);
 
       for (const eId of EXOTIC_ORDER) {
         getBodyWorldPos(eId, scratch.vec2);

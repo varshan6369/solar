@@ -212,6 +212,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   let prevSolarCamDist = 0;
   let prevNbCamDist = 0;
   let prevLadderCamDist = 0;
+  let prevOrionSpurDist = 0;
   let prevClusterDist = 0;
   let lastCamNear = camera.near;
   let lastCamFar = camera.far;
@@ -615,7 +616,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           curViewMode === 'neighborhood'
             ? 0.05
             : curViewMode === 'milkyway'
-              ? 14
+              ? curSelected === 'solar-galactic'
+                ? 7.5
+                : 14
               : curViewMode === 'localgroup'
                 ? 8
                 : curViewMode === 'supercluster'
@@ -1190,7 +1193,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         controls.maxDistance = curViewMode === 'localgroup' ? 365 : curViewMode === 'supercluster' ? 430 : 580;
         controls.zoomSpeed = computeLogDistanceVelocityScale(camDistOrigin, curViewMode);
       } else {
-        controls.minDistance = isGalaxy ? 14 : 0.45;
+        controls.minDistance = isGalaxy ? (curSelected === 'solar-galactic' ? 7.5 : 14) : 0.45;
         controls.maxDistance = isGalaxy ? 680 : 4200;
         controls.zoomSpeed = computeLogDistanceVelocityScale(camDistOrigin, curViewMode);
       }
@@ -2978,7 +2981,17 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
         // Generous hysteresis separation between entry and exit radii prevents oscillation/flicker
         if (curViewMode === 'milkyway') {
-          if (movingIn && nearOrigin && dOrig < 30) {
+          getBodyWorldPos('solar-galactic', scratch.vec);
+          const distToOrionSpur = camera.position.distanceTo(scratch.vec);
+          const orionEps = Math.max(0.03, distToOrionSpur * 0.0006);
+          const movingIntoOrion =
+            prevOrionSpurDist > 0 && distToOrionSpur < prevOrionSpurDist - orionEps;
+          prevOrionSpurDist = distToOrionSpur;
+
+          const enteredViaOrionSpur = movingIntoOrion && distToOrionSpur < 15.5;
+          const enteredViaOrigin = movingIn && nearOrigin && curSelected !== 'sagittarius-a' && dOrig < 28;
+
+          if (enteredViaOrionSpur || enteredViaOrigin) {
             nextStage = 'neighborhood';
             nextDist = 1850;
           } else if (movingOut && dOrig >= 540) {
@@ -2986,6 +2999,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             nextDist = 18;
           }
         } else if (curViewMode === 'localgroup') {
+          prevOrionSpurDist = 0;
           if (movingIn && nearOrigin && dOrig < 11.5) {
             nextStage = 'milkyway';
             nextDist = 470;

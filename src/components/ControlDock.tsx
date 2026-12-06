@@ -1,20 +1,20 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Box,
+  CalendarClock,
   ChevronDown,
   ChevronUp,
   Compass,
   Flame,
-  Orbit,
+  Gauge,
+  Globe2,
   Pause,
   Play,
   Satellite,
-  Sparkles,
+  SlidersHorizontal,
   Sun,
-  Zap,
-  ZoomIn,
-  ZoomOut,
+  X,
 } from 'lucide-react';
 import {
   BODY_ORDER,
@@ -56,6 +56,8 @@ export const SPEED_PRESETS: SpeedPreset[] = [
 const EPOCH_MIN_JD = dateToJulianDate(new Date(Date.UTC(2000, 0, 1)));
 const EPOCH_MAX_JD = dateToJulianDate(new Date(Date.UTC(2050, 0, 1)));
 
+type ActivePopover = 'explore' | 'time' | 'physics' | null;
+
 interface ControlDockProps {
   viewMode: ViewMode;
   cameraMode: CameraMode;
@@ -87,12 +89,42 @@ interface ControlDockProps {
 }
 
 function formatSpeedLabel(daysPerSec: number): string {
-  if (daysPerSec < 0.001) return '1× Real-Time';
-  if (daysPerSec < 1) return `${(daysPerSec * 24).toFixed(1)} hr/s`;
-  if (daysPerSec < 14) return `${daysPerSec.toFixed(1)} d/s`;
-  if (daysPerSec < 60) return `${(daysPerSec / 7).toFixed(1)} wk/s`;
-  return `${(daysPerSec / 365.25).toFixed(2)} yr/s`;
+  if (daysPerSec < 0.001) return '1× Live';
+  if (daysPerSec < 1) return `${(daysPerSec * 24).toFixed(0)} hr/s`;
+  if (daysPerSec < 14) return `${daysPerSec.toFixed(daysPerSec < 2 ? 0 : 1)} d/s`;
+  if (daysPerSec < 60) return `${(daysPerSec / 7).toFixed(0)} wk/s`;
+  return `${(daysPerSec / 365.25).toFixed(1)} yr/s`;
 }
+
+function getSelectedDisplayName(selectedId: CelestialBodyId | null): string | null {
+  if (!selectedId) return null;
+  if (selectedId in CELESTIAL_BODIES) {
+    return CELESTIAL_BODIES[selectedId as keyof typeof CELESTIAL_BODIES].name;
+  }
+  if (selectedId in SPACECRAFT_BY_ID) {
+    return SPACECRAFT_BY_ID[selectedId as keyof typeof SPACECRAFT_BY_ID].name;
+  }
+  if (selectedId in COMETS_BY_ID) {
+    return COMETS_BY_ID[selectedId as keyof typeof COMETS_BY_ID].name;
+  }
+  if (selectedId in REGIONS_BY_ID) {
+    return REGIONS_BY_ID[selectedId as keyof typeof REGIONS_BY_ID].name;
+  }
+  if (selectedId === 'solar-galactic') return 'Orion Spur';
+  if (selectedId === 'sagittarius-a') return 'Sagittarius A*';
+  if (selectedId === 'ton618') return 'TON 618';
+  if (selectedId in EXOTIC_BODIES_BY_ID) {
+    return EXOTIC_BODIES_BY_ID[selectedId as keyof typeof EXOTIC_BODIES_BY_ID].name;
+  }
+  return null;
+}
+
+const PLANET_IDS = BODY_ORDER.filter(
+  (id) => !['ceres', 'pluto', 'haumea', 'makemake', 'eris'].includes(id)
+);
+const DWARF_IDS = BODY_ORDER.filter((id) =>
+  ['ceres', 'pluto', 'haumea', 'makemake', 'eris'].includes(id)
+);
 
 const ControlDockInner: React.FC<ControlDockProps> = ({
   viewMode,
@@ -123,615 +155,694 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
   onTriggerDestinationWarp,
   onChangeViewMode,
 }) => {
+  const [openPopover, setOpenPopover] = useState<ActivePopover>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpenPopover(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenPopover(null);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (collapsed) setOpenPopover(null);
+  }, [collapsed]);
+
+  const isGalaxy = viewMode === 'milkyway';
+  const isTon618 = viewMode === 'ton618';
   const isExoticHero =
     viewMode === 'pulsar' || viewMode === 'neutron-star' || viewMode === 'stephenson-218';
+  const isSolar = viewMode === 'solar';
+
   const minLog = Math.log10(1 / 86400);
   const maxLog = Math.log10(365.25);
   const sliderVal = Math.max(
     0,
-    Math.min(100, ((Math.log10(Math.max(1 / 86400, speedDaysPerSec)) - minLog) / (maxLog - minLog)) * 100)
+    Math.min(
+      100,
+      ((Math.log10(Math.max(1 / 86400, speedDaysPerSec)) - minLog) / (maxLog - minLog)) * 100
+    )
   );
-
   const epochVal = Math.max(
     0,
     Math.min(100, ((currentJulianDate - EPOCH_MIN_JD) / (EPOCH_MAX_JD - EPOCH_MIN_JD)) * 100)
   );
 
-  const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const pct = Number(e.target.value) / 100;
-    const days = Math.pow(10, minLog + pct * (maxLog - minLog));
-    onChangeSpeed(days);
+  const selectedLabel = getSelectedDisplayName(selectedId);
+
+  const togglePop = (name: ActivePopover) => {
+    setOpenPopover((prev) => (prev === name ? null : name));
   };
 
-  const handleEpochChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const pct = Number(e.target.value) / 100;
-    const targetJd = EPOCH_MIN_JD + pct * (EPOCH_MAX_JD - EPOCH_MIN_JD);
-    onScrubEpoch(targetJd);
-  };
+  if (collapsed) {
+    return (
+      <div className="pointer-events-none fixed bottom-[98px] sm:bottom-[108px] left-1/2 -translate-x-1/2 z-20">
+        <button
+          type="button"
+          data-testid="dock-collapse-toggle"
+          onClick={onToggleCollapsed}
+          aria-label="Show controls bar"
+          className="pointer-events-auto glass-panel rounded-full px-3.5 py-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200 hover:text-white hover:border-white/25 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+        >
+          <ChevronUp className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+          <span>Controls</span>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
-      className="pointer-events-none fixed bottom-[88px] left-1/2 z-20 w-[min(1080px,95vw)] md:w-[min(960px,calc(100vw-290px))] lg:w-[min(1080px,calc(100vw-300px))] transition-transform duration-300 ease-out"
-      style={{
-        transform: collapsed ? 'translate(-50%, calc(100% + 16px))' : 'translate(-50%, 0)',
-      }}
+      ref={containerRef}
+      data-testid="control-dock"
+      className="pointer-events-none fixed bottom-[98px] sm:bottom-[108px] left-1/2 -translate-x-1/2 z-20 max-w-[calc(100vw-2rem)] flex flex-col items-center gap-2.5"
     >
-      {/* Collapse / Expand tab */}
-      <div className="flex justify-center mb-1.5">
-        <button
-          type="button"
-          onClick={onToggleCollapsed}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? 'Show Controls' : 'Hide Controls'}
-          className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-t-lg text-[11px] font-medium text-slate-300 hover:text-white border border-b-0 border-slate-700/80 transition-colors focus-visible:outline-2 focus-visible:outline-sky-400"
-          style={{
-            backgroundColor: 'rgba(10, 14, 24, 0.96)',
-            transform: collapsed ? 'translateY(-44px)' : 'none',
-          }}
+      {/* Progressive Disclosure Popover Tray (at most one open at a time) */}
+      {openPopover === 'explore' && (
+        <div
+          role="dialog"
+          aria-label="Explore destinations"
+          className="pointer-events-auto w-[min(640px,calc(100vw-2rem))] max-h-[52vh] overflow-y-auto helios-scroll glass-panel-elevated rounded-2xl p-4 text-xs"
         >
-          {collapsed ? (
-            <>
-              <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Show Controls</span>
-            </>
-          ) : (
-            <>
-              <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Hide Controls</span>
-            </>
-          )}
-        </button>
-      </div>
-
-      {/* Main Dock Surface */}
-      <div
-        className="pointer-events-auto rounded-xl border border-slate-700/75 shadow-2xl px-3.5 py-2.5 flex flex-col gap-2"
-        style={{ backgroundColor: 'rgba(10, 14, 24, 0.96)' }}
-      >
-        {/* Row 1: Play / Pause + Speed Presets + Epoch / Matrix Warp + Speed Slider */}
-        <div className="flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className="flex items-center justify-between mb-3">
+            <span className="font-display font-semibold text-sm text-white">
+              {isSolar
+                ? 'Explore Solar System'
+                : isGalaxy
+                  ? 'Milky Way & Deep Space'
+                  : 'Deep Space Transit'}
+            </span>
             <button
               type="button"
-              onClick={onTogglePlay}
-              aria-label={isPlaying ? 'Pause simulation' : 'Play simulation'}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950 hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-white"
+              onClick={() => setOpenPopover(null)}
+              aria-label="Close explore menu"
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
             >
-              {isPlaying ? (
-                <>
-                  <Pause className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                  <span>Pause</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                  <span>Play</span>
-                </>
-              )}
+              <X className="w-4 h-4" />
             </button>
+          </div>
 
-            <div
-              role="group"
-              aria-label="Simulation speed presets"
-              className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#060911] border border-slate-800 overflow-x-auto"
-            >
-              {SPEED_PRESETS.map((preset) => {
-                const active =
-                  Math.abs(Math.log10(speedDaysPerSec) - Math.log10(preset.daysPerSec)) < 0.08;
-                return (
+          {isSolar ? (
+            <div className="space-y-3.5">
+              <div>
+                <div className="text-[11px] text-slate-400 mb-1.5">Sun & Major Planets</div>
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                  {PLANET_IDS.map((id) => {
+                    const b = CELESTIAL_BODIES[id];
+                    const active = selectedId === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        data-testid={`dock-body-${id}`}
+                        onClick={() => {
+                          onVisitBody(id);
+                          setOpenPopover(null);
+                        }}
+                        className={`flex items-center gap-2 px-2.5 py-2 rounded-[10px] text-left cursor-pointer ${
+                          active
+                            ? 'glass-control-active'
+                            : 'glass-control text-slate-200 hover:text-white'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: b.accentColor }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate font-medium">{b.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="h-px glass-divider" />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <div className="text-[11px] text-slate-400 mb-1.5">Dwarf Planets & Comets</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DWARF_IDS.map((id) => {
+                      const b = CELESTIAL_BODIES[id];
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          data-testid={`dock-body-${id}`}
+                          onClick={() => {
+                            onVisitBody(id);
+                            setOpenPopover(null);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-[10px] cursor-pointer ${
+                            selectedId === id
+                              ? 'glass-control-active'
+                              : 'glass-control text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {b.name}
+                        </button>
+                      );
+                    })}
+                    {COMET_ORDER.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        data-testid={`dock-body-${id}`}
+                        onClick={() => {
+                          onVisitBody(id);
+                          setOpenPopover(null);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-[10px] cursor-pointer ${
+                          selectedId === id
+                            ? 'glass-control-active'
+                            : 'glass-control text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {COMETS_BY_ID[id].name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[11px] text-slate-400 mb-1.5">NASA 3D Spacecraft</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SPACECRAFT_ORDER.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        data-testid={`dock-body-${id}`}
+                        onClick={() => {
+                          onVisitBody(id);
+                          setOpenPopover(null);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] cursor-pointer ${
+                          selectedId === id
+                            ? 'glass-control-active'
+                            : 'glass-control text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Satellite className="w-3 h-3 text-sky-400" aria-hidden="true" />
+                        <span>{SPACECRAFT_BY_ID[id].name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="h-px glass-divider" />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {(['asteroid-belt', 'kuiper-belt'] as const).map((rId) => (
+                    <button
+                      key={rId}
+                      type="button"
+                      onClick={() => {
+                        onVisitBody(rId);
+                        setOpenPopover(null);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-[10px] cursor-pointer ${
+                        selectedId === rId
+                          ? 'glass-control-active'
+                          : 'glass-control text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {REGIONS_BY_ID[rId].name}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onReturnOverview();
+                    setOpenPopover(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] glass-control text-amber-300 hover:text-amber-200 cursor-pointer"
+                >
+                  <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>System Overview</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {isGalaxy && (
+                <div>
+                  <div className="text-[11px] text-slate-400 mb-1.5">Galactic Landmarks</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onVisitBody('sagittarius-a');
+                        setOpenPopover(null);
+                      }}
+                      className={`px-3 py-2 rounded-[10px] text-left cursor-pointer ${
+                        selectedId === 'sagittarius-a'
+                          ? 'glass-control-amber'
+                          : 'glass-control text-slate-200'
+                      }`}
+                    >
+                      <div className="font-medium">Sagittarius A*</div>
+                      <div className="text-[11px] text-slate-400">Galactic Core · 4.3M M☉</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onVisitBody('solar-galactic');
+                        setOpenPopover(null);
+                      }}
+                      className={`px-3 py-2 rounded-[10px] text-left cursor-pointer ${
+                        selectedId === 'solar-galactic'
+                          ? 'glass-control-active'
+                          : 'glass-control text-slate-200'
+                      }`}
+                    >
+                      <div className="font-medium">Orion Spur</div>
+                      <div className="text-[11px] text-slate-400">Zoom in to enter Neighborhood</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeViewMode('neighborhood');
+                        setOpenPopover(null);
+                      }}
+                      className="px-3 py-2 rounded-[10px] text-left glass-control text-teal-200 cursor-pointer"
+                    >
+                      <div className="font-medium inline-flex items-center gap-1">
+                        <span>Nearby Stars</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </div>
+                      <div className="text-[11px] text-slate-400">Enter 3D star catalog</div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="text-[11px] text-slate-400 mb-1.5">Deep Space Warps</div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {EXOTIC_ORDER.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        onTriggerDestinationWarp(id);
+                        setOpenPopover(null);
+                      }}
+                      className={`px-3 py-2 rounded-[10px] text-left cursor-pointer ${
+                        viewMode === id ? 'glass-control-active' : 'glass-control text-slate-200'
+                      }`}
+                    >
+                      <div className="font-medium truncate">{EXOTIC_BODIES_BY_ID[id].name}</div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        {id === 'pulsar' ? 'Chandra 3D' : id === 'neutron-star' ? 'Lensing' : 'Hypergiant'}
+                      </div>
+                    </button>
+                  ))}
                   <button
-                    key={preset.id}
                     type="button"
-                    onClick={() => onChangeSpeed(preset.daysPerSec)}
-                    aria-pressed={active}
-                    className={`px-2 py-1 rounded-md text-[11px] font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                      active
-                        ? 'bg-slate-700/90 text-white font-medium'
-                        : 'text-slate-400 hover:text-slate-200'
+                    onClick={() => {
+                      onTriggerDestinationWarp('ton618');
+                      setOpenPopover(null);
+                    }}
+                    className={`px-3 py-2 rounded-[10px] text-left cursor-pointer ${
+                      viewMode === 'ton618' ? 'glass-control-active' : 'glass-control text-slate-200'
                     }`}
                   >
-                    {preset.label}
+                    <div className="font-medium truncate">TON 618</div>
+                    <div className="text-[11px] text-slate-400 truncate">Kerr Quasar</div>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {openPopover === 'time' && (
+        <div
+          role="dialog"
+          aria-label="Simulation time and epoch controls"
+          className="pointer-events-auto w-[min(420px,calc(100vw-2rem))] glass-panel-elevated rounded-2xl p-4 text-xs space-y-3.5"
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-display font-semibold text-sm text-white">Time & Epoch</span>
+            <button
+              type="button"
+              onClick={() => setOpenPopover(null)}
+              aria-label="Close time panel"
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">Orbital Speed</span>
+              <span className="font-mono tabular-nums text-sky-300">
+                {formatSpeedLabel(speedDaysPerSec)}
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Simulation orbital speed"
+              min={0}
+              max={100}
+              step={0.5}
+              value={sliderVal}
+              onChange={(e) => {
+                const pct = Number(e.target.value) / 100;
+                onChangeSpeed(Math.pow(10, minLog + pct * (maxLog - minLog)));
+              }}
+              className="celestial-slider w-full"
+            />
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 pt-0.5">
+              {SPEED_PRESETS.map((p) => {
+                const active = Math.abs(speedDaysPerSec - p.daysPerSec) / Math.max(p.daysPerSec, 1e-6) < 0.08;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onChangeSpeed(p.daysPerSec)}
+                    className={`px-1.5 py-1.5 rounded-[8px] font-mono text-[10px] tabular-nums cursor-pointer ${
+                      active ? 'glass-control-active' : 'glass-control text-slate-300'
+                    }`}
+                  >
+                    {p.label}
                   </button>
                 );
               })}
             </div>
-
-            {cameraMode === 'free' && (
-              <span data-testid="freefly-hint" className="sr-only">
-                WASD · Drag · Q/E · Shift 3× · {Math.round(flySpeed)} u/s
-              </span>
-            )}
           </div>
 
-          {/* Interactive 3D Matrix Tensor Warp / Epoch Scrubber + Speed Multiplier */}
-          <div className="hidden md:flex items-center gap-3 shrink-0">
-            {showSpacetimeMatrix ? (
-              <div className="flex items-center gap-2 border-r border-slate-800 pr-3">
-                <label htmlFor="matrix-warp-range" className="text-[11px] text-cyan-300 whitespace-nowrap">
-                  3D Warp
-                </label>
+          {isSolar && (
+            <>
+              <div className="h-px glass-divider" />
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-400">Epoch Scrubber (2000–2050)</span>
+                  <span className="font-mono tabular-nums text-amber-300">{currentYear}</span>
+                </div>
                 <input
-                  id="matrix-warp-range"
-                  data-testid="matrix-warp-slider"
                   type="range"
-                  min={0.4}
+                  aria-label="Scrub simulation epoch year"
+                  min={0}
+                  max={100}
+                  step={0.1}
+                  value={epochVal}
+                  onChange={(e) => {
+                    const pct = Number(e.target.value) / 100;
+                    onScrubEpoch(EPOCH_MIN_JD + pct * (EPOCH_MAX_JD - EPOCH_MIN_JD));
+                  }}
+                  className="celestial-slider w-full"
+                />
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {openPopover === 'physics' && (
+        <div
+          role="dialog"
+          aria-label="Physics and camera options"
+          className="pointer-events-auto w-[min(360px,calc(100vw-2rem))] glass-panel-elevated rounded-2xl p-4 text-xs space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-display font-semibold text-sm text-white">Physics & Optics</span>
+            <button
+              type="button"
+              onClick={() => setOpenPopover(null)}
+              aria-label="Close physics panel"
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            {isSolar && (
+              <button
+                type="button"
+                onClick={onToggleSolarFlares}
+                aria-pressed={showSolarFlares}
+                className="w-full flex items-center justify-between px-3 py-2 rounded-[10px] glass-control text-slate-200 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Flame className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                  <span>Solar Prominences & Flares</span>
+                </span>
+                <span className={`font-mono text-[11px] ${showSolarFlares ? 'text-amber-300' : 'text-slate-500'}`}>
+                  {showSolarFlares ? 'On' : 'Off'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleExposureMode}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-[10px] glass-control text-slate-200 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Sun className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                <span>Exposure Model</span>
+              </span>
+              <span className="font-mono text-[11px] text-sky-300">
+                {exposureMode === 'auto-hdr' ? 'Auto HDR' : '1/r² Physical'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleSpacetimeMatrix}
+              aria-pressed={showSpacetimeMatrix}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-[10px] glass-control text-slate-200 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Box className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
+                <span>3D Spacetime Matrix</span>
+              </span>
+              <span className={`font-mono text-[11px] ${showSpacetimeMatrix ? 'text-cyan-300' : 'text-slate-500'}`}>
+                {showSpacetimeMatrix ? 'On' : 'Off'}
+              </span>
+            </button>
+
+            {showSpacetimeMatrix && (
+              <div className="px-1 pt-1 space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-400">Curvature Strength</span>
+                  <span className="font-mono tabular-nums text-cyan-300">
+                    {matrixWarpStrength.toFixed(1)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Spacetime curvature warp strength"
+                  min={0.2}
                   max={2.6}
                   step={0.1}
                   value={matrixWarpStrength}
                   onChange={(e) => onChangeMatrixWarp(Number(e.target.value))}
-                  aria-label="3D Spacetime Matrix gravitational curvature warp"
-                  className="celestial-slider w-20"
+                  className="celestial-slider w-full"
                 />
-                <span className="font-mono text-[11px] text-cyan-200 tabular-nums w-8 text-right">
-                  {matrixWarpStrength.toFixed(1)}×
-                </span>
-              </div>
-            ) : (
-              <div className="hidden xl:flex items-center gap-2 border-r border-slate-800 pr-3">
-                <label htmlFor="epoch-scrub" className="text-[11px] text-amber-300/90 whitespace-nowrap">
-                  Epoch
-                </label>
-                <input
-                  id="epoch-scrub"
-                  data-testid="epoch-scrubber"
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={0.25}
-                  value={epochVal}
-                  onChange={handleEpochChange}
-                  aria-label="Scrub orbital epoch between 2000 and 2050"
-                  className="celestial-slider w-24"
-                />
-                <span className="font-mono text-[11px] text-amber-200 tabular-nums w-10 text-right">
-                  {currentYear}
-                </span>
               </div>
             )}
+          </div>
 
-            <div className="flex items-center gap-2">
-              <label htmlFor="speed-range" className="text-[11px] text-slate-400 whitespace-nowrap">
-                Rate
-              </label>
-              <input
-                id="speed-range"
-                type="range"
-                min={0}
-                max={100}
-                step={0.5}
-                value={sliderVal}
-                onChange={handleSliderChange}
-                aria-label="Orbital speed multiplier"
-                className="celestial-slider w-20"
-              />
-              <span
-                data-testid="speed-readout"
-                className="font-mono text-[11px] text-sky-300 tabular-nums w-[72px] text-right whitespace-nowrap"
-              >
-                {formatSpeedLabel(speedDaysPerSec)}
-              </span>
+          <div className="h-px glass-divider" />
+
+          <div>
+            <div className="text-[11px] text-slate-400 mb-1.5">Camera Angles</div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: 'ecliptic-top', label: 'Top' },
+                  { id: 'ecliptic-edge', label: 'Edge' },
+                  { id: 'north-pole', label: 'North' },
+                  { id: 'apex', label: '3/4' },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectPreset(p.id);
+                    setOpenPopover(null);
+                  }}
+                  className="py-1.5 rounded-[8px] glass-control text-[11px] text-slate-200 hover:text-white cursor-pointer"
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
           </div>
+
+          {cameraMode === 'free' && (
+            <div className="text-[11px] text-slate-400 font-mono tabular-nums pt-0.5">
+              Free-fly thrust: {flySpeed.toFixed(1)} u/s · WASD + scroll to adjust
+            </div>
+          )}
         </div>
+      )}
 
-        {/* Hairline divider */}
-        <div className="h-px bg-slate-800/90" />
+      {/* Slim Single-Row Floating Frosted Glass Dock */}
+      <div className="pointer-events-auto glass-panel rounded-2xl p-1.5 flex items-center gap-1.5 text-xs">
+        {/* Play / Pause */}
+        <button
+          type="button"
+          data-testid="play-pause-btn"
+          onClick={onTogglePlay}
+          title={isPlaying ? 'Pause simulation (Space)' : 'Resume simulation (Space)'}
+          aria-label={isPlaying ? 'Pause simulation' : 'Resume simulation'}
+          className={`w-8 h-8 rounded-[10px] inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            isPlaying
+              ? 'glass-control-active'
+              : 'glass-control text-slate-200 hover:text-white'
+          }`}
+        >
+          {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
+        </button>
 
-        {/* Row 2: Quick Destinations + Exotic Stars + Milky Way Scale Zoom Controls */}
-        <div className="flex items-center justify-between gap-2.5">
-          <nav
-            aria-label="Celestial destinations"
-            className="flex items-center gap-0.5 overflow-x-auto pb-0.5 min-w-0 flex-1"
-          >
-            {viewMode === 'solar' ? (
-              <>
-                {BODY_ORDER.map((id) => {
-                  const body = CELESTIAL_BODIES[id];
-                  const isSelected = selectedId === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => onVisitBody(id)}
-                      aria-pressed={isSelected}
-                      className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                        isSelected
-                          ? 'bg-slate-800 text-white border border-slate-600'
-                          : 'text-slate-300 hover:text-white hover:bg-slate-800/50 border border-transparent'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: body.accentColor }}
-                      />
-                      <span>{body.name}</span>
-                    </button>
-                  );
-                })}
+        {/* Time & Epoch Popover Trigger */}
+        <button
+          type="button"
+          data-testid="dock-time-btn"
+          onClick={() => togglePop('time')}
+          aria-expanded={openPopover === 'time'}
+          className={`h-8 px-2.5 rounded-[10px] inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            openPopover === 'time'
+              ? 'glass-control-active'
+              : 'glass-control text-slate-200 hover:text-white'
+          }`}
+        >
+          <Gauge className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+          <span>{formatSpeedLabel(speedDaysPerSec)}</span>
+          {isSolar && (
+            <>
+              <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+              <span className="text-slate-400 hidden sm:inline">{currentYear}</span>
+            </>
+          )}
+        </button>
 
-                <span aria-hidden="true" className="w-px h-4 bg-slate-800 mx-0.5 shrink-0" />
+        <span className="w-px h-5 glass-divider shrink-0" aria-hidden="true" />
 
-                {(['asteroid-belt', 'kuiper-belt'] as const).map((rId) => {
-                  const isSelected = selectedId === rId;
-                  return (
-                    <button
-                      key={rId}
-                      type="button"
-                      data-testid={`dest-${rId}`}
-                      onClick={() => onVisitBody(rId)}
-                      aria-pressed={isSelected}
-                      className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                        isSelected
-                          ? 'bg-slate-800 text-white border border-slate-600'
-                          : 'text-slate-300 hover:text-white hover:bg-slate-800/50 border border-transparent'
-                      }`}
-                    >
-                      <Sparkles className="w-3 h-3 text-slate-400" aria-hidden="true" />
-                      <span>{rId === 'asteroid-belt' ? 'Asteroid Belt' : 'Kuiper Belt'}</span>
-                    </button>
-                  );
-                })}
-
-                <span aria-hidden="true" className="w-px h-4 bg-slate-800 mx-0.5 shrink-0" />
-
-                {SPACECRAFT_ORDER.map((sId) => {
-                  const craft = SPACECRAFT_BY_ID[sId];
-                  const isSelected = selectedId === sId;
-                  return (
-                    <button
-                      key={sId}
-                      type="button"
-                      data-testid={`dest-${sId}`}
-                      onClick={() => onVisitBody(sId)}
-                      aria-pressed={isSelected}
-                      className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                        isSelected
-                          ? 'bg-slate-800 text-sky-200 border border-sky-500/50'
-                          : 'text-sky-300/90 hover:text-white hover:bg-slate-800/50 border border-transparent'
-                      }`}
-                    >
-                      <Satellite className="w-3 h-3" aria-hidden="true" />
-                      <span>{sId === 'jwst' ? 'JWST' : craft.name}</span>
-                    </button>
-                  );
-                })}
-
-                <span aria-hidden="true" className="w-px h-4 bg-slate-800 mx-0.5 shrink-0" />
-
-                {COMET_ORDER.map((cId) => {
-                  const comet = COMETS_BY_ID[cId];
-                  const isSelected = selectedId === cId;
-                  return (
-                    <button
-                      key={cId}
-                      type="button"
-                      data-testid={`dest-${cId}`}
-                      title={comet.name}
-                      onClick={() => onVisitBody(cId)}
-                      aria-pressed={isSelected}
-                      className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                        isSelected
-                          ? 'bg-slate-800 text-cyan-200 border border-cyan-400/60'
-                          : 'text-cyan-300/90 hover:text-white hover:bg-slate-800/50 border border-transparent'
-                      }`}
-                    >
-                      <Sparkles className="w-3 h-3 text-cyan-400" aria-hidden="true" />
-                      <span>Comet</span>
-                    </button>
-                  );
-                })}
-              </>
-            ) : viewMode === 'milkyway' ? (
-              <>
-                {(['sagittarius-a', 'solar-galactic'] as const).map((rId) => {
-                  const region = REGIONS_BY_ID[rId];
-                  const isSelected = selectedId === rId;
-                  return (
-                    <button
-                      key={rId}
-                      type="button"
-                      data-testid={`dest-${rId}`}
-                      onClick={() => onVisitBody(rId)}
-                      aria-pressed={isSelected}
-                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                        isSelected
-                          ? 'bg-slate-800 text-white border border-slate-600'
-                          : 'text-slate-300 hover:text-white hover:bg-slate-800/50 border border-transparent'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: region.accentColor }}
-                      />
-                      <span>{rId === 'sagittarius-a' ? 'Sgr A*' : 'Solar System'}</span>
-                    </button>
-                  );
-                })}
-
-                <span aria-hidden="true" className="w-px h-4 bg-slate-800 mx-0.5 shrink-0" />
-
-                {EXOTIC_ORDER.map((eId) => {
-                  const ex = EXOTIC_BODIES_BY_ID[eId];
-                  const isSelected = selectedId === eId;
-                  return (
-                    <button
-                      key={eId}
-                      type="button"
-                      data-testid={`dest-${eId}`}
-                      onClick={() => onVisitBody(eId)}
-                      aria-pressed={isSelected}
-                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
-                        isSelected
-                          ? 'bg-slate-800 text-white border border-cyan-400/55'
-                          : 'text-slate-300 hover:text-white hover:bg-slate-800/50 border border-transparent'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: ex.accentColor }}
-                      />
-                      <span>{ex.name}</span>
-                    </button>
-                  );
-                })}
-
-                <span aria-hidden="true" className="w-px h-4 bg-slate-800 mx-0.5 shrink-0" />
-
-                <button
-                  type="button"
-                  data-testid="mw-zoom-in-btn"
-                  onClick={() => onMilkyWayZoom('in')}
-                  title="Zoom In toward Milky Way Galactic Core"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 border border-emerald-400/40 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ZoomIn className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                  <span>Zoom In</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="mw-zoom-out-btn"
-                  onClick={() => onMilkyWayZoom('out')}
-                  title="Zoom Out from Milky Way into Intergalactic Space"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 border border-cyan-400/40 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ZoomOut className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
-                  <span>Zoom Out from Milky Way</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onReturnOverview}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/50 whitespace-nowrap shrink-0"
-                >
-                  <Compass className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Disk</span>
-                </button>
-
-                <span aria-hidden="true" className="w-px h-4 bg-slate-800 mx-0.5 shrink-0" />
-
-                <button
-                  type="button"
-                  data-testid="mw-to-ton618-btn"
-                  onClick={() => onTriggerDestinationWarp('ton618')}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-400/45 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-rose-400"
-                >
-                  <Zap className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
-                  <span>TON 618</span>
-                  <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                </button>
-              </>
-            ) : isExoticHero ? (
-              <>
-                {(() => {
-                  const ex = EXOTIC_BODIES_BY_ID[viewMode];
-                  const diskLabel =
-                    viewMode === 'pulsar'
-                      ? 'Einstein Lens & Beams'
-                      : viewMode === 'neutron-star'
-                        ? 'Accretion Disk & Lens'
-                        : 'Convective Photosphere';
-                  return (
-                    <>
-                      <button
-                        type="button"
-                        data-testid={`dest-${viewMode}`}
-                        onClick={() => {
-                          onVisitBody(viewMode);
-                          onSelectPreset('hero-core');
-                        }}
-                        aria-pressed={selectedId === viewMode}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                          selectedId === viewMode
-                            ? 'bg-sky-500/20 text-sky-100 border border-sky-400/50'
-                            : 'text-slate-300 hover:text-white hover:bg-slate-800/50 border border-transparent'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: ex.accentColor }}
-                        />
-                        <span>{ex.name} Core</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        data-testid="dest-hero-disk"
-                        onClick={() => onSelectPreset('hero-disk')}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-amber-200 hover:text-white hover:bg-amber-500/15 border border-transparent hover:border-amber-400/40 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <Orbit className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                        <span>{diskLabel}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        data-testid="dest-hero-companion"
-                        onClick={() => onSelectPreset('hero-companion')}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-cyan-200 hover:text-white hover:bg-cyan-500/15 border border-transparent hover:border-cyan-400/40 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
-                        <span>{ex.companionOrbit.name}</span>
-                      </button>
-
-                      <span aria-hidden="true" className="w-px h-4 bg-slate-800 mx-1 shrink-0" />
-
-                      <button
-                        type="button"
-                        data-testid="replay-destination-warp-btn"
-                        onClick={() => onTriggerDestinationWarp(viewMode)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30 border border-cyan-400/45 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <Zap className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
-                        <span>Re-center {ex.name} Hero</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        data-testid="hero-to-mw-btn"
-                        onClick={() => onChangeViewMode('milkyway')}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/50 whitespace-nowrap shrink-0"
-                      >
-                        <Compass className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Return to Milky Way</span>
-                      </button>
-                    </>
-                  );
-                })()}
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  data-testid="dest-ton618"
-                  onClick={() => {
-                    onVisitBody('ton618');
-                    onSelectPreset('ton618-core');
-                  }}
-                  aria-pressed={selectedId === 'ton618'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-rose-400 ${
-                    selectedId === 'ton618'
-                      ? 'bg-rose-500/20 text-rose-100 border border-rose-400/50'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/50 border border-transparent'
-                  }`}
-                >
-                  <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0 bg-rose-500" />
-                  <span>TON 618 Core</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="dest-ton618-disk"
-                  onClick={() => onSelectPreset('ton618-disk')}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-amber-200 hover:text-white hover:bg-amber-500/15 border border-transparent hover:border-amber-400/40 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Orbit className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                  <span>Accretion Disk</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="dest-ton618-jet"
-                  onClick={() => onSelectPreset('ton618-jet')}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-sky-200 hover:text-white hover:bg-sky-500/15 border border-transparent hover:border-sky-400/40 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                  <span>Polar Plasma Jet</span>
-                </button>
-
-                <span aria-hidden="true" className="w-px h-4 bg-slate-800 mx-1 shrink-0" />
-
-                <button
-                  type="button"
-                  data-testid="replay-ton618-warp-btn"
-                  onClick={() => onTriggerDestinationWarp('ton618')}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-400/45 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Zap className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
-                  <span>Re-center TON 618 Hero</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="ton618-to-mw-btn"
-                  onClick={() => onChangeViewMode('milkyway')}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/50 whitespace-nowrap shrink-0"
-                >
-                  <Compass className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Return to Milky Way</span>
-                </button>
-              </>
-            )}
-          </nav>
-
-          {/* Right Quick Action Strip: Exposure Mode + Solar Flares (Solar) + 3D Matrix Toggle (All Views) */}
-          <div className="flex items-center gap-1.5 border-l border-slate-800 pl-2.5 shrink-0">
-            {viewMode === 'solar' && (
-              <>
-                <button
-                  type="button"
-                  data-testid="exposure-mode-toggle-btn"
-                  onClick={onToggleExposureMode}
-                  aria-pressed={exposureMode === 'physical-irradiance'}
-                  title="Switch between Auto HDR and physical 1/r² solar irradiance exposure"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                    exposureMode === 'physical-irradiance'
-                      ? 'bg-sky-500/20 text-sky-200 border-sky-400/50'
-                      : 'bg-[#060911] text-slate-300 border-slate-800 hover:text-white hover:border-slate-700'
-                  }`}
-                >
-                  <Sun
-                    className={`w-3.5 h-3.5 ${
-                      exposureMode === 'physical-irradiance' ? 'text-sky-400' : 'text-amber-300'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span>{exposureMode === 'physical-irradiance' ? '1/r² Lux' : 'Auto HDR'}</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="solar-flares-toggle-btn"
-                  onClick={onToggleSolarFlares}
-                  aria-pressed={showSolarFlares}
-                  title="Toggle active Solar Flare ribbon particle emitter"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                    showSolarFlares
-                      ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
-                      : 'bg-[#060911] text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
-                  }`}
-                >
-                  <Flame
-                    className={`w-3.5 h-3.5 ${showSolarFlares ? 'text-amber-400' : 'text-slate-500'}`}
-                    aria-hidden="true"
-                  />
-                  <span>Solar Flares</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              data-testid="dock-matrix-toggle-btn"
-              onClick={onToggleSpacetimeMatrix}
-              aria-pressed={showSpacetimeMatrix}
-              title="Toggle 3D Spacetime Metric Matrix Viewer (X)"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
-                showSpacetimeMatrix
-                  ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/55'
-                  : 'bg-[#060911] text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
-              }`}
-            >
-              <Box
-                className={`w-3.5 h-3.5 ${showSpacetimeMatrix ? 'text-cyan-400' : 'text-slate-500'}`}
-                aria-hidden="true"
-              />
-              <span>3D Matrix</span>
-            </button>
+        {/* Contextual Middle Controls */}
+        {isGalaxy ? (
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { kind: 'core', label: 'Core' },
+                { kind: 'disk', label: 'Disk' },
+                { kind: 'halo', label: 'Halo' },
+              ] as const
+            ).map((z) => (
+              <button
+                key={z.kind}
+                type="button"
+                onClick={() => onMilkyWayZoom(z.kind)}
+                className="h-8 px-2.5 rounded-[10px] glass-control text-[11px] font-medium text-slate-200 hover:text-white cursor-pointer"
+              >
+                {z.label}
+              </button>
+            ))}
           </div>
-        </div>
+        ) : isTon618 || isExoticHero ? (
+          <div className="flex items-center gap-1">
+            {(isTon618
+              ? ([
+                  { preset: 'ton618-core', label: 'Core' },
+                  { preset: 'ton618-disk', label: 'Disk' },
+                  { preset: 'ton618-jet', label: 'Jet' },
+                ] as const)
+              : ([
+                  { preset: 'hero-core', label: 'Core' },
+                  { preset: 'hero-disk', label: 'Shell' },
+                  { preset: 'hero-companion', label: 'Wide' },
+                ] as const)
+            ).map((p) => (
+              <button
+                key={p.preset}
+                type="button"
+                onClick={() => onSelectPreset(p.preset)}
+                className="h-8 px-2.5 rounded-[10px] glass-control text-[11px] font-medium text-slate-200 hover:text-white cursor-pointer"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {/* Explore Destinations Popover Trigger */}
+        <button
+          type="button"
+          data-testid="dock-explore-btn"
+          onClick={() => togglePop('explore')}
+          aria-expanded={openPopover === 'explore'}
+          className={`h-8 px-3 rounded-[10px] inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            openPopover === 'explore'
+              ? 'glass-control-active'
+              : 'glass-control text-slate-100 hover:text-white'
+          }`}
+        >
+          <Globe2 className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+          <span>{selectedLabel ?? (isSolar ? 'Explore' : 'Destinations')}</span>
+        </button>
+
+        {/* Physics & Optics Popover Trigger */}
+        <button
+          type="button"
+          data-testid="dock-physics-btn"
+          onClick={() => togglePop('physics')}
+          aria-expanded={openPopover === 'physics'}
+          title="Physics overlays, exposure & camera angles"
+          className={`h-8 px-2.5 rounded-[10px] inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            openPopover === 'physics' || showSpacetimeMatrix
+              ? 'glass-control-active'
+              : 'glass-control text-slate-200 hover:text-white'
+          }`}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">Optics</span>
+        </button>
+
+        {isSolar && (
+          <button
+            type="button"
+            onClick={() => togglePop('time')}
+            title="Scrub epoch date (2000–2050)"
+            aria-label="Open epoch date scrubber"
+            className="hidden md:inline-flex w-8 h-8 rounded-[10px] items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer"
+          >
+            <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
+
+        {/* Quick Collapse */}
+        <button
+          type="button"
+          data-testid="dock-collapse-toggle"
+          onClick={onToggleCollapsed}
+          title="Hide controls bar (H)"
+          aria-label="Hide controls bar"
+          className="w-7 h-8 rounded-[10px] inline-flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+        >
+          <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
       </div>
     </div>
   );

@@ -73,7 +73,20 @@ const ALL_LABEL_ITEMS: ReadonlyArray<{ id: CelestialBodyId; name: string; accent
   })),
   ...SPACECRAFT_ORDER.map((id) => ({
     id: id as CelestialBodyId,
-    name: id === 'iss' ? 'ISS' : id === 'jwst' ? 'JWST' : id === 'juno' ? 'Juno' : 'Voyager 1',
+    name:
+      id === 'iss'
+        ? 'ISS'
+        : id === 'hubble'
+          ? 'Hubble'
+          : id === 'jwst'
+            ? 'JWST'
+            : id === 'parker'
+              ? 'Parker'
+              : id === 'juno'
+                ? 'Juno'
+                : id === 'cassini'
+                  ? 'Cassini'
+                  : 'Voyager 1',
     accent: '#A78BFA',
   })),
   ...COMET_ORDER.map((id) => ({

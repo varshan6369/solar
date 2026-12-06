@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownToDot,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -28,6 +29,7 @@ interface CosmicScaleBarProps {
   selectedId: string | null;
   tour: CosmicTourState;
   onToggleTour: () => void;
+  onStartUniverseToEarth?: () => void;
   onToggleDirection: () => void;
   onCycleSpeed: () => void;
   onSeekLogU: (u: number) => void;
@@ -40,6 +42,7 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
   selectedId,
   tour,
   onToggleTour,
+  onStartUniverseToEarth,
   onToggleDirection,
   onCycleSpeed,
   onSeekLogU,
@@ -89,13 +92,13 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
   return (
     <div
       data-testid="cosmic-scale-bar"
-      className="fixed bottom-0 inset-x-0 z-30 pointer-events-auto bg-[#060911]/92 backdrop-blur-md border-t border-white/10 px-3 sm:px-5 py-1.5 select-none"
+      className="fixed bottom-0 inset-x-0 z-30 pointer-events-auto glass-bar border-t border-white/12 px-3 sm:px-6 py-2 select-none"
     >
-      <div className="max-w-[1440px] mx-auto flex flex-col gap-1">
+      <div className="max-w-[1440px] mx-auto flex flex-col gap-1.5">
         {isOnLadder && showStory && (
           <div
             data-testid="scale-story-caption"
-            className="hidden sm:flex items-baseline justify-between gap-4 pb-1.5 border-b border-white/10 text-[12px] leading-snug transition-opacity duration-200"
+            className="hidden sm:flex items-baseline justify-between gap-4 pb-1 border-b border-white/[0.08] text-[12px] leading-snug"
           >
             <div className="min-w-0 truncate flex items-baseline gap-2">
               <span className="font-display font-semibold tracking-tight text-white shrink-0">
@@ -104,33 +107,48 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
               <span className="text-sky-400/60 shrink-0" aria-hidden="true">·</span>
               <span className="text-slate-300 truncate">{story.comparison}</span>
             </div>
-            <span className="font-mono tabular-nums text-[10px] tracking-wider uppercase text-sky-300/85 whitespace-nowrap shrink-0">
+            <span className="font-mono tabular-nums text-[10px] tracking-wider text-sky-300/90 whitespace-nowrap shrink-0">
               {story.scaleLabel}
             </span>
           </div>
         )}
-        {/* Top micro-row: tour controls + unboxed tabular-nums cosmic readout */}
+
+        {/* Controls & unboxed tabular-nums cosmic readout */}
         <div className="flex items-center justify-between gap-2 text-[11px] leading-none">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={onToggleTour}
               data-testid="cosmic-tour-toggle"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium tracking-wide transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[9px] text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
                 tour.playing
-                  ? 'bg-sky-500/25 text-sky-200 border border-sky-400/50'
-                  : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] border border-white/10'
+                  ? 'glass-control-active'
+                  : 'glass-control text-slate-100 hover:text-white'
               }`}
               title={tour.playing ? 'Pause Auto-Zoom Tour' : 'Start Continuous Cosmic Auto-Zoom Tour'}
             >
               {tour.playing ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-              <span>{tour.playing ? 'Pause Tour' : 'Auto-Zoom'}</span>
+              <span>{tour.playing ? 'Pause' : 'Auto-Zoom'}</span>
             </button>
+
+            {onStartUniverseToEarth && (
+              <button
+                type="button"
+                data-testid="universe-to-earth-btn"
+                onClick={onStartUniverseToEarth}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[9px] text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 glass-control-amber hover:bg-amber-400/25"
+                title="Jump to the Observable Universe and glide continuously inward to Earth"
+              >
+                <ArrowDownToDot className="w-3 h-3" aria-hidden="true" />
+                <span className="hidden xs:inline">Universe → Earth</span>
+                <span className="xs:hidden">U→E</span>
+              </button>
+            )}
 
             <button
               type="button"
               onClick={onToggleDirection}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-slate-300 text-[10px] font-mono uppercase tracking-wider transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-[9px] glass-control text-slate-200 text-[10px] font-mono tracking-wide cursor-pointer"
               title="Toggle zoom tour direction"
             >
               {tour.direction === 'out' ? (
@@ -149,7 +167,7 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
             <button
               type="button"
               onClick={onCycleSpeed}
-              className="px-1.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-slate-300 text-[10px] font-mono tabular-nums transition-colors cursor-pointer"
+              className="px-2 py-1.5 rounded-[9px] glass-control text-slate-200 text-[10px] font-mono tabular-nums cursor-pointer"
               title="Cycle tour zoom speed"
             >
               {tour.speed}×
@@ -158,10 +176,10 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
             <button
               type="button"
               onClick={() => onSelectCheckpoint(COSMIC_CHECKPOINTS[0])}
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.03] hover:bg-white/[0.1] border border-white/10 text-slate-400 hover:text-slate-100 text-[10px] tracking-wide transition-colors cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-[9px] glass-control text-slate-300 hover:text-white text-[10px] tracking-wide cursor-pointer"
               title="Return to Earth"
             >
-              <Compass className="w-2.5 h-2.5 text-sky-400" />
+              <Compass className="w-3 h-3 text-sky-400" aria-hidden="true" />
               <span>Earth</span>
             </button>
 
@@ -169,53 +187,48 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
               type="button"
               onClick={() => setShowStory((s) => !s)}
               aria-pressed={showStory}
-              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded border text-[10px] tracking-wide transition-colors cursor-pointer ${
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-[9px] text-[10px] tracking-wide cursor-pointer ${
                 showStory
-                  ? 'bg-white/[0.07] border-sky-400/35 text-sky-200'
-                  : 'bg-white/[0.03] border-white/10 text-slate-400 hover:text-slate-100'
+                  ? 'glass-control-active'
+                  : 'glass-control text-slate-400 hover:text-slate-100'
               }`}
-              title="Toggle Scale-of-the-Universe narrative captions"
+              title="Toggle scale narrative caption"
             >
-              <BookOpen className="w-2.5 h-2.5" />
-              <span>Story</span>
+              <BookOpen className="w-3 h-3" aria-hidden="true" />
+              <span className="hidden lg:inline">Story</span>
             </button>
           </div>
 
-          {/* Unboxed monospace telemetry readout (zero-pill discipline) */}
-          <div className="flex items-center gap-2 sm:gap-3 font-mono tabular-nums text-[11px] truncate">
+          {/* Clean unboxed monospace telemetry readout */}
+          <div className="flex items-center gap-2 sm:gap-2.5 font-mono tabular-nums text-[11px] truncate">
             <span className="text-sky-300 font-medium">{readout.distanceText}</span>
-            <span className="text-slate-600 hidden xs:inline">·</span>
-            <span className="text-slate-400 hidden sm:inline">{readout.lightTimeText}</span>
-            <span className="text-slate-600 hidden md:inline">·</span>
-            <span className="text-slate-200 tracking-wide uppercase text-[10px] hidden md:inline">
-              {readout.tierText}
-            </span>
+            <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+            <span className="text-slate-300 hidden sm:inline">{readout.lightTimeText}</span>
+            <span className="text-slate-600 hidden md:inline" aria-hidden="true">·</span>
+            <span className="text-slate-400 text-[10px] hidden md:inline">{readout.tierText}</span>
           </div>
         </div>
 
-        {/* Bottom row: logarithmic scale scrubber + 7 clickable inside-out checkpoints */}
-        <div className="relative pt-0.5 pb-0.5">
+        {/* Logarithmic scale rail + 7 clickable checkpoints */}
+        <div className="relative pt-0.5">
           <div className="relative flex items-center h-3.5">
-            {/* Subtle gradient rail */}
-            <div className="w-full h-[2px] bg-white/15 rounded-full overflow-hidden pointer-events-none">
+            <div className="w-full h-[2.5px] bg-white/15 rounded-full overflow-hidden pointer-events-none">
               <div
-                className="h-full bg-gradient-to-r from-sky-400 via-indigo-400 to-amber-300 transition-[width] duration-75"
+                className="h-full bg-gradient-to-r from-sky-400 via-indigo-300 to-amber-300 transition-[width] duration-75"
                 style={{ width: `${Math.max(0, Math.min(100, logU * 100))}%` }}
               />
             </div>
 
-            {/* Tick marks */}
             {COSMIC_CHECKPOINTS.map((cp) => (
               <span
                 key={`tick-${cp.id}`}
                 className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[3px] h-[7px] rounded-full pointer-events-none ${
-                  cp.u <= logU + 0.005 ? 'bg-sky-300/90' : 'bg-white/25'
+                  cp.u <= logU + 0.005 ? 'bg-sky-200' : 'bg-white/28'
                 }`}
                 style={{ left: `${cp.u * 100}%` }}
               />
             ))}
 
-            {/* Native accessible range slider overlaid */}
             <input
               type="range"
               aria-label="Cosmic logarithmic scale from Earth to Observable Universe"
@@ -227,14 +240,12 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
               className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
             />
 
-            {/* Crisp thumb indicator */}
             <span
-              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-white shadow-[0_0_8px_rgba(56,189,248,0.95)] ring-2 ring-sky-400/80 pointer-events-none"
+              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white shadow-[0_0_10px_rgba(56,189,248,0.95)] ring-2 ring-sky-400/80 pointer-events-none"
               style={{ left: `${Math.max(0, Math.min(100, logU * 100))}%` }}
             />
           </div>
 
-          {/* Clickable checkpoint labels */}
           <div className="relative h-3.5 mt-0.5">
             {COSMIC_CHECKPOINTS.map((cp, idx) => {
               const isActive = cp.id === activeCheckpointId;
@@ -242,8 +253,8 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
                 idx === 0
                   ? 'translate-x-0 text-left'
                   : idx === COSMIC_CHECKPOINTS.length - 1
-                  ? '-translate-x-full text-right'
-                  : '-translate-x-1/2 text-center';
+                    ? '-translate-x-full text-right'
+                    : '-translate-x-1/2 text-center';
               return (
                 <button
                   key={cp.id}
@@ -251,10 +262,10 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
                   onClick={() => onSelectCheckpoint(cp)}
                   data-testid={`cosmic-cp-${cp.id}`}
                   style={{ left: `${cp.u * 100}%` }}
-                  className={`absolute top-0 ${alignClass} text-[9px] sm:text-[10px] font-mono tracking-wide whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`absolute top-0 ${alignClass} text-[9.5px] sm:text-[10px] font-mono tracking-wide whitespace-nowrap transition-colors cursor-pointer ${
                     isActive
                       ? 'text-sky-300 font-semibold'
-                      : 'text-slate-500 hover:text-slate-200'
+                      : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
                   {cp.label}

@@ -606,7 +606,7 @@ export const CELESTIAL_BODIES: Record<'sun' | PlanetId, CelestialBodyData> = {
       'Orbits the Milky Way center at ~230 km/s, completing one Galactic Year every ~225 million years.',
       'Light takes 8 minutes 20 seconds to travel 1.00 AU from the Sun to Earth.',
     ],
-    sceneRadius: 4.8,
+    sceneRadius: 4.95,
     moons: [],
   },
   mercury: {
@@ -636,7 +636,7 @@ export const CELESTIAL_BODIES: Record<'sun' | PlanetId, CelestialBodyData> = {
       'Extreme diurnal thermal swings range from -180 °C at night to 430 °C at perihelion noon.',
       'Possesses an oversized iron core spanning roughly 85% of the planetary radius.',
     ],
-    sceneRadius: 0.44,
+    sceneRadius: 0.52,
     moons: [],
     elements: {
       a: 0.38709843,
@@ -680,7 +680,7 @@ export const CELESTIAL_BODIES: Record<'sun' | PlanetId, CelestialBodyData> = {
       'A sidereal day (243 Earth days) lasts longer than a Venusian year (224.7 Earth days).',
       'Upper cloud decks super-rotate around the globe in just 4 Earth days.',
     ],
-    sceneRadius: 0.76,
+    sceneRadius: 0.84,
     moons: [],
     elements: {
       a: 0.72332102,
@@ -724,7 +724,7 @@ export const CELESTIAL_BODIES: Record<'sun' | PlanetId, CelestialBodyData> = {
       'A 23.44° axial obliquity drives seasonal insolation cycles across hemispheres.',
       'Orbited by the ISS in low Earth orbit and JWST outward at the Sun–Earth L2 point.',
     ],
-    sceneRadius: 0.84,
+    sceneRadius: 0.92,
     moons: [MOONS_BY_ID.moon],
     elements: {
       a: 1.00000018,
@@ -768,7 +768,7 @@ export const CELESTIAL_BODIES: Record<'sun' | PlanetId, CelestialBodyData> = {
       'High orbital eccentricity (0.093) causes a 42.6 million km difference between perihelion and aphelion.',
       'Orbited by two small captured-asteroid moons: Phobos and Deimos.',
     ],
-    sceneRadius: 0.58,
+    sceneRadius: 0.66,
     moons: [MOONS_BY_ID.phobos, MOONS_BY_ID.deimos],
     elements: {
       a: 1.52371243,
@@ -812,7 +812,7 @@ export const CELESTIAL_BODIES: Record<'sun' | PlanetId, CelestialBodyData> = {
       'The Great Red Spot is a persistent anticyclonic storm wider than Earth.',
       'Four Galilean moons (Io, Europa, Ganymede, Callisto) and NASA’s Juno orbiter circle its cloud tops.',
     ],
-    sceneRadius: 2.15,
+    sceneRadius: 2.5,
     moons: [MOONS_BY_ID.io, MOONS_BY_ID.europa, MOONS_BY_ID.ganymede, MOONS_BY_ID.callisto],
     elements: {
       a: 5.20248019,
@@ -860,7 +860,7 @@ export const CELESTIAL_BODIES: Record<'sun' | PlanetId, CelestialBodyData> = {
       'A 26.73° axial tilt varies the apparent opening angle of its rings over a 29.5-year orbit.',
       'Titan, its largest moon, hosts a thick nitrogen atmosphere and liquid methane seas.',
     ],
-    sceneRadius: 1.82,
+    sceneRadius: 2.1,
     moons: [MOONS_BY_ID.enceladus, MOONS_BY_ID.titan],
     elements: {
       a: 9.54149883,
@@ -908,7 +908,7 @@ export const CELESTIAL_BODIES: Record<'sun' | PlanetId, CelestialBodyData> = {
       'Upper methane clouds absorb red wavelengths, lending its tranquil cyan-aquamarine hue.',
       'Reaches the coldest planetary atmospheric temperature recorded in the Solar System (-224 °C).',
     ],
-    sceneRadius: 1.28,
+    sceneRadius: 1.42,
     moons: [MOONS_BY_ID.titania],
     elements: {
       a: 19.18797948,
@@ -956,7 +956,7 @@ export const CELESTIAL_BODIES: Record<'sun' | PlanetId, CelestialBodyData> = {
       'Completed its first full orbit since discovery in July 2011.',
       'Largest moon Triton orbits backwards (retrograde), indicating capture from the Kuiper Belt.',
     ],
-    sceneRadius: 1.24,
+    sceneRadius: 1.38,
     moons: [MOONS_BY_ID.triton],
     elements: {
       a: 30.06952752,
@@ -1015,7 +1015,7 @@ export const COMETS_BY_ID: Record<CometId, CometSpec> = {
     eccentricity: 0.892,
     inclinationDeg: 19.5,
     accentColor: '#38BDF8',
-    sceneRadius: 0.42,
+    sceneRadius: 0.48,
     summary:
       'An icy periodic comet on a steep, highly eccentric 12.5-year orbit diving inside Venus at perihelion before swinging back beyond Saturn, venting dual ion and dust tails as solar heating peaks.',
     highlights: [

@@ -167,7 +167,12 @@ export default function App() {
 
   const handleSelectBody = useCallback(
     (id: CelestialBodyId | null) => {
-      if (id && isExoticBodyId(id) && viewMode !== 'milkyway' && viewMode !== id) {
+      if (id === 'ton618' && viewMode !== 'ton618') {
+        setViewMode('ton618');
+        setSelectedId('ton618');
+        return;
+      }
+      if (id && isExoticBodyId(id) && viewMode !== id) {
         setViewMode(id);
       }
       setSelectedId(id);
@@ -257,6 +262,25 @@ export default function App() {
       }
       return { ...prev, playing: nextPlaying };
     });
+  }, []);
+
+  const handleStartUniverseToEarth = useCallback(() => {
+    stellarAudio.unlock();
+    setAutoTourActive(false);
+    setSelectedId(null);
+    setSelectedStellarId(null);
+    setSelectedLocalBodyId(null);
+    setSelectedExtragalacticId(null);
+    setDockCollapsed(true);
+    setCosmicScaleSeekRequest((prev) => ({
+      u: 0.992,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+    setCosmicTour((prev) => ({
+      playing: true,
+      direction: 'in',
+      speed: prev.speed,
+    }));
   }, []);
 
   const handleToggleTourDirection = useCallback(() => {
@@ -722,21 +746,20 @@ export default function App() {
       {warpStatus.active && (
         <div
           data-testid="ton618-warp-banner"
-          className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl border border-cyan-400/45 shadow-2xl flex items-center gap-3 text-xs font-mono tracking-wider uppercase text-slate-100"
-          style={{ backgroundColor: 'rgba(10, 14, 24, 0.94)' }}
+          className="pointer-events-none fixed top-[70px] left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-2xl glass-panel-elevated flex items-center gap-3 text-xs font-mono tracking-wider text-slate-100"
         >
           <span
             className={`font-semibold ${
-              warpStatus.toStage === 'ton618' ? 'text-rose-400' : 'text-cyan-300'
+              warpStatus.toStage === 'ton618' ? 'text-rose-300' : 'text-sky-300'
             }`}
           >
             {warpStatus.fromStage === warpStatus.toStage
-              ? `RE-CENTERING ${toInfo.full}`
+              ? `Re-centering ${toInfo.short}`
               : warpStatus.progress < 0.3
-                ? `DEPARTING ${fromInfo.full}`
+                ? `Departing ${fromInfo.short}`
                 : warpStatus.progress < 0.7
-                  ? `IN TRANSIT: ${fromInfo.short.toUpperCase()} → ${toInfo.short.toUpperCase()}`
-                  : `APPROACHING ${toInfo.full}`}
+                  ? `${fromInfo.short} → ${toInfo.short}`
+                  : `Approaching ${toInfo.short}`}
           </span>
           <span className="text-slate-400 tabular-nums">
             {Math.round(warpStatus.progress * 100)}%
@@ -747,8 +770,7 @@ export default function App() {
       {!warpStatus.active && boundaryCue && (
         <div
           data-testid="boundary-crossing-banner"
-          className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-xl border border-teal-400/45 shadow-2xl text-[11px] font-mono tracking-wider uppercase text-teal-200 whitespace-nowrap"
-          style={{ backgroundColor: 'rgba(10, 14, 24, 0.94)' }}
+          className="pointer-events-none fixed top-[70px] left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-2xl glass-panel-elevated text-[11px] font-mono tracking-wide text-sky-200 whitespace-nowrap"
         >
           {boundaryCue}
         </div>
@@ -867,6 +889,7 @@ export default function App() {
         selectedId={selectedId}
         tour={cosmicTour}
         onToggleTour={handleToggleCosmicTour}
+        onStartUniverseToEarth={handleStartUniverseToEarth}
         onToggleDirection={handleToggleTourDirection}
         onCycleSpeed={handleCycleTourSpeed}
         onSeekLogU={handleSeekCosmicLogU}

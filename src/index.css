@@ -60,23 +60,86 @@ input[type="range"].celestial-slider:focus-visible {
   outline-offset: 4px;
 }
 
+/* Shared Dark Glassmorphism Observatory Tokens */
+.glass-panel {
+  background: rgba(9, 14, 26, 0.58);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 14px 40px rgba(0, 0, 0, 0.48);
+}
+
+.glass-panel-elevated {
+  background: rgba(12, 19, 35, 0.74);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    0 20px 56px rgba(0, 0, 0, 0.62);
+}
+
+.glass-bar {
+  background: rgba(7, 11, 21, 0.62);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+.glass-control {
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 140ms ease;
+}
+
+.glass-control:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.glass-control-active {
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.46);
+  color: #e0f2fe;
+  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.2);
+}
+
+.glass-control-amber {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fef3c7;
+  box-shadow: inset 0 1px 0 rgba(253, 230, 138, 0.2);
+}
+
+.glass-divider {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-control,
+  input[type="range"].celestial-slider::-webkit-slider-thumb {
+    transition: none;
+  }
+}
+
 /* Thin subtle scrollbar inside drawers and modals */
 .inspector-scroll::-webkit-scrollbar,
 .helios-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 .inspector-scroll::-webkit-scrollbar-track,
 .helios-scroll::-webkit-scrollbar-track {
-  background: #070b14;
+  background: transparent;
 }
 .inspector-scroll::-webkit-scrollbar-thumb,
 .helios-scroll::-webkit-scrollbar-thumb {
-  background: #1e293b;
-  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 9999px;
 }
 .inspector-scroll::-webkit-scrollbar-thumb:hover,
 .helios-scroll::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: rgba(148, 163, 184, 0.46);
 }
-

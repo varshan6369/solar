@@ -90,12 +90,12 @@ export const CatalogDrawer: React.FC<CatalogDrawerProps> = ({
 
   if (collapsed) {
     return (
-      <div className="fixed top-16 left-3 z-20">
+      <div className="fixed top-[68px] left-4 z-20">
         <button
           type="button"
           data-testid="catalog-expand-btn"
           onClick={() => setCollapsed(false)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-800 bg-[#070B14] text-xs font-medium text-slate-200 hover:text-white hover:border-sky-400/50 shadow-xl whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-panel text-xs font-medium text-slate-200 hover:text-white whitespace-nowrap cursor-pointer"
         >
           <span>Catalog (13)</span>
           <ChevronRight className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
@@ -108,10 +108,10 @@ export const CatalogDrawer: React.FC<CatalogDrawerProps> = ({
     <aside
       aria-label="Stellar Neighborhood Catalog"
       data-testid="neighborhood-catalog-drawer"
-      className="fixed top-16 left-3 z-20 w-[292px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-11.5rem)] md:max-h-[calc(100vh-15.5rem)] flex flex-col rounded-xl border border-slate-800 bg-[#070B14] shadow-2xl overflow-hidden"
+      className="fixed top-[68px] left-4 z-20 w-[292px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-13.5rem)] flex flex-col rounded-2xl glass-panel overflow-hidden"
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-800 bg-[#0B1220]">
+      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.08] bg-white/[0.03]">
         <div>
           <h2 className="font-display text-xs font-semibold uppercase tracking-wider text-slate-100">
             Stellar Neighborhood

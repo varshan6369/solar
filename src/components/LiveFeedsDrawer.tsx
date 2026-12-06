@@ -189,10 +189,10 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
     <aside
       data-testid="live-feeds-drawer"
       aria-label="Live NASA and JPL feeds"
-      className="fixed top-14 right-3 sm:right-4 bottom-[76px] z-30 w-[min(410px,calc(100vw-24px))] flex flex-col bg-[#080C15]/95 backdrop-blur-md border border-slate-800 rounded-xl shadow-2xl overflow-hidden text-slate-100"
+      className="fixed top-[68px] right-3 sm:right-5 bottom-[104px] z-30 w-[min(410px,calc(100vw-24px))] flex flex-col glass-panel-elevated rounded-2xl overflow-hidden text-slate-100"
     >
       {/* Header */}
-      <div className="flex items-start justify-between gap-3 px-4 py-3 border-b border-slate-800">
+      <div className="flex items-start justify-between gap-3 px-4 py-3 border-b border-white/[0.08]">
         <div>
           <h2 className="font-display text-base font-semibold tracking-tight text-white">
             Live Observatory Feeds
@@ -225,7 +225,7 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
       </div>
 
       {/* Interactive segmented filter tabs */}
-      <div className="flex items-center gap-1 px-3 py-2 border-b border-slate-800 bg-[#060911] overflow-x-auto">
+      <div className="flex items-center gap-1 px-3 py-2 border-b border-white/[0.08] bg-white/[0.025] overflow-x-auto">
         {(
           [
             { id: 'neos', label: 'NEOs' },

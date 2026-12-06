@@ -71,9 +71,7 @@ const NeighborhoodDockInner: React.FC<NeighborhoodDockProps> = ({
   onExportPng,
   onOpenCredits,
 }) => {
-  const [showSliders, setShowSliders] = useState(
-    () => typeof window === 'undefined' || window.innerWidth >= 768
-  );
+  const [showSliders, setShowSliders] = useState(false);
 
   const camDistFormatted =
     controls.unitMode === 'pc'
@@ -92,15 +90,15 @@ const NeighborhoodDockInner: React.FC<NeighborhoodDockProps> = ({
     <section
       aria-label="Stellar Neighborhood Controls"
       data-testid="neighborhood-dock"
-      className="fixed bottom-[68px] left-1/2 -translate-x-1/2 z-20 w-[min(1040px,calc(100vw-1.5rem))] rounded-xl border border-slate-800 bg-[#070B14] shadow-2xl overflow-hidden"
+      className="fixed bottom-[100px] sm:bottom-[108px] left-1/2 -translate-x-1/2 z-20 w-[min(1040px,calc(100vw-1.5rem))] rounded-2xl glass-panel overflow-hidden"
     >
       {/* Top Action Bar + Scale HUD */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-[#0B1220]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-white/[0.08] bg-white/[0.03]">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setShowSliders((s) => !s)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-700 bg-[#070B14] text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[9px] glass-control text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap cursor-pointer"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
             <span>Controls (8)</span>
@@ -229,9 +227,9 @@ const NeighborhoodDockInner: React.FC<NeighborhoodDockProps> = ({
 
           <span
             data-testid="neighborhood-scale-hud"
-            className="px-2 py-1 rounded bg-[#030509] border border-slate-800 text-[11px] font-mono tabular-nums text-slate-300 whitespace-nowrap"
+            className="px-1.5 py-1 text-[11px] font-mono tabular-nums text-slate-300 whitespace-nowrap"
           >
-            Sol Dist: {camDistFormatted}
+            Sol: {camDistFormatted}
           </span>
 
           <button
