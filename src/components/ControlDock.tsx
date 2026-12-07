@@ -53,8 +53,8 @@ export const SPEED_PRESETS: SpeedPreset[] = [
   { id: '1yr', label: '1 yr/s', daysPerSec: 365.25 },
 ];
 
-const EPOCH_MIN_JD = dateToJulianDate(new Date(Date.UTC(2000, 0, 1)));
-const EPOCH_MAX_JD = dateToJulianDate(new Date(Date.UTC(2050, 0, 1)));
+const EPOCH_MIN_JD = dateToJulianDate(new Date(Date.UTC(1750, 0, 1)));
+const EPOCH_MAX_JD = dateToJulianDate(new Date(Date.UTC(2250, 0, 1)));
 
 type ActivePopover = 'explore' | 'time' | 'physics' | null;
 
@@ -90,12 +90,20 @@ interface ControlDockProps {
   onChangeViewMode: (mode: ViewMode) => void;
 }
 
+const REALTIME_DAYS_PER_SEC = 1 / 86400;
+
 function formatSpeedLabel(daysPerSec: number): string {
-  if (daysPerSec < 0.001) return '1× Live';
-  if (daysPerSec < 1) return `${(daysPerSec * 24).toFixed(0)} hr/s`;
-  if (daysPerSec < 14) return `${daysPerSec.toFixed(daysPerSec < 2 ? 0 : 1)} d/s`;
-  if (daysPerSec < 60) return `${(daysPerSec / 7).toFixed(0)} wk/s`;
-  return `${(daysPerSec / 365.25).toFixed(1)} yr/s`;
+  const sign = daysPerSec < 0 ? '−' : '';
+  const abs = Math.abs(daysPerSec);
+  if (abs === 0) return '0× Paused';
+  const ratioToLive = abs / REALTIME_DAYS_PER_SEC;
+  if (ratioToLive < 0.92) return `${sign}${ratioToLive.toFixed(2)}×`;
+  if (ratioToLive <= 1.08) return `${sign}1× Live`;
+  if (abs < 1 / 24) return `${sign}${Math.round(abs * 1440)} min/s`;
+  if (abs < 1) return `${sign}${(abs * 24).toFixed(abs < 0.1 ? 1 : 0)} hr/s`;
+  if (abs < 14) return `${sign}${abs.toFixed(abs < 2 ? 1 : 0)} d/s`;
+  if (abs < 60) return `${sign}${(abs / 7).toFixed(0)} wk/s`;
+  return `${sign}${(abs / 365.25).toFixed(1)} yr/s`;
 }
 
 function getSelectedDisplayName(selectedId: CelestialBodyId | null): string | null {
@@ -189,13 +197,15 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
     viewMode === 'pulsar' || viewMode === 'neutron-star' || viewMode === 'stephenson-218';
   const isSolar = viewMode === 'solar';
 
+  const isReversed = speedDaysPerSec < 0;
+  const speedDir = isReversed ? -1 : 1;
   const minLog = Math.log10(1 / 86400);
   const maxLog = Math.log10(365.25);
   const sliderVal = Math.max(
     0,
     Math.min(
       100,
-      ((Math.log10(Math.max(1 / 86400, speedDaysPerSec)) - minLog) / (maxLog - minLog)) * 100
+      ((Math.log10(Math.max(1 / 86400, Math.abs(speedDaysPerSec))) - minLog) / (maxLog - minLog)) * 100
     )
   );
   const epochVal = Math.max(
@@ -515,11 +525,24 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-[11px]">
+            <div className="flex items-center justify-between text-[11px] gap-2">
               <span className="text-slate-400">Orbital Speed</span>
-              <span className="font-mono tabular-nums text-sky-300">
-                {formatSpeedLabel(speedDaysPerSec)}
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onChangeSpeed(-speedDaysPerSec)}
+                  aria-pressed={isReversed}
+                  title="Reverse orbital time direction (great for observing retrograde motion)"
+                  className={`px-2 py-0.5 rounded font-mono text-[10px] cursor-pointer ${
+                    isReversed ? 'glass-control-amber' : 'glass-control text-slate-300'
+                  }`}
+                >
+                  {isReversed ? '◀ Reverse' : 'Forward ▶'}
+                </button>
+                <span className="font-mono tabular-nums text-sky-300">
+                  {formatSpeedLabel(speedDaysPerSec)}
+                </span>
+              </div>
             </div>
             <input
               type="range"
@@ -530,18 +553,18 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
               value={sliderVal}
               onChange={(e) => {
                 const pct = Number(e.target.value) / 100;
-                onChangeSpeed(Math.pow(10, minLog + pct * (maxLog - minLog)));
+                onChangeSpeed(speedDir * Math.pow(10, minLog + pct * (maxLog - minLog)));
               }}
               className="celestial-slider w-full"
             />
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 pt-0.5">
               {SPEED_PRESETS.map((p) => {
-                const active = Math.abs(speedDaysPerSec - p.daysPerSec) / Math.max(p.daysPerSec, 1e-6) < 0.08;
+                const active = Math.abs(Math.abs(speedDaysPerSec) - p.daysPerSec) / Math.max(p.daysPerSec, 1e-6) < 0.08;
                 return (
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => onChangeSpeed(p.daysPerSec)}
+                    onClick={() => onChangeSpeed(speedDir * p.daysPerSec)}
                     className={`px-1.5 py-1.5 rounded-[8px] font-mono text-[10px] tabular-nums cursor-pointer ${
                       active ? 'glass-control-active' : 'glass-control text-slate-300'
                     }`}
@@ -558,8 +581,10 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
               <div className="h-px glass-divider" />
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-400">Epoch Scrubber (2000–2050)</span>
-                  <span className="font-mono tabular-nums text-amber-300">{currentYear}</span>
+                  <span className="text-slate-400">Epoch Scrubber (1750–2250 · VSOP87)</span>
+                  <span className="font-mono tabular-nums text-amber-300">
+                    {currentYear < 0 ? `${Math.abs(currentYear)} BC` : `${currentYear} AD`}
+                  </span>
                 </div>
                 <input
                   type="range"
@@ -574,6 +599,28 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
                   }}
                   className="celestial-slider w-full"
                 />
+                <div className="flex items-center justify-between gap-1 pt-0.5">
+                  {[
+                    { label: '1054 AD', yr: 1054 },
+                    { label: '1750', yr: 1750 },
+                    { label: 'J2000', yr: 2000 },
+                    { label: '2250', yr: 2250 },
+                    { label: '3000 AD', yr: 3000 },
+                  ].map((q) => (
+                    <button
+                      key={q.yr}
+                      type="button"
+                      onClick={() => {
+                        const d = new Date(0);
+                        d.setUTCFullYear(q.yr, 0, 1);
+                        onScrubEpoch(dateToJulianDate(d));
+                      }}
+                      className="flex-1 px-1 py-1 rounded font-mono text-[9.5px] text-slate-300 glass-control hover:text-white cursor-pointer"
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </>
           )}

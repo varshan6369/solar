@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Warp Speed — 3D Starfield Projection</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #02040a;
+      color: #e2e8f0;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+    .hud-tl {
+      position: fixed;
+      top: 18px;
+      left: 22px;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .hud-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #f8fafc;
+    }
+    .hud-sub {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: #7dd3fc;
+      font-variant-numeric: tabular-nums;
+      opacity: 0.85;
+    }
+    .hud-bl {
+      position: fixed;
+      bottom: 20px;
+      left: 22px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: rgba(5, 10, 22, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 12px;
+      padding: 10px 14px;
+    }
+    .hud-bl label {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #94a3b8;
+    }
+    input[type="range"] {
+      width: 130px;
+      accent-color: #7dd3fc;
+      cursor: pointer;
+    }
+    button {
+      background: rgba(56, 189, 248, 0.18);
+      border: 1px solid rgba(125, 211, 252, 0.45);
+      color: #e0f2fe;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    button:hover { background: rgba(56, 189, 248, 0.3); }
+    button.active {
+      background: #e0f2fe;
+      color: #020617;
+      border-color: #ffffff;
+    }
+    .hud-br {
+      position: fixed;
+      bottom: 24px;
+      right: 22px;
+      pointer-events: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: rgba(148, 163, 184, 0.72);
+    }
+    @media (max-width: 640px) {
+      .hud-br { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="warp-canvas" aria-label="3D warp speed starfield animation"></canvas>
+
+  <div class="hud-tl">
+    <div class="hud-title">Alcubierre Drive</div>
+    <div class="hud-sub" id="telemetry">WARP 6.4 · 1,600 STARS · 60 FPS</div>
+  </div>
+
+  <div class="hud-bl">
+    <label for="speed">Warp</label>
+    <input id="speed" type="range" min="1" max="100" value="58" />
+    <button id="boost-btn" type="button">Hyperdrive</button>
+  </div>
+
+  <div class="hud-br">Move cursor to steer · Hold Space for Hyperdrive</div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const canvas = document.getElementById('warp-canvas');
+      const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+      const speedSlider = document.getElementById('speed');
+      const boostBtn = document.getElementById('boost-btn');
+      const telemetryEl = document.getElementById('telemetry');
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // Star pool configuration (Structure-of-Arrays for zero per-frame GC pressure)
+      const STAR_COUNT = reducedMotion ? 450 : 1600;
+      const MAX_DEPTH = 1800;
+      const MIN_DEPTH = 2;
+      const SPREAD_XY = 1550;
+      const FOV_SCALE = 0.62; // Focal length ratio to min(width, height)
+
+      // Subtle realistic O/B/A spectral palette: pure white, soft blue, pale cyan
+      const PALETTE = [
+        [255, 255, 255], // Pure white (dominant)
+        [255, 255, 255],
+        [244, 249, 255], // Cool white
+        [176, 212, 255], // Soft blue
+        [147, 197, 253], // Deeper soft blue
+        [186, 244, 255], // Pale cyan
+        [207, 250, 254], // Bright ice cyan
+      ];
+
+      // Typed arrays for cache-friendly tight inner loop
+      const starX = new Float32Array(STAR_COUNT);
+      const starY = new Float32Array(STAR_COUNT);
+      const starZ = new Float32Array(STAR_COUNT);
+      const starPrevZ = new Float32Array(STAR_COUNT);
+      const starSpeedMul = new Float32Array(STAR_COUNT);
+      const starSize = new Float32Array(STAR_COUNT);
+      const starColorIdx = new Uint8Array(STAR_COUNT);
+      const starAlphaBase = new Float32Array(STAR_COUNT);
+
+      let width = 0;
+      let height = 0;
+      let dpr = 1;
+      let focalLength = 500;
+      let centerX = 0;
+      let centerY = 0;
+      let targetOffsetX = 0;
+      let targetOffsetY = 0;
+      let offsetX = 0;
+      let offsetY = 0;
+
+      // Warp physics state
+      let baseThrottle = reducedMotion ? 0.14 : Number(speedSlider.value) / 100;
+      let boostHeld = false;
+      let boostToggle = false;
+      let currentSpeed = 0; // Units per second along -Z
+
+      function respawnStar(i, randomDepth) {
+        // Keep a tiny clearance ring around (0,0) so streaks emerge gracefully
+        let x, y;
+        do {
+          x = (Math.random() * 2 - 1) * SPREAD_XY;
+          y = (Math.random() * 2 - 1) * SPREAD_XY;
+        } while (x * x + y * y < 900);
+
+        const z = randomDepth
+          ? MIN_DEPTH + Math.random() * (MAX_DEPTH - MIN_DEPTH)
+          : MAX_DEPTH * (0.82 + Math.random() * 0.18);
+
+        starX[i] = x;
+        starY[i] = y;
+        starZ[i] = z;
+        starPrevZ[i] = z;
+        starSpeedMul[i] = 0.72 + Math.random() * 0.58;
+        starSize[i] = 0.55 + Math.pow(Math.random(), 2.2) * 2.1;
+        starColorIdx[i] = Math.floor(Math.random() * PALETTE.length);
+        starAlphaBase[i] = 0.55 + Math.random() * 0.45;
+      }
+
+      for (let i = 0; i < STAR_COUNT; i++) {
+        respawnStar(i, true);
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        focalLength = Math.max(width, height) * FOV_SCALE;
+        centerX = width * 0.5;
+        centerY = height * 0.5;
+        ctx.fillStyle = '#02040a';
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      window.addEventListener('resize', resize, { passive: true });
+      resize();
+
+      // Interactive vanishing-point steering
+      window.addEventListener('pointermove', (e) => {
+        const nx = (e.clientX / Math.max(1, width)) * 2 - 1;
+        const ny = (e.clientY / Math.max(1, height)) * 2 - 1;
+        targetOffsetX = nx * width * 0.14;
+        targetOffsetY = ny * height * 0.14;
+      }, { passive: true });
+
+      window.addEventListener('pointerleave', () => {
+        targetOffsetX = 0;
+        targetOffsetY = 0;
+      });
+
+      speedSlider.addEventListener('input', () => {
+        baseThrottle = Number(speedSlider.value) / 100;
+      });
+
+      function syncBoostUi() {
+        const active = boostHeld || boostToggle;
+        boostBtn.classList.toggle('active', active);
+        boostBtn.textContent = active ? 'Engaged' : 'Hyperdrive';
+      }
+
+      boostBtn.addEventListener('click', () => {
+        boostToggle = !boostToggle;
+        syncBoostUi();
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          boostHeld = true;
+          syncBoostUi();
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space') {
+          boostHeld = false;
+          syncBoostUi();
+        }
+      });
+
+      // FPS counter
+      let lastTime = performance.now();
+      let fpsAccum = 0;
+      let fpsFrames = 0;
+      let lastTelemetryAt = 0;
+      let rafId = 0;
+
+      function frame(now) {
+        rafId = requestAnimationFrame(frame);
+
+        const rawDt = (now - lastTime) * 0.001;
+        lastTime = now;
+        const dt = Math.min(0.05, Math.max(0.001, rawDt));
+
+        // Smooth vanishing point steering
+        const steerAlpha = 1 - Math.exp(-5.0 * dt);
+        offsetX += (targetOffsetX - offsetX) * steerAlpha;
+        offsetY += (targetOffsetY - offsetY) * steerAlpha;
+        const vpX = centerX + offsetX;
+        const vpY = centerY + offsetY;
+
+        // Exponential warp curve: dramatic acceleration from cruise to relativistic hyperdrive
+        const isBoost = boostHeld || boostToggle;
+        const effectiveThrottle = Math.min(1.0, baseThrottle);
+        const targetSpeed = reducedMotion
+          ? 220 + effectiveThrottle * 420
+          : (140 + Math.pow(effectiveThrottle, 1.85) * 2600) * (isBoost ? 2.45 : 1.0);
+
+        const accelLambda = isBoost ? 4.2 : 3.2;
+        currentSpeed += (targetSpeed - currentSpeed) * (1 - Math.exp(-accelLambda * dt));
+        const speedRatio = Math.min(1.0, currentSpeed / 4800);
+
+        // Subtle persistence trail clear for genuine optical motion blur
+        const clearAlpha = 0.62 - speedRatio * 0.34; // 0.62 at cruise -> 0.28 at hyperdrive
+        ctx.fillStyle = `rgba(2, 4, 10, ${clearAlpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+
+        // Soft relativistic blue-cyan glow at the central vanishing point
+        const glowRadius = Math.max(width, height) * (0.22 + speedRatio * 0.16);
+        const vpGlow = ctx.createRadialGradient(vpX, vpY, 0, vpX, vpY, glowRadius);
+        vpGlow.addColorStop(0, `rgba(186, 238, 255, ${(0.03 + speedRatio * 0.11).toFixed(3)})`);
+        vpGlow.addColorStop(0.35, `rgba(56, 152, 255, ${(0.015 + speedRatio * 0.055).toFixed(3)})`);
+        vpGlow.addColorStop(1, 'rgba(2, 4, 10, 0)');
+        ctx.fillStyle = vpGlow;
+        ctx.fillRect(0, 0, width, height);
+
+        // Dynamic focal expansion ("tunnel vision" FOV kick during hyperdrive)
+        const dynamicFov = focalLength * (1 - speedRatio * 0.18);
+        // Streak tail factor stretches stars further back along Z as velocity rises
+        const streakStretch = (0.042 + speedRatio * 0.095);
+
+        ctx.lineCap = 'round';
+
+        for (let i = 0; i < STAR_COUNT; i++) {
+          const zOld = starZ[i];
+          const dz = currentSpeed * starSpeedMul[i] * dt;
+          const zNew = zOld - dz;
+
+          if (zNew <= MIN_DEPTH) {
+            respawnStar(i, false);
+            continue;
+          }
+
+          starZ[i] = zNew;
+
+          // Compute projected head (current Z) and velocity-stretched tail (previous Z)
+          const invZ = dynamicFov / zNew;
+          const sx = vpX + starX[i] * invZ;
+          const sy = vpY + starY[i] * invZ;
+
+          // Cull stars completely outside the viewport margin
+          if (sx < -140 || sx > width + 140 || sy < -140 || sy > height + 140) {
+            respawnStar(i, false);
+            continue;
+          }
+
+          // Depth proximity: 0 at far horizon, 1 right past the cockpit
+          const depthT = 1 - zNew / MAX_DEPTH;
+          const prox = depthT * depthT;
+
+          // Stretch tail further along Z based on both velocity and local depth speed
+          const tailZ = Math.min(
+            MAX_DEPTH,
+            Math.max(zOld, zNew + currentSpeed * starSpeedMul[i] * streakStretch)
+          );
+          const invTailZ = dynamicFov / tailZ;
+          const px = vpX + starX[i] * invTailZ;
+          const py = vpY + starY[i] * invTailZ;
+
+          const rgb = PALETTE[starColorIdx[i]];
+          // Fade stars smoothly in from the vanishing point so they never pop
+          const alpha = Math.min(1, starAlphaBase[i] * (0.08 + prox * 1.15));
+          const lineW = Math.max(0.55, starSize[i] * (0.28 + prox * (1.75 + speedRatio * 0.9)));
+
+          // Slight blue/cyan Doppler shift as stars whip past at extreme warp
+          const doppler = speedRatio * prox * 0.28;
+          const r = Math.max(150, Math.round(rgb[0] * (1 - doppler * 0.22)));
+          const g = Math.min(255, Math.round(rgb[1] + (248 - rgb[1]) * doppler * 0.35));
+          const b = 255;
+
+          const dx = sx - px;
+          const dy = sy - py;
+          const lenSq = dx * dx + dy * dy;
+
+          if (lenSq > 36) {
+            // Long fast streak: tapered linear gradient from dim tail to bright white-hot head
+            const grad = ctx.createLinearGradient(px, py, sx, sy);
+            grad.addColorStop(0, `rgba(${r},${g},${b},0)`);
+            grad.addColorStop(0.65, `rgba(${r},${g},${b},${(alpha * 0.55).toFixed(3)})`);
+            grad.addColorStop(1, `rgba(255,255,255,${alpha.toFixed(3)})`);
+            ctx.strokeStyle = grad;
+            ctx.lineWidth = lineW;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(sx, sy);
+            ctx.stroke();
+          } else {
+            // Short distant streak: fast solid stroke
+            ctx.strokeStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+            ctx.lineWidth = lineW;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(sx + (lenSq < 0.25 ? 0.6 : 0), sy);
+            ctx.stroke();
+          }
+
+          // Subtle crisp core glint on close high-energy stars
+          if (prox > 0.62 && starSize[i] > 1.35) {
+            ctx.fillStyle = `rgba(255,255,255,${Math.min(1, alpha * 0.95).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(sx, sy, lineW * 0.62, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Subtle spaceship nose/canopy vignette around extreme edges for depth framing
+        if (speedRatio > 0.15) {
+          const edgeAlpha = (speedRatio - 0.15) * 0.42;
+          const vig = ctx.createRadialGradient(
+            vpX, vpY, Math.min(width, height) * 0.28,
+            vpX, vpY, Math.max(width, height) * 0.78
+          );
+          vig.addColorStop(0, 'rgba(0,0,0,0)');
+          vig.addColorStop(1, `rgba(2, 6, 18, ${edgeAlpha.toFixed(3)})`);
+          ctx.fillStyle = vig;
+          ctx.fillRect(0, 0, width, height);
+        }
+
+        // Throttled telemetry update (~4 Hz)
+        fpsAccum += 1 / Math.max(0.001, rawDt);
+        fpsFrames++;
+        if (now - lastTelemetryAt > 260) {
+          const avgFps = Math.round(fpsAccum / Math.max(1, fpsFrames));
+          const warpNum = (1.0 + speedRatio * 8.9).toFixed(1);
+          telemetryEl.textContent = `WARP ${warpNum} · ${STAR_COUNT.toLocaleString()} STARS · ${avgFps} FPS`;
+          fpsAccum = 0;
+          fpsFrames = 0;
+          lastTelemetryAt = now;
+        }
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          cancelAnimationFrame(rafId);
+        } else {
+          lastTime = performance.now();
+          rafId = requestAnimationFrame(frame);
+        }
+      });
+
+      rafId = requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>

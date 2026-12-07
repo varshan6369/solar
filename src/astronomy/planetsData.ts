@@ -486,7 +486,7 @@ export const SPACECRAFT_BY_ID: Record<SpacecraftId, SpacecraftSpec> = {
     classification: 'Interstellar Probe (Heliopause)',
     parentId: 'sun',
     diameterMeters: 3.7,
-    distanceLabel: '~166 AU (~24.8B km)',
+    distanceLabel: '~166 AU at 2025 (+3.57 AU/yr, epoch-driven)',
     orbitalPeriodLabel: 'Hyperbolic escape',
     velocityKmS: 16.9,
     accentColor: '#A78BFA',
@@ -564,14 +564,14 @@ export const REGIONS_BY_ID: Record<RegionId, RegionSpec> = {
     id: 'ton618',
     name: 'TON 618',
     classification: 'Hyperluminous Quasar · Ultramassive Black Hole',
-    sizeLabel: '~66 Billion M☉ (Horizon ~2,600 AU)',
+    sizeLabel: '~66B M☉ virial est. (uncertain, ±factor of several)',
     distanceLabel: '10.4B ly (z = 2.219 · Canes Venatici)',
     periodLabel: '1.4 × 10⁴¹ W (~140 Trillion Suns)',
     accentColor: '#F43F5E',
     summary:
-      'One of the most massive black holes known in the universe—powering a hyperluminous Lyman-alpha quasar whose relativistic accretion disk outshines an entire galaxy and launches twin plasma jets near light speed.',
+      'One of the most massive black hole candidates known—its ~66 billion M☉ figure is a single-epoch virial estimate (Shemmer et al. 2004, uncertain by a factor of several)—powering a hyperluminous Lyman-alpha quasar.',
     highlights: [
-      'Event horizon shadow spans ~390 billion km (~2,600 AU)—over 40× the width of Neptune’s orbit.',
+      'Estimated event horizon diameter spans ~2,600 AU (~390B km) assuming the ~66B M☉ single-epoch virial mass.',
       'Relativistic Doppler beaming brightens the approaching blue-white plasma limb over the redshifted receding side.',
       'General-relativistic spacetime curvature bends far-side disk light into glowing Einstein arches above and below the shadow.',
     ],
@@ -847,7 +847,7 @@ export const CELESTIAL_BODIES: Record<'sun' | PlanetId, CelestialBodyData> = {
     axialTiltDeg: 26.73,
     eccentricity: 0.0565,
     inclinationDeg: 2.49,
-    moonsCount: 146,
+    moonsCount: 274, // IAU/MPC confirmed count as of March 2025
     meanTempC: -140,
     gravityMs2: 10.44,
     massEarth: 95.16,
@@ -1005,8 +1005,8 @@ export const PLANET_ORDER: PlanetId[] = [
 export const COMETS_BY_ID: Record<CometId, CometSpec> = {
   comet: {
     id: 'comet',
-    name: 'Comet Borealis',
-    classification: 'Periodic Halley-Class Comet',
+    name: 'Comet Borealis (Fictional)',
+    classification: 'Illustrative Periodic Comet · Fictional Body',
     nucleusDiameterKm: 14,
     perihelionAU: 0.583,
     aphelionAU: 10.217,
@@ -1134,6 +1134,11 @@ export interface ExoticBodySpec {
   summary: string;
   highlights: string[];
   galacticOrbit: GalacticOrbitParams;
+  /** True only when an actual binary companion is observationally confirmed (e.g. Sco X-1 / V818 Sco). */
+  hasConfirmedCompanion: boolean;
+  /** Optional contested cluster membership / distance flag shown as an amber banner in the inspector. */
+  isContestedDistance?: boolean;
+  contestedNote?: string;
   companionOrbit: LocalCompanionOrbitParams;
 }
 
@@ -1147,26 +1152,26 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     decDeg: 22.0145, // +22° 00' 52.1"
     j2000CoordsLabel: '05h 34m 32s · +22° 01′',
     galacticCoordsLabel: 'l = 184.56° · b = −5.78°',
-    massSolar: 1.4,
+    massSolar: 1.9,
     physicalRadiusKm: 10.5,
-    schwarzschildRadiusKm: 4.13,
-    sizeLabel: '21 km diameter (1.40 M☉)',
-    distanceFromEarthLy: 6_500,
-    galactocentricDistanceLy: 33_130,
-    spinOrTempLabel: '33.08 ms spin (30.2 Hz)',
+    schwarzschildRadiusKm: 5.61,
+    sizeLabel: '~21 km diameter (1.5–2.5 M☉ est.)',
+    distanceFromEarthLy: 6_200,
+    galactocentricDistanceLy: 32_830,
+    spinOrTempLabel: '33.3924 ms spin (29.95 Hz · ATNF)',
     gravityOrLuminosityLabel: 'B ≈ 3.8 × 10¹² G',
-    escapeVelocityLabel: '0.63 c (~188,000 km/s)',
+    escapeVelocityLabel: '~0.69 c (~206,000 km/s)',
     accentColor: '#38BDF8',
     secondaryColor: '#A78BFA',
     summary:
-      'A rapidly spinning magnetized neutron star born in the 1054 AD Crab Nebula supernova, positioned in Taurus along the galactic anticenter (l = 184.6°) and sweeping twin synchrotron beams 30.2 times per second.',
+      'An isolated, rapidly spinning magnetized neutron star born in the 1054 AD Crab Nebula supernova (no companion detected). Positioned in Taurus along the galactic anticenter (l = 184.6°), sweeping twin synchrotron beams ~29.95 times per second.',
     highlights: [
-      'Precise J2000 location (05h 34m 32s, +22° 01′) places it 6,500 ly outward from Earth in the Perseus arm.',
-      'Extreme compactness (R ≈ 2.5 R_s) bends background starlight and pulsar beams via gravitational lensing.',
-      'Magnetic axis tilted 38° drives relativistic pulsar wind while perturbing a degenerate binary companion.',
+      '2023 VLBI parallax (0.53 ± 0.06 mas) places PSR B0531+21 at ~6,200 ly outward from Earth in the Perseus arm.',
+      'ATNF reference spin period P = 33.3924123 ms; current mass estimates span 1.5–2.5 M☉.',
+      'Magnetic axis tilted ~30° drives a relativistic pulsar wind nebula; isolated remnant with no confirmed binary companion.',
     ],
     galacticOrbit: {
-      semiMajorAxisLy: 33_130,
+      semiMajorAxisLy: 32_830,
       eccentricity: 0.085,
       inclinationDeg: 5.78,
       ascendingNodeDeg: 42,
@@ -1174,9 +1179,10 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
       meanAnomaly0Deg: 145,
       galacticPeriodMyr: 274,
     },
+    hasConfirmedCompanion: false,
     companionOrbit: {
-      name: 'PSR White-Dwarf Companion',
-      classification: 'Tidally Locked Degenerate Companion',
+      name: 'None (Isolated Pulsar)',
+      classification: 'Unrendered Reference Orbit',
       semiMajorAxisAU: 0.018,
       sceneSemiMajorAxis: 13.5,
       eccentricity: 0.22,
@@ -1226,6 +1232,7 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
       meanAnomaly0Deg: 255,
       galacticPeriodMyr: 165,
     },
+    hasConfirmedCompanion: true,
     companionOrbit: {
       name: 'V818 Sco Donor Star',
       classification: 'Roche-Lobe Sub-Giant Donor',
@@ -1246,28 +1253,28 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     id: 'stephenson-218',
     name: 'Stephenson 2-18',
     designation: 'RSGC2-18 (St2-18)',
-    classification: 'Extreme Red Supergiant · Largest Known Star',
+    classification: 'Extreme Red Supergiant · Cluster Membership Disputed',
     raHours: 18.65066, // 18h 39m 02.37s
     decDeg: -6.0373, // -06° 02' 14.3"
     j2000CoordsLabel: '18h 39m 02s · −06° 02′',
     galacticCoordsLabel: 'l = 26.20° · b = −0.04°',
     massSolar: 22.0,
-    physicalRadiusKm: 1_495_000_000, // ~2,150 R_sun (~10 AU)
+    physicalRadiusKm: 1_280_000_000, // ~1,840 R_sun (~8.6 AU; revised SED study vs. Fok 2012 2,150 R_sun)
     schwarzschildRadiusKm: 64.9,
-    sizeLabel: '2,150 R☉ (~10 AU radius)',
+    sizeLabel: '~1,840 R☉ est. (~8.6 AU radius)',
     distanceFromEarthLy: 19_000,
     galactocentricDistanceLy: 12_840,
-    spinOrTempLabel: '3,200 K photosphere',
-    gravityOrLuminosityLabel: '~440,000 L☉',
-    escapeVelocityLabel: '62 km/s (photosphere)',
+    spinOrTempLabel: '~3,200 K photosphere',
+    gravityOrLuminosityLabel: '321,000 ± 115,000 L☉',
+    escapeVelocityLabel: '~67 km/s (photosphere)',
     accentColor: '#FB7185',
     secondaryColor: '#F59E0B',
     summary:
-      'One of the largest stars ever discovered, residing inside massive open cluster RSGC2 in the Scutum-Centaurus Arm (19,000 ly from Earth)—wide enough to swallow Saturn’s entire orbit.',
+      'One of the largest candidate red supergiants known (direction of RSGC2 in Scutum–Centaurus). A revised SED analysis places its radius near ~1,840 R☉ at 321,000 ± 115,000 L☉ (down from Fok et al. 2012’s 2,150 R☉), though cluster membership remains disputed.',
     highlights: [
-      'Precise J2000 position (18h 39m 02s, −06° 02′) anchors it directly in the inner Scutum-Centaurus spiral arm.',
-      '22 solar masses carve a broad stellar gravitational funnel across 10 AU of boiling convective supergiant plasma.',
-      'Retains a surviving outer gas-giant companion orbiting outside its 10 AU photosphere and silicate dust shells.',
+      'J2000 position (18h 39m 02s, −06° 02′) lies along the line of sight to the RSGC2 cluster in Scutum–Centaurus.',
+      'Revised SED modeling estimates ~1,840 R☉ and 321,000 ± 115,000 L☉ (no confirmed planetary companion).',
+      'Multiple astrometric studies argue St2-18 may be a foreground/field supergiant rather than a true RSGC2 member.',
     ],
     galacticOrbit: {
       semiMajorAxisLy: 12_840,
@@ -1278,9 +1285,13 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
       meanAnomaly0Deg: 35,
       galacticPeriodMyr: 118,
     },
+    hasConfirmedCompanion: false,
+    isContestedDistance: true,
+    contestedNote:
+      'Cluster membership & distance disputed: several studies classify Stephenson 2-18 as a field red supergiant rather than an RSGC2 member (~19,000 ly), which directly affects its derived radius (~1,840 R☉ revised SED vs. 2,150 R☉ Fok 2012).',
     companionOrbit: {
-      name: 'St2-18b Outer Companion',
-      classification: 'Surviving Outer Super-Jovian & Dust Clump',
+      name: 'None (No Confirmed Companion)',
+      classification: 'Unrendered Reference Orbit',
       semiMajorAxisAU: 28.5,
       sceneSemiMajorAxis: 19.5,
       eccentricity: 0.12,

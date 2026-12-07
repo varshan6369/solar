@@ -612,6 +612,12 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </button>
         </div>
 
+        {spec.isContestedDistance && spec.contestedNote && (
+          <div className="mx-4 mt-3 px-3 py-2 rounded-lg border border-amber-400/35 bg-amber-500/10 text-[11px] text-amber-200 leading-relaxed">
+            {spec.contestedNote}
+          </div>
+        )}
+
         <div className="grid grid-cols-2 border-b border-slate-800">
           <div className="p-3.5 border-r border-b border-slate-800">
             <div className="text-[11px] text-slate-400">Mass &amp; Span</div>
@@ -690,7 +696,8 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </div>
         </div>
 
-        {/* Local Keplerian Binary Companion Telemetry */}
+        {/* Local Keplerian Binary Companion Telemetry (only shown when observationally confirmed) */}
+        {spec.hasConfirmedCompanion ? (
         <div className="px-4 py-3 border-b border-slate-800">
           <div className="text-[11px] font-medium text-cyan-300 mb-1.5">
             Local Keplerian Companion · {spec.companionOrbit.name}
@@ -719,6 +726,11 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </div>
           </div>
         </div>
+        ) : (
+        <div className="px-4 py-2.5 border-b border-slate-800 text-[11px] text-slate-400">
+          Isolated object — no observationally confirmed binary or planetary companion.
+        </div>
+        )}
 
         <div className="px-4 py-3.5 space-y-2.5">
           <p className="text-xs leading-relaxed text-slate-300">{spec.summary}</p>
@@ -880,7 +892,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </div>
         </div>
         <div>
-          <div className="text-[11px] text-slate-400">Known Moons</div>
+          <div className="text-[11px] text-slate-400">Known Moons (2025)</div>
           <div className="mt-0.5 font-mono text-slate-200 tabular-nums">{body.moonsCount}</div>
         </div>
       </div>
@@ -892,7 +904,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2 text-xs"
         >
           <div>
-            <div className="text-[11px] text-slate-400">Solar Barycenter Offset</div>
+            <div className="text-[11px] text-slate-400">Solar Barycenter Offset · wobble exaggerated</div>
             <div className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
               {Math.round(barycenterOffset.offsetKm).toLocaleString('en-US')} km from SSB
             </div>

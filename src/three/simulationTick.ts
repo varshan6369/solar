@@ -39,6 +39,11 @@ import {
 import { InputController } from './inputController';
 import { createLabelProjector } from './labelProjector';
 import {
+  createPlayerSpaceshipRig,
+  DEFAULT_SPACESHIP_STATE,
+  PlayerSpaceshipRig,
+} from './playerSpaceship';
+import {
   CLUSTER_CAPTURE_RADIUS_LY,
   CLUSTER_ESCAPE_RADIUS_LY,
   NEIGHBORHOOD_OVERVIEW_CAM_POS,
@@ -173,6 +178,20 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   } = sceneHandles;
 
   const { getBodyWorldPos, getRecommendedFocusDistance, projectAllLabels } = labelProjector;
+
+  let playerShip: PlayerSpaceshipRig | null = null;
+  const baseShipFov = camera.fov || 48;
+  let lastShipBrakeNonce = 0;
+  let lastShipHudEmit = 0;
+  let prevShipYaw = 0;
+  let prevShipPitch = 0;
+  let shipYawInit = false;
+  let shipFrameYawDelta = 0;
+  let shipFramePitchDelta = 0;
+  let shipFrameStrafe = 0;
+  let shipFrameClimb = 0;
+  let shipFrameFwd = 0;
+  let shipFrameKeyBoost = false;
 
   // Pre-allocated scratch helpers specific to tick loop (zero per-frame GC)
   const mwZoomDestPos = new THREE.Vector3();
@@ -394,6 +413,11 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   function tick() {
     if (disposed || !propsRef.current) return;
     if (isTabHidden) return;
+    if (propsRef.current.paused) {
+      lastTime = performance.now();
+      frameId = window.setTimeout(tick, 220);
+      return;
+    }
 
     try {
     const now = performance.now();
@@ -998,7 +1022,13 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       if (curCamMode === 'orbit') {
         controls.update();
       } else {
-        camera.lookAt(anchor);
+        // When exiting Neighborhood into Milky Way in ship/free mode, keep flying outward from the Orion Spur Gate!
+        if (curViewMode === 'milkyway' && targetDist < 90) {
+          scratch.delta.copy(camera.position).addScaledVector(handoffDirScratch, 20);
+          camera.lookAt(scratch.delta);
+        } else {
+          camera.lookAt(anchor);
+        }
         inputController.syncLookAnglesFromCamera();
       }
       controls.enableDamping = prevDamping;
@@ -1934,9 +1964,16 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         spacecraft.cassini.modelGroup.lookAt(junoFocusScratch);
       }
 
-      // Voyager 1 spin-stabilized roll & interstellar drift
+      // Voyager 1 spin-stabilized roll & epoch-driven interstellar escape (~3.57 AU/yr, 166.4 AU at 2025.0)
       spacecraft.voyager1.modelGroup.rotation.z = elapsedVisual * 0.14;
-      spacecraft.voyager1.root.position.y = 58 + Math.sin(elapsedVisual * 0.35) * 0.22;
+      const v1YearsFrom2025 = (simJd - 2460676.5) / 365.25;
+      const v1DistAU = Math.max(1.0, 166.4 + v1YearsFrom2025 * 3.57);
+      const v1Scale = THREE.MathUtils.clamp(v1DistAU / 166.4, 0.22, 3.2);
+      spacecraft.voyager1.root.position.set(
+        145 * v1Scale,
+        58 * v1Scale + Math.sin(elapsedVisual * 0.35) * 0.22,
+        -92 * v1Scale
+      );
 
       for (const sId of SPACECRAFT_ORDER) {
         const craft = spacecraft[sId];
@@ -2269,14 +2306,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       inputController.syncLookAnglesFromCamera();
 
       camera.getWorldDirection(scratch.forward);
-      const warpStrength = Math.pow(Math.sin(Math.PI * u), 1.35);
-      warpStreaksAssembly.updateWarpStreaks(
-        camera.position,
-        scratch.forward,
-        warpStrength,
-        ambientTime,
-        renderer.getPixelRatio()
-      );
+      warpStreaksAssembly.warpStreaks.visible = false;
 
       if (now - lastWarpEmit >= 80 || u >= 1) {
         lastWarpEmit = now;
@@ -2315,24 +2345,97 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       }
 
       const keysDown = inputController.keysDown;
-      const moveForward =
-        (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
-        (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
-      const moveRight =
-        (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) -
-        (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
+      const curShip = propsRef.current.spaceship;
+      const isShipActive = Boolean(curShip?.active);
+
+      // When piloting a spaceship, Arrow keys act directly as the nose direction pointer (no right-click required)
+      // while W/S control forward/reverse thrust, A/D strafe/bank, and E/Q climb/dive.
+      const moveForward = isShipActive
+        ? (keysDown.has('KeyW') ? 1 : 0) - (keysDown.has('KeyS') ? 1 : 0)
+        : (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
+          (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
+      const moveRight = isShipActive
+        ? (keysDown.has('KeyD') ? 1 : 0) - (keysDown.has('KeyA') ? 1 : 0)
+        : (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) -
+          (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
       const moveUp =
         (keysDown.has('KeyE') || keysDown.has('PageUp') ? 1 : 0) -
         (keysDown.has('KeyQ') || keysDown.has('PageDown') ? 1 : 0);
 
       const hasKeyInput = moveForward !== 0 || moveRight !== 0 || moveUp !== 0;
 
+      shipFrameStrafe = moveRight;
+      shipFrameClimb = moveUp;
+      shipFrameFwd = moveForward;
+      shipFrameKeyBoost =
+        keysDown.has('ShiftLeft') ||
+        keysDown.has('ShiftRight') ||
+        (isShipActive && keysDown.has('Space'));
+
+      // Arrow-key direction pointer steering when piloting (↑↓ pitch, ←→ yaw; R/T pitch alias)
+      if (isShipActive && curCamMode === 'free' && !transitionRef.current.active) {
+        const yawTurnRate = 1.85;
+        const pitchTurnRate = 1.35;
+        const arrowYaw = (keysDown.has('ArrowRight') ? 1 : 0) - (keysDown.has('ArrowLeft') ? 1 : 0);
+        const arrowPitch =
+          (keysDown.has('ArrowUp') || keysDown.has('KeyR') ? 1 : 0) -
+          (keysDown.has('ArrowDown') || keysDown.has('KeyT') ? 1 : 0);
+        if (arrowYaw !== 0 || arrowPitch !== 0) {
+          inputController.nudgeLookAngles(
+            -arrowYaw * yawTurnRate * rawDt,
+            arrowPitch * pitchTurnRate * rawDt
+          );
+        }
+      }
+
+      if (curCamMode === 'free' && !transitionRef.current.active) {
+        const angles = inputController.getLookAngles();
+        if (!shipYawInit) {
+          prevShipYaw = angles.yaw;
+          prevShipPitch = angles.pitch;
+          shipYawInit = true;
+        }
+        shipFrameYawDelta = angles.yaw - prevShipYaw;
+        shipFramePitchDelta = angles.pitch - prevShipPitch;
+        prevShipYaw = angles.yaw;
+        prevShipPitch = angles.pitch;
+      } else {
+        shipFrameYawDelta = 0;
+        shipFramePitchDelta = 0;
+        shipYawInit = false;
+      }
+
       if (curCamMode === 'free') {
-        if (hasKeyInput) {
+        const brakeRequested =
+          isShipActive &&
+          (keysDown.has('KeyZ') ||
+            (curShip !== undefined && curShip.brakeNonce !== lastShipBrakeNonce));
+        if (curShip && curShip.brakeNonce !== lastShipBrakeNonce) {
+          lastShipBrakeNonce = curShip.brakeNonce;
+        }
+
+        const shipCruiseFwd =
+          isShipActive && curShip && curShip.cruise && !brakeRequested
+            ? Math.max(0.08, curShip.throttle)
+            : 0;
+        const effectiveFwd = moveForward !== 0 ? moveForward : shipCruiseFwd;
+        const hasFlightThrust =
+          !brakeRequested && (hasKeyInput || shipCruiseFwd > 0.001);
+
+        if (brakeRequested) {
+          const brakeAlpha = 1 - Math.exp(-16.0 * rawDt);
+          inputController.freeVelocity.multiplyScalar(1 - brakeAlpha);
+          if (inputController.freeVelocity.lengthSq() < 1e-4) {
+            inputController.freeVelocity.set(0, 0, 0);
+          }
+        } else if (hasFlightThrust) {
           transitionRef.current.active = false;
+          const shipBoost = isShipActive && Boolean(curShip?.boosting);
           const boost =
-            keysDown.has('ShiftLeft') || keysDown.has('ShiftRight')
-              ? 3.2
+            shipFrameKeyBoost || shipBoost
+              ? isShipActive
+                ? 4.2
+                : 3.2
               : keysDown.has('AltLeft') || keysDown.has('AltRight')
                 ? 0.25
                 : 1.0;
@@ -2346,20 +2449,24 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           }
 
           scratch.delta.set(0, 0, 0);
-          if (moveForward !== 0) scratch.delta.addScaledVector(scratch.forward, moveForward);
-          if (moveRight !== 0) scratch.delta.addScaledVector(scratch.right, moveRight);
+          if (effectiveFwd !== 0) scratch.delta.addScaledVector(scratch.forward, effectiveFwd);
+          // In ship mode, A/D & Left/Right primarily yaw-steer the nose with a subtle lateral bank drift
+          if (moveRight !== 0) {
+            scratch.delta.addScaledVector(scratch.right, isShipActive ? moveRight * 0.22 : moveRight);
+          }
           if (moveUp !== 0) scratch.delta.addScaledVector(scratch.up, moveUp);
           if (scratch.delta.lengthSq() > 0) {
-            const flyMul = isNeighborhood ? 0.035 : 1.0;
+            const throttleScale = isShipActive && curShip ? 0.45 + curShip.throttle * 2.15 : 1.0;
+            const flyMul = isNeighborhood ? (isShipActive ? 0.22 : 0.035) : 1.0;
             scratch.delta
               .normalize()
-              .multiplyScalar(inputController.getFreeFlySpeed() * flyMul * boost);
+              .multiplyScalar(inputController.getFreeFlySpeed() * flyMul * throttleScale * boost);
           }
 
-          const accelAlpha = 1 - Math.exp(-9.5 * rawDt);
+          const accelAlpha = 1 - Math.exp(-(isShipActive ? 6.2 : 9.5) * rawDt);
           inputController.freeVelocity.lerp(scratch.delta, accelAlpha);
         } else {
-          const coastAlpha = 1 - Math.exp(-7.5 * rawDt);
+          const coastAlpha = 1 - Math.exp(-(isShipActive ? 3.2 : 7.5) * rawDt);
           inputController.freeVelocity.multiplyScalar(1 - coastAlpha);
           if (inputController.freeVelocity.lengthSq() < 1e-5) {
             inputController.freeVelocity.set(0, 0, 0);
@@ -2534,16 +2641,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
                 .addScaledVector(nbFlyEndPos, eased * eased);
             }
 
-            if (nbFlyUseStreaks) {
-              camera.getWorldDirection(scratch.forward);
-              warpStreaksAssembly.updateWarpStreaks(
-                camera.position,
-                scratch.forward,
-                Math.sin(Math.PI * u) * 0.36,
-                ambientTime,
-                renderer.getPixelRatio()
-              );
-            }
+            warpStreaksAssembly.warpStreaks.visible = false;
 
             if (curCamMode === 'free') {
               camera.lookAt(controls.target);
@@ -3000,13 +3098,13 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             toStage: 'milkyway',
             dirVec,
             targetStellarId: null,
-            targetDistUnits: 44,
+            targetDistUnits: 16.5,
             preserveView: true,
           };
           attenuateLogZoomAcrossHandoff(logZoomState, now, 0.42, 620, 0.24);
           inputController.clearOrbitZoomLog();
           handoffCooldownUntil = now + 520;
-          propsRef.current.onCosmicTierHandoff?.('milkyway', 44, dirVec);
+          propsRef.current.onCosmicTierHandoff?.('milkyway', 16.5, dirVec);
         }
       } else if ((curViewMode === 'milkyway' || isExtragalactic) && !propsRef.current.cosmicTour?.playing) {
         const dOrig = camera.position.length();
@@ -3093,7 +3191,13 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         }
 
         if (nextStage) {
-          handoffDirScratch.copy(camera.position);
+          if (curViewMode === 'milkyway' && nextStage === 'neighborhood') {
+            // Exact relative entry vector into the Orion-Cygnus Spur portal gate (8.178 kpc / 26,670 ly)
+            getBodyWorldPos('solar-galactic', scratch.vec);
+            handoffDirScratch.subVectors(camera.position, scratch.vec);
+          } else {
+            handoffDirScratch.copy(camera.position);
+          }
           if (handoffDirScratch.lengthSq() < 1e-4) handoffDirScratch.set(0.38, 0.36, 0.85);
           handoffDirScratch.normalize();
           const dirVec = { x: handoffDirScratch.x, y: handoffDirScratch.y, z: handoffDirScratch.z };
@@ -3150,6 +3254,47 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             : curViewMode === 'milkyway'
               ? 0.82 + THREE.MathUtils.smoothstep(mwCamDist, 30, 260) * 0.18
               : 0.75;
+      // Compute active spaceship update first so real relativistic beta feeds the real starfield shader
+      const activeShipStatePre = propsRef.current.spaceship ?? DEFAULT_SPACESHIP_STATE;
+      if (activeShipStatePre.active && !playerShip) {
+        playerShip = createPlayerSpaceshipRig(scene, renderer);
+      }
+      let starRelBeta = 0;
+      if (playerShip) {
+        const shipStep = playerShip.update({
+          camera,
+          rawDt,
+          ambientTime,
+          state: activeShipStatePre,
+          viewMode: curViewMode,
+          velocity: inputController.freeVelocity,
+          yawDelta: shipFrameYawDelta,
+          pitchDelta: shipFramePitchDelta,
+          strafeInput: shipFrameStrafe,
+          climbInput: shipFrameClimb,
+          forwardInput: shipFrameFwd,
+          keyBoost: shipFrameKeyBoost,
+          baseFov: baseShipFov,
+          prefersReducedMotion,
+        });
+        if (activeShipStatePre.active) {
+          starRelBeta = shipStep.relBeta;
+        }
+        if (
+          activeShipStatePre.active &&
+          propsRef.current.onSpaceshipTelemetry &&
+          now - lastShipHudEmit >= 85
+        ) {
+          lastShipHudEmit = now;
+          propsRef.current.onSpaceshipTelemetry(shipStep.telemetry);
+        }
+      }
+      if (!prefersReducedMotion && warpState.active) {
+        const wu = Math.min(1, Math.max(0, warpState.progress));
+        starRelBeta = Math.max(starRelBeta, Math.sin(Math.PI * wu) * 0.72);
+      }
+      warpStreaksAssembly.warpStreaks.visible = false;
+      camera.getWorldDirection(scratch.forward);
       starfield.update(
         camera.position,
         scratch.starAnchorPos,
@@ -3159,15 +3304,34 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         parallaxGain,
         extragalacticMix,
         starGlobalOpacity,
-        starDensityBoost
+        starDensityBoost,
+        starRelBeta,
+        scratch.forward
       );
     }
+
     renderFrame();
 
     if (exportPngNonceRef.current !== lastExportPngHandled) {
       lastExportPngHandled = exportPngNonceRef.current;
       try {
-        const dataUrl = renderer.domElement.toDataURL('image/png');
+        const glCanvas = renderer.domElement;
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = glCanvas.width;
+        outCanvas.height = glCanvas.height;
+        const ctx = outCanvas.getContext('2d');
+        let dataUrl = glCanvas.toDataURL('image/png');
+        if (ctx) {
+          ctx.drawImage(glCanvas, 0, 0);
+          const fontSize = Math.max(12, Math.round(outCanvas.width * 0.011));
+          ctx.font = `500 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.62)';
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'bottom';
+          const stamp = `Helios 3D Observatory · ${curViewMode.toUpperCase()} · ${julianDateToDate(simJd).toISOString().slice(0, 10)}`;
+          ctx.fillText(stamp, outCanvas.width - 18, outCanvas.height - 14);
+          dataUrl = outCanvas.toDataURL('image/png');
+        }
         const link = document.createElement('a');
         link.download = `helios-${curViewMode}-${Date.now()}.png`;
         link.href = dataUrl;
@@ -3276,6 +3440,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
   return () => {
     disposed = true;
+    playerShip?.dispose();
     document.removeEventListener('visibilitychange', onVisibilityChange);
     cancelAnimationFrame(frameId);
     clearTimeout(frameId);

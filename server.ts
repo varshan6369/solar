@@ -1,6 +1,9 @@
 import express from 'express';
+import http from 'node:http';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WebSocketServer, WebSocket } from 'ws';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -127,6 +130,26 @@ function parseHorizonsVector(resultText: string): {
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
+
+  // Lightweight per-IP rate limiting & CDN Cache-Control headers on proxy routes (#39, #40)
+  const ipWindow = new Map<string, { count: number; resetAt: number }>();
+  const RATE_LIMIT_MAX = 120;
+  const RATE_LIMIT_WINDOW_MS = 60_000;
+  app.use('/api', (req, res, next) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    const now = Date.now();
+    const bucket = ipWindow.get(ip);
+    if (!bucket || now > bucket.resetAt) {
+      ipWindow.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    } else if (bucket.count >= RATE_LIMIT_MAX) {
+      res.status(429).json({ error: 'Rate limit exceeded. Please retry shortly.' });
+      return;
+    } else {
+      bucket.count += 1;
+    }
+    res.setHeader('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=3600');
+    next();
+  });
 
   // ── 1. NASA Near-Earth Objects (NeoWs) ────────────────────────────────────
   app.get('/api/nasa/neos', async (req, res) => {
@@ -636,6 +659,200 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // ── Live NASA Exoplanet Archive TAP Proxy ──────────────────────────────────
+  interface RawExoplanetRow {
+    pl_name?: string | null;
+    hostname?: string | null;
+    sy_dist?: number | null;
+    pl_rade?: number | null;
+    pl_bmasse?: number | null;
+    pl_orbper?: number | null;
+    pl_orbsmax?: number | null;
+    pl_eqt?: number | null;
+    pl_insol?: number | null;
+    st_teff?: number | null;
+    st_rad?: number | null;
+    st_spectype?: string | null;
+    disc_year?: number | null;
+    discoverymethod?: string | null;
+    disc_facility?: string | null;
+  }
+
+  interface NormalizedExoplanet {
+    name: string;
+    hostStar: string;
+    distanceLy: number;
+    radiusEarth: number;
+    massEarth: number;
+    orbitalPeriodDays: number;
+    semiMajorAxisAu: number;
+    eqTempK: number;
+    insolationFlux: number;
+    starTempK: number;
+    starRadiusSolar: number;
+    spectralType: string;
+    discoveryYear: number;
+    discoveryMethod: string;
+    discoveryFacility: string;
+  }
+
+  const FALLBACK_EXOPLANETS: NormalizedExoplanet[] = [
+    { name: 'TRAPPIST-1 e', hostStar: 'TRAPPIST-1', distanceLy: 40.66, radiusEarth: 0.92, massEarth: 0.692, orbitalPeriodDays: 6.101, semiMajorAxisAu: 0.02925, eqTempK: 251, insolationFlux: 0.66, starTempK: 2566, starRadiusSolar: 0.119, spectralType: 'M8V', discoveryYear: 2017, discoveryMethod: 'Transit', discoveryFacility: 'Spitzer Space Telescope' },
+    { name: 'Proxima Cen b', hostStar: 'Proxima Cen', distanceLy: 4.246, radiusEarth: 1.07, massEarth: 1.07, orbitalPeriodDays: 11.186, semiMajorAxisAu: 0.04856, eqTempK: 234, insolationFlux: 0.65, starTempK: 3042, starRadiusSolar: 0.154, spectralType: 'M5.5V', discoveryYear: 2016, discoveryMethod: 'Radial Velocity', discoveryFacility: 'La Silla Observatory' },
+    { name: 'Kepler-186 f', hostStar: 'Kepler-186', distanceLy: 582, radiusEarth: 1.17, massEarth: 1.71, orbitalPeriodDays: 129.944, semiMajorAxisAu: 0.432, eqTempK: 188, insolationFlux: 0.29, starTempK: 3755, starRadiusSolar: 0.52, spectralType: 'M1V', discoveryYear: 2014, discoveryMethod: 'Transit', discoveryFacility: 'Kepler' },
+    { name: 'K2-18 b', hostStar: 'K2-18', distanceLy: 124, radiusEarth: 2.61, massEarth: 8.63, orbitalPeriodDays: 32.94, semiMajorAxisAu: 0.1429, eqTempK: 255, insolationFlux: 1.0, starTempK: 3457, starRadiusSolar: 0.44, spectralType: 'M2.8V', discoveryYear: 2015, discoveryMethod: 'Transit', discoveryFacility: 'K2' },
+    { name: 'TOI-700 d', hostStar: 'TOI-700', distanceLy: 101.4, radiusEarth: 1.07, massEarth: 1.25, orbitalPeriodDays: 37.424, semiMajorAxisAu: 0.1633, eqTempK: 269, insolationFlux: 0.86, starTempK: 3480, starRadiusSolar: 0.42, spectralType: 'M2V', discoveryYear: 2020, discoveryMethod: 'Transit', discoveryFacility: 'TESS' },
+    { name: 'LHS 1140 b', hostStar: 'LHS 1140', distanceLy: 48.8, radiusEarth: 1.73, massEarth: 5.6, orbitalPeriodDays: 24.737, semiMajorAxisAu: 0.0946, eqTempK: 226, insolationFlux: 0.43, starTempK: 3096, starRadiusSolar: 0.216, spectralType: 'M4.5V', discoveryYear: 2017, discoveryMethod: 'Transit', discoveryFacility: 'MEarth Project' },
+    { name: '55 Cnc e', hostStar: '55 Cnc', distanceLy: 41.0, radiusEarth: 1.875, massEarth: 7.99, orbitalPeriodDays: 0.7365, semiMajorAxisAu: 0.01544, eqTempK: 1958, insolationFlux: 2630, starTempK: 5172, starRadiusSolar: 0.943, spectralType: 'K0IV-V', discoveryYear: 2004, discoveryMethod: 'Radial Velocity', discoveryFacility: 'McDonald Observatory' },
+    { name: 'Kepler-452 b', hostStar: 'Kepler-452', distanceLy: 1800, radiusEarth: 1.63, massEarth: 3.29, orbitalPeriodDays: 384.843, semiMajorAxisAu: 1.046, eqTempK: 265, insolationFlux: 1.1, starTempK: 5757, starRadiusSolar: 1.11, spectralType: 'G2V', discoveryYear: 2015, discoveryMethod: 'Transit', discoveryFacility: 'Kepler' },
+    { name: 'Kepler-22 b', hostStar: 'Kepler-22', distanceLy: 635, radiusEarth: 2.1, massEarth: 9.1, orbitalPeriodDays: 289.862, semiMajorAxisAu: 0.812, eqTempK: 279, insolationFlux: 1.09, starTempK: 5596, starRadiusSolar: 0.87, spectralType: 'G5V', discoveryYear: 2011, discoveryMethod: 'Transit', discoveryFacility: 'Kepler' },
+    { name: 'HD 189733 b', hostStar: 'HD 189733', distanceLy: 64.5, radiusEarth: 12.67, massEarth: 360, orbitalPeriodDays: 2.2186, semiMajorAxisAu: 0.031, eqTempK: 1209, insolationFlux: 356, starTempK: 5052, starRadiusSolar: 0.78, spectralType: 'K2V', discoveryYear: 2005, discoveryMethod: 'Transit', discoveryFacility: 'Haute-Provence Observatory' },
+    { name: 'WASP-121 b', hostStar: 'WASP-121', distanceLy: 858, radiusEarth: 19.65, massEarth: 368, orbitalPeriodDays: 1.2749, semiMajorAxisAu: 0.02596, eqTempK: 2358, insolationFlux: 5140, starTempK: 6776, starRadiusSolar: 1.46, spectralType: 'F6V', discoveryYear: 2015, discoveryMethod: 'Transit', discoveryFacility: 'SuperWASP' },
+    { name: 'GJ 1214 b', hostStar: 'GJ 1214', distanceLy: 47.8, radiusEarth: 2.74, massEarth: 8.17, orbitalPeriodDays: 1.5804, semiMajorAxisAu: 0.0149, eqTempK: 596, insolationFlux: 16.4, starTempK: 3250, starRadiusSolar: 0.215, spectralType: 'M4.5V', discoveryYear: 2009, discoveryMethod: 'Transit', discoveryFacility: 'MEarth Project' },
+    { name: "Teegarden's Star b", hostStar: "Teegarden's Star", distanceLy: 12.5, radiusEarth: 1.02, massEarth: 1.05, orbitalPeriodDays: 4.91, semiMajorAxisAu: 0.0252, eqTempK: 264, insolationFlux: 1.15, starTempK: 2904, starRadiusSolar: 0.107, spectralType: 'M7V', discoveryYear: 2019, discoveryMethod: 'Radial Velocity', discoveryFacility: 'Calar Alto Observatory' },
+    { name: 'Kepler-10 b', hostStar: 'Kepler-10', distanceLy: 608, radiusEarth: 1.47, massEarth: 3.26, orbitalPeriodDays: 0.8375, semiMajorAxisAu: 0.01685, eqTempK: 2169, insolationFlux: 3690, starTempK: 5708, starRadiusSolar: 1.065, spectralType: 'G3V', discoveryYear: 2011, discoveryMethod: 'Transit', discoveryFacility: 'Kepler' },
+    { name: 'TRAPPIST-1 g', hostStar: 'TRAPPIST-1', distanceLy: 40.66, radiusEarth: 1.13, massEarth: 1.32, orbitalPeriodDays: 12.352, semiMajorAxisAu: 0.04683, eqTempK: 199, insolationFlux: 0.258, starTempK: 2566, starRadiusSolar: 0.119, spectralType: 'M8V', discoveryYear: 2017, discoveryMethod: 'Transit', discoveryFacility: 'Spitzer Space Telescope' },
+    { name: 'OGLE-2005-BLG-390L b', hostStar: 'OGLE-2005-BLG-390L', distanceLy: 21500, radiusEarth: 2.18, massEarth: 5.5, orbitalPeriodDays: 3285, semiMajorAxisAu: 2.6, eqTempK: 50, insolationFlux: 0.001, starTempK: 3200, starRadiusSolar: 0.22, spectralType: 'M4V', discoveryYear: 2006, discoveryMethod: 'Microlensing', discoveryFacility: 'OGLE' },
+  ];
+
+  const EXO_FILTERS = new Set(['all', 'habitable', 'lava', 'ocean', 'ice', 'gas', 'nearest']);
+
+  function normalizeExoRow(r: RawExoplanetRow): NormalizedExoplanet | null {
+    if (!r.pl_name || !r.hostname) return null;
+    const distPc = Number(r.sy_dist);
+    const radiusEarth = Number(r.pl_rade);
+    const eqTempK = Number(r.pl_eqt);
+    if (!Number.isFinite(distPc) || !Number.isFinite(radiusEarth) || !Number.isFinite(eqTempK)) {
+      return null;
+    }
+    const massRaw = Number(r.pl_bmasse);
+    const estMass = Number.isFinite(massRaw) && massRaw > 0 ? massRaw : Math.pow(radiusEarth, radiusEarth < 1.6 ? 3.2 : 2.1);
+    const starTempRaw = Number(r.st_teff);
+    const starRadRaw = Number(r.st_rad);
+    const orbPerRaw = Number(r.pl_orbper);
+    const smaxRaw = Number(r.pl_orbsmax);
+    const insolRaw = Number(r.pl_insol);
+    return {
+      name: String(r.pl_name).trim(),
+      hostStar: String(r.hostname).trim(),
+      distanceLy: Math.round(distPc * 3.26156 * 100) / 100,
+      radiusEarth: Math.round(radiusEarth * 100) / 100,
+      massEarth: Math.round(estMass * 100) / 100,
+      orbitalPeriodDays: Number.isFinite(orbPerRaw) && orbPerRaw > 0 ? Math.round(orbPerRaw * 1000) / 1000 : 30,
+      semiMajorAxisAu: Number.isFinite(smaxRaw) && smaxRaw > 0 ? Math.round(smaxRaw * 10000) / 10000 : 0.15,
+      eqTempK: Math.round(eqTempK),
+      insolationFlux: Number.isFinite(insolRaw) && insolRaw > 0 ? Math.round(insolRaw * 100) / 100 : Math.max(0.01, Math.round(Math.pow(eqTempK / 255, 4) * 100) / 100),
+      starTempK: Number.isFinite(starTempRaw) && starTempRaw > 1000 ? Math.round(starTempRaw) : 4800,
+      starRadiusSolar: Number.isFinite(starRadRaw) && starRadRaw > 0.05 ? Math.round(starRadRaw * 1000) / 1000 : 0.75,
+      spectralType: typeof r.st_spectype === 'string' && r.st_spectype.trim() ? r.st_spectype.trim() : 'Main Seq',
+      discoveryYear: Number.isFinite(Number(r.disc_year)) ? Number(r.disc_year) : 2020,
+      discoveryMethod: typeof r.discoverymethod === 'string' && r.discoverymethod.trim() ? r.discoverymethod.trim() : 'Transit',
+      discoveryFacility: typeof r.disc_facility === 'string' && r.disc_facility.trim() ? r.disc_facility.trim() : 'NASA Exoplanet Archive',
+    };
+  }
+
+  function filterFallbackExoplanets(filter: string, q: string, limit: number): NormalizedExoplanet[] {
+    const ql = q.toLowerCase();
+    return FALLBACK_EXOPLANETS.filter((p) => {
+      if (ql && !p.name.toLowerCase().includes(ql) && !p.hostStar.toLowerCase().includes(ql)) return false;
+      if (filter === 'habitable') return p.eqTempK >= 180 && p.eqTempK <= 320 && p.radiusEarth <= 2.2;
+      if (filter === 'lava') return p.eqTempK >= 1100 && p.radiusEarth <= 3.0;
+      if (filter === 'ocean') return p.eqTempK >= 220 && p.eqTempK <= 380 && p.radiusEarth >= 1.5 && p.radiusEarth <= 3.5;
+      if (filter === 'ice') return p.eqTempK < 195 && p.radiusEarth <= 3.5;
+      if (filter === 'gas') return p.radiusEarth > 3.5;
+      return true;
+    })
+      .sort((a, b) => (filter === 'nearest' ? a.distanceLy - b.distanceLy : 0))
+      .slice(0, limit);
+  }
+
+  app.get('/api/exoplanets', async (req, res) => {
+    const rawFilter = typeof req.query.filter === 'string' ? req.query.filter.trim().toLowerCase() : 'all';
+    const filter = EXO_FILTERS.has(rawFilter) ? rawFilter : 'all';
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const safeQ = rawQ.replace(/[^a-zA-Z0-9\s.+\-']/g, '').slice(0, 48);
+    const limitNum = Number(req.query.limit);
+    const limit = Number.isFinite(limitNum) ? Math.max(1, Math.min(48, Math.round(limitNum))) : 24;
+
+    const cacheKey = `exoplanets:${filter}:${safeQ.toLowerCase()}:${limit}`;
+    const hit = getCached<{ source: string; planets: NormalizedExoplanet[] }>(cacheKey, false);
+    if (hit) {
+      res.json(hit);
+      return;
+    }
+
+    const whereParts: string[] = [
+      'pl_rade is not null',
+      'pl_eqt is not null',
+      'sy_dist is not null',
+      'sy_dist > 0',
+      'pl_rade > 0.2',
+    ];
+    if (filter === 'habitable') {
+      whereParts.push('pl_eqt between 180 and 320', 'pl_rade <= 2.2');
+    } else if (filter === 'lava') {
+      whereParts.push('pl_eqt >= 1100', 'pl_rade <= 3.0');
+    } else if (filter === 'ocean') {
+      whereParts.push('pl_eqt between 220 and 380', 'pl_rade between 1.5 and 3.5');
+    } else if (filter === 'ice') {
+      whereParts.push('pl_eqt < 195', 'pl_rade <= 3.5');
+    } else if (filter === 'gas') {
+      whereParts.push('pl_rade > 3.5');
+    }
+    if (safeQ.length > 0) {
+      const escaped = safeQ.replace(/'/g, "''").toUpperCase();
+      whereParts.push(`(upper(pl_name) like '%${escaped}%' or upper(hostname) like '%${escaped}%')`);
+    }
+
+    const orderBy =
+      filter === 'nearest'
+        ? 'sy_dist asc'
+        : filter === 'lava'
+          ? 'pl_eqt desc'
+          : filter === 'habitable'
+            ? 'sy_dist asc'
+            : 'disc_year desc, sy_dist asc';
+
+    const adql = `select top ${limit} pl_name,hostname,sy_dist,pl_rade,pl_bmasse,pl_orbper,pl_orbsmax,pl_eqt,pl_insol,st_teff,st_rad,st_spectype,disc_year,discoverymethod,disc_facility from pscomppars where ${whereParts.join(' and ')} order by ${orderBy}`;
+    const tapUrl = `https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=${encodeURIComponent(adql)}&format=json`;
+
+    try {
+      const { ok, data } = await fetchJsonWithTimeout(tapUrl, 9000);
+      if (ok && Array.isArray(data)) {
+        const normalized = data
+          .map((row) => normalizeExoRow(row as RawExoplanetRow))
+          .filter((item): item is NormalizedExoplanet => item !== null);
+
+        // Merge famous curated worlds at top when browsing default 'all' with no search query
+        let finalList = normalized;
+        if (filter === 'all' && safeQ.length === 0) {
+          const seen = new Set<string>();
+          const merged: NormalizedExoplanet[] = [];
+          for (const p of [...FALLBACK_EXOPLANETS.slice(0, 8), ...normalized]) {
+            const k = p.name.toLowerCase();
+            if (!seen.has(k)) {
+              seen.add(k);
+              merged.push(p);
+            }
+          }
+          finalList = merged.slice(0, limit);
+        }
+
+        const payload = { source: 'live', planets: finalList };
+        setCached(cacheKey, payload, 6 * 60 * 60 * 1000);
+        res.json(payload);
+        return;
+      }
+    } catch {
+      // Fall through cleanly to verified curated archive subset
+    }
+
+    const fallback = filterFallbackExoplanets(filter, safeQ, limit);
+    const payload = { source: 'fallback', planets: fallback };
+    setCached(cacheKey, payload, 15 * 60 * 1000);
+    res.json(payload);
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -651,7 +868,341 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  // ── Real-Time Multiplayer Exploration WebSocket Hub ────────────────────────
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws/rooms' });
+
+  const PEER_COLORS = [
+    '#38bdf8',
+    '#f59e0b',
+    '#34d399',
+    '#fb7185',
+    '#a78bfa',
+    '#2dd4bf',
+    '#facc15',
+    '#60a5fa',
+  ];
+
+  interface RoomPeer {
+    id: string;
+    callsign: string;
+    color: string;
+    tier: string;
+    targetLabel: string;
+    exoplanetName: string | null;
+    exoplanetMode: 'orbit' | 'surface' | null;
+    cameraPos: [number, number, number] | null;
+    cameraTarget: [number, number, number] | null;
+    shipActive: boolean;
+    shipHull: string;
+    joinedAt: number;
+  }
+
+  interface RoomWaypoint {
+    id: string;
+    author: string;
+    color: string;
+    title: string;
+    note: string;
+    tier: string;
+    targetId: string | null;
+    exoplanetName: string | null;
+    exoplanetMode: 'orbit' | 'surface' | null;
+    createdAt: number;
+  }
+
+  interface RoomChatMessage {
+    id: string;
+    author: string;
+    color: string;
+    text: string;
+    createdAt: number;
+  }
+
+  interface RoomState {
+    code: string;
+    leaderId: string | null;
+    peers: Map<string, { peer: RoomPeer; ws: WebSocket; alive: boolean }>;
+    waypoints: RoomWaypoint[];
+    messages: RoomChatMessage[];
+    colorCursor: number;
+  }
+
+  const rooms = new Map<string, RoomState>();
+  const MAX_ROOMS = 200;
+  const MAX_PEERS_PER_ROOM = 24;
+  const MAX_WAYPOINTS = 40;
+  const MAX_MESSAGES = 80;
+
+  function sanitizeRoomCode(raw: string | null): string | null {
+    if (!raw) return null;
+    const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (cleaned.length < 4 || cleaned.length > 10) return null;
+    return cleaned;
+  }
+
+  function sanitizeText(raw: unknown, maxLen: number): string {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, maxLen);
+  }
+
+  function sanitizeVec3(raw: unknown): [number, number, number] | null {
+    if (!Array.isArray(raw) || raw.length !== 3) return null;
+    const a = Number(raw[0]);
+    const b = Number(raw[1]);
+    const c = Number(raw[2]);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c)) return null;
+    return [
+      Math.round(a * 1000) / 1000,
+      Math.round(b * 1000) / 1000,
+      Math.round(c * 1000) / 1000,
+    ];
+  }
+
+  function broadcastRoom(room: RoomState, event: unknown, excludePeerId?: string): void {
+    const serialized = JSON.stringify(event);
+    for (const [id, entry] of room.peers.entries()) {
+      if (excludePeerId && id === excludePeerId) continue;
+      if (entry.ws.readyState === WebSocket.OPEN) {
+        entry.ws.send(serialized);
+      }
+    }
+  }
+
+  wss.on('connection', (ws, req) => {
+    const parsedUrl = new URL(req.url || '/ws/rooms', `http://${req.headers.host || 'localhost'}`);
+    const code = sanitizeRoomCode(parsedUrl.searchParams.get('room'));
+    if (!code) {
+      ws.close(1008, 'Invalid room code');
+      return;
+    }
+
+    let room = rooms.get(code);
+    if (!room) {
+      if (rooms.size >= MAX_ROOMS) {
+        ws.close(1013, 'Server room capacity reached');
+        return;
+      }
+      room = {
+        code,
+        leaderId: null,
+        peers: new Map(),
+        waypoints: [],
+        messages: [],
+        colorCursor: 0,
+      };
+      rooms.set(code, room);
+    }
+
+    if (room.peers.size >= MAX_PEERS_PER_ROOM) {
+      ws.close(1013, 'Room is full');
+      return;
+    }
+
+    const peerId = crypto.randomBytes(6).toString('hex');
+    const requestedName = sanitizeText(parsedUrl.searchParams.get('name'), 24);
+    const callsign = requestedName || `Explorer ${room.peers.size + 1}`;
+    const color = PEER_COLORS[room.colorCursor % PEER_COLORS.length];
+    room.colorCursor += 1;
+
+    const peer: RoomPeer = {
+      id: peerId,
+      callsign,
+      color,
+      tier: 'solar',
+      targetLabel: 'Solar System',
+      exoplanetName: null,
+      exoplanetMode: null,
+      cameraPos: null,
+      cameraTarget: null,
+      shipActive: false,
+      shipHull: 'interceptor',
+      joinedAt: Date.now(),
+    };
+
+    const entry = { peer, ws, alive: true };
+    room.peers.set(peerId, entry);
+
+    ws.on('pong', () => {
+      entry.alive = true;
+    });
+
+    // Send authoritative initial room snapshot
+    ws.send(
+      JSON.stringify({
+        type: 'room:init',
+        roomCode: room.code,
+        selfId: peerId,
+        leaderId: room.leaderId,
+        peers: Array.from(room.peers.values()).map((e) => e.peer),
+        waypoints: room.waypoints,
+        messages: room.messages,
+      })
+    );
+
+    broadcastRoom(room, { type: 'peer:joined', peer }, peerId);
+
+    ws.on('message', (rawBuf) => {
+      if (!room) return;
+      const text = typeof rawBuf === 'string' ? rawBuf : rawBuf.toString('utf8');
+      if (text.length > 4096) return;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const type = msg.type;
+      if (type === 'peer:pose') {
+        const tier = sanitizeText(msg.tier, 24) || peer.tier;
+        const targetLabel = sanitizeText(msg.targetLabel, 48) || peer.targetLabel;
+        const exoplanetName = msg.exoplanetName === null ? null : sanitizeText(msg.exoplanetName, 64) || null;
+        const exoplanetMode =
+          msg.exoplanetMode === 'orbit' || msg.exoplanetMode === 'surface' ? msg.exoplanetMode : null;
+        const cameraPos = sanitizeVec3(msg.cameraPos);
+        const cameraTarget = sanitizeVec3(msg.cameraTarget);
+        const shipActive = typeof msg.shipActive === 'boolean' ? msg.shipActive : peer.shipActive;
+        const shipHull = sanitizeText(msg.shipHull, 24) || peer.shipHull;
+
+        peer.tier = tier;
+        peer.targetLabel = targetLabel;
+        peer.exoplanetName = exoplanetName;
+        peer.exoplanetMode = exoplanetMode;
+        peer.shipActive = shipActive;
+        peer.shipHull = shipHull;
+        if (cameraPos) peer.cameraPos = cameraPos;
+        if (cameraTarget) peer.cameraTarget = cameraTarget;
+
+        broadcastRoom(
+          room,
+          {
+            type: 'peer:updated',
+            peerId,
+            patch: {
+              tier: peer.tier,
+              targetLabel: peer.targetLabel,
+              exoplanetName: peer.exoplanetName,
+              exoplanetMode: peer.exoplanetMode,
+              cameraPos: peer.cameraPos,
+              cameraTarget: peer.cameraTarget,
+              shipActive: peer.shipActive,
+              shipHull: peer.shipHull,
+            },
+          },
+          peerId
+        );
+      } else if (type === 'peer:rename') {
+        const nextName = sanitizeText(msg.callsign, 24);
+        if (!nextName) return;
+        peer.callsign = nextName;
+        broadcastRoom(room, {
+          type: 'peer:updated',
+          peerId,
+          patch: { callsign: nextName },
+        });
+      } else if (type === 'tour:claim') {
+        const active = Boolean(msg.active);
+        if (active) {
+          room.leaderId = peerId;
+        } else if (room.leaderId === peerId) {
+          room.leaderId = null;
+        }
+        broadcastRoom(room, { type: 'tour:leader', leaderId: room.leaderId });
+      } else if (type === 'waypoint:add') {
+        const id = sanitizeText(msg.id, 48) || crypto.randomBytes(6).toString('hex');
+        if (room.waypoints.some((w) => w.id === id)) return; // Idempotent guard
+        const title = sanitizeText(msg.title, 64);
+        if (!title) return;
+        const note = sanitizeText(msg.note, 180);
+        const tier = sanitizeText(msg.tier, 24) || peer.tier;
+        const targetId = msg.targetId === null ? null : sanitizeText(msg.targetId, 48) || null;
+        const exoplanetName = msg.exoplanetName === null ? null : sanitizeText(msg.exoplanetName, 64) || null;
+        const exoplanetMode =
+          msg.exoplanetMode === 'orbit' || msg.exoplanetMode === 'surface' ? msg.exoplanetMode : null;
+        const wp: RoomWaypoint = {
+          id,
+          author: peer.callsign,
+          color: peer.color,
+          title,
+          note,
+          tier,
+          targetId,
+          exoplanetName,
+          exoplanetMode,
+          createdAt: Date.now(),
+        };
+        room.waypoints.unshift(wp);
+        if (room.waypoints.length > MAX_WAYPOINTS) {
+          room.waypoints.length = MAX_WAYPOINTS;
+        }
+        broadcastRoom(room, { type: 'waypoint:added', waypoint: wp });
+      } else if (type === 'waypoint:remove') {
+        const id = sanitizeText(msg.id, 48);
+        const idx = room.waypoints.findIndex((w) => w.id === id);
+        if (idx < 0) return; // Idempotent no-op
+        room.waypoints.splice(idx, 1);
+        broadcastRoom(room, { type: 'waypoint:removed', id });
+      } else if (type === 'chat:send') {
+        const id = sanitizeText(msg.id, 48) || crypto.randomBytes(6).toString('hex');
+        if (room.messages.some((m) => m.id === id)) return; // Idempotent guard
+        const body = sanitizeText(msg.text, 280);
+        if (!body) return;
+        const chatMsg: RoomChatMessage = {
+          id,
+          author: peer.callsign,
+          color: peer.color,
+          text: body,
+          createdAt: Date.now(),
+        };
+        room.messages.push(chatMsg);
+        if (room.messages.length > MAX_MESSAGES) {
+          room.messages.shift();
+        }
+        broadcastRoom(room, { type: 'chat:message', message: chatMsg });
+      }
+    });
+
+    ws.on('close', () => {
+      if (!room) return;
+      room.peers.delete(peerId);
+      if (room.leaderId === peerId) {
+        room.leaderId = null;
+      }
+      if (room.peers.size === 0) {
+        rooms.delete(code);
+      } else {
+        broadcastRoom(room, {
+          type: 'peer:left',
+          peerId,
+          leaderId: room.leaderId,
+        });
+      }
+    });
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const [code, room] of rooms.entries()) {
+      for (const [id, entry] of room.peers.entries()) {
+        if (!entry.alive) {
+          entry.ws.terminate();
+          room.peers.delete(id);
+          continue;
+        }
+        entry.alive = false;
+        if (entry.ws.readyState === WebSocket.OPEN) {
+          entry.ws.ping();
+        }
+      }
+      if (room.peers.size === 0) {
+        rooms.delete(code);
+      }
+    }
+  }, 30_000);
+
+  wss.on('close', () => clearInterval(heartbeat));
+
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`Helios server listening on http://0.0.0.0:${PORT}`);
   });
 }

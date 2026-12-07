@@ -1699,22 +1699,26 @@ export function buildExoticAssemblies(): ExoticSystemAssemblies {
       );
 
       if (isHeroActive || heroRoot.visible) {
+        const showComp = spec.hasConfirmedCompanion;
+        companionGroup.visible = showComp;
         companionGroup.position.set(
           compVisualState.localX,
           compVisualState.localY,
           compVisualState.localZ
         );
-        companionOrbitLine.visible = orbitsVis;
-        companionOrbitMaterial.opacity = THREE.MathUtils.damp(
-          companionOrbitMaterial.opacity,
-          isSelected || isHighlighted ? 0.85 : 0.55,
-          10,
-          rawDt
-        );
+        companionOrbitLine.visible = showComp && orbitsVis;
+        companionOrbitMaterial.opacity = showComp
+          ? THREE.MathUtils.damp(
+              companionOrbitMaterial.opacity,
+              isSelected || isHighlighted ? 0.85 : 0.55,
+              10,
+              rawDt
+            )
+          : 0;
 
-        companionVelocityArrow.visible = vectorsVis;
-        companionGravityArrow.visible = vectorsVis;
-        if (vectorsVis) {
+        companionVelocityArrow.visible = showComp && vectorsVis;
+        companionGravityArrow.visible = showComp && vectorsVis;
+        if (showComp && vectorsVis) {
           _compAhead.set(compVisualAhead.localX, compVisualAhead.localY, compVisualAhead.localZ);
           _compVel.subVectors(_compAhead, companionGroup.position);
           if (_compVel.lengthSq() > 1e-8) {

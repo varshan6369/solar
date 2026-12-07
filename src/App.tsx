@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CelestialBodyId, isCometId, isExoticBodyId, isPlanetOrSun, SpacecraftId } from './astronomy/planetsData';
 import { dateToJulianDate } from './astronomy/ephemeris';
 import { computeSolarGalacticPosition } from './astronomy/galactic';
@@ -23,23 +23,85 @@ import { stellarAudio } from './three/stellarAudio';
 import { SpacetimeMatrixMode } from './three/spacetimeMatrix';
 import { HeaderBar } from './components/HeaderBar';
 import { ControlDock } from './components/ControlDock';
-import { PlanetInspector } from './components/PlanetInspector';
-import { SpacetimeMatrixPanel } from './components/SpacetimeMatrixPanel';
 import { ViewportHandles } from './components/ViewportHandles';
-import { CreditsModal } from './components/CreditsModal';
-import { CatalogDrawer } from './components/CatalogDrawer';
-import { ObjectInspector } from './components/ObjectInspector';
-import { NeighborhoodDock } from './components/NeighborhoodDock';
 import { CosmicScaleBar, CosmicTourState } from './components/CosmicScaleBar';
-import { ExtragalacticInspector } from './components/ExtragalacticInspector';
-import { CosmicWebDock } from './components/CosmicWebDock';
-import { LiveFeedsDrawer } from './components/LiveFeedsDrawer';
+import {
+  DEFAULT_SPACESHIP_STATE,
+  SpaceshipControlState,
+  SpaceshipTelemetry,
+  UNIVERSE_TIERS,
+} from './three/playerSpaceship';
+import type { SurfaceCameraMode } from './three/ExoplanetViewport';
+import { ExoplanetRecord, fetchExoplanets } from './astronomy/exoplanets';
+import {
+  explorationRoomClient,
+  RoomPeer,
+  RoomSnapshot,
+  RoomWaypoint,
+} from './realtime/roomClient';
 import { CosmicCheckpoint, ExtragalacticTier } from './astronomy/extragalacticCatalog';
 import {
   CosmicWebSettings,
   DEFAULT_COSMIC_WEB_SETTINGS,
 } from './astronomy/cosmicWebConfig';
 import { CosmicScaleSeekRequest } from './three/SolarSystemCanvas';
+
+// On-demand code-split chunks: never fetched until the user enters or opens them
+const ExoplanetViewport = lazy(() => import('./three/ExoplanetViewport'));
+const ExoplanetHud = lazy(() =>
+  import('./components/ExoplanetHud').then((m) => ({ default: m.ExoplanetHud }))
+);
+const ExoplanetDrawer = lazy(() =>
+  import('./components/ExoplanetDrawer').then((m) => ({ default: m.ExoplanetDrawer }))
+);
+const TogetherDrawer = lazy(() =>
+  import('./components/TogetherDrawer').then((m) => ({ default: m.TogetherDrawer }))
+);
+const LiveFeedsDrawer = lazy(() =>
+  import('./components/LiveFeedsDrawer').then((m) => ({ default: m.LiveFeedsDrawer }))
+);
+const CreditsModal = lazy(() =>
+  import('./components/CreditsModal').then((m) => ({ default: m.CreditsModal }))
+);
+const PlanetInspector = lazy(() =>
+  import('./components/PlanetInspector').then((m) => ({ default: m.PlanetInspector }))
+);
+const SpacetimeMatrixPanel = lazy(() =>
+  import('./components/SpacetimeMatrixPanel').then((m) => ({ default: m.SpacetimeMatrixPanel }))
+);
+const CatalogDrawer = lazy(() =>
+  import('./components/CatalogDrawer').then((m) => ({ default: m.CatalogDrawer }))
+);
+const ObjectInspector = lazy(() =>
+  import('./components/ObjectInspector').then((m) => ({ default: m.ObjectInspector }))
+);
+const NeighborhoodDock = lazy(() =>
+  import('./components/NeighborhoodDock').then((m) => ({ default: m.NeighborhoodDock }))
+);
+const ExtragalacticInspector = lazy(() =>
+  import('./components/ExtragalacticInspector').then((m) => ({ default: m.ExtragalacticInspector }))
+);
+const CosmicWebDock = lazy(() =>
+  import('./components/CosmicWebDock').then((m) => ({ default: m.CosmicWebDock }))
+);
+const SpaceshipHud = lazy(() =>
+  import('./components/SpaceshipHud').then((m) => ({ default: m.SpaceshipHud }))
+);
+
+const VALID_VIEW_MODES = new Set<string>([
+  'solar',
+  'neighborhood',
+  'milkyway',
+  'localgroup',
+  'virgo',
+  'supercluster',
+  'cosmicweb',
+  'universe',
+  'pulsar',
+  'neutron-star',
+  'stephenson-218',
+  'ton618',
+]);
 
 const THEME_CYCLE: GraphicsTheme[] = ['vibrant', 'natural', 'spectral'];
 
@@ -68,7 +130,15 @@ function isDeepSpaceStage(mode: ViewMode): mode is DeepSpaceStage {
 }
 
 export default function App() {
-  const [viewMode, setViewMode] = useState<ViewMode>('solar');
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    try {
+      const qView = new URLSearchParams(window.location.search).get('view')?.trim().toLowerCase();
+      if (qView && VALID_VIEW_MODES.has(qView)) return qView as ViewMode;
+    } catch {
+      // Ignore URL parse issues
+    }
+    return 'solar';
+  });
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [helicalMode, setHelicalMode] = useState<boolean>(false);
   const [graphicsTheme, setGraphicsTheme] = useState<GraphicsTheme>('vibrant');
@@ -115,7 +185,32 @@ export default function App() {
   const [trueScalePlanets, setTrueScalePlanets] = useState<boolean>(false);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [showCredits, setShowCredits] = useState<boolean>(false);
-  const [showLiveFeeds, setShowLiveFeeds] = useState<boolean>(false);
+  const [activeDrawer, setActiveDrawer] = useState<'none' | 'livefeeds' | 'exoplanets' | 'together'>('none');
+  const [activeExoplanet, setActiveExoplanet] = useState<ExoplanetRecord | null>(null);
+  const [exoplanetMode, setExoplanetMode] = useState<'orbit' | 'surface'>('orbit');
+  const [starElevationDeg, setStarElevationDeg] = useState<number>(18);
+  const [surfaceCameraMode, setSurfaceCameraMode] = useState<SurfaceCameraMode>('orbit');
+  const [exoAnimPlaying, setExoAnimPlaying] = useState<boolean>(true);
+  const [spaceship, setSpaceship] = useState<SpaceshipControlState>(DEFAULT_SPACESHIP_STATE);
+  const [shipTelemetry, setShipTelemetry] = useState<SpaceshipTelemetry>({
+    speedLabel: '0 km/s',
+    warpFactor: 0,
+    rollDeg: 0,
+    pitchDeg: 0,
+    headingDeg: 0,
+    tierIndex: 1,
+    tierName: 'Solar System',
+    boosting: false,
+    warpActive: false,
+    speedNorm: 0,
+  });
+  const [roomSnap, setRoomSnap] = useState<RoomSnapshot>(() => explorationRoomClient.getSnapshot());
+  const [followLeader, setFollowLeader] = useState<boolean>(true);
+  const isRemoteSyncRef = useRef<boolean>(false);
+  const exoCacheRef = useRef<Map<string, ExoplanetRecord>>(new Map());
+  const showLiveFeeds = activeDrawer === 'livefeeds';
+  const showExoplanets = activeDrawer === 'exoplanets';
+  const showTogether = activeDrawer === 'together';
 
   const [overviewNonce, setOverviewNonce] = useState<number>(0);
   const [flyToNonce, setFlyToNonce] = useState<number>(0);
@@ -229,6 +324,7 @@ export default function App() {
   }, [viewMode]);
 
   const handleChangeViewMode = useCallback((nextMode: ViewMode) => {
+    setActiveExoplanet(null);
     setAutoTourActive(false);
     setCosmicTour((t) => (t.playing ? { ...t, playing: false } : t));
     setViewMode(nextMode);
@@ -249,6 +345,239 @@ export default function App() {
     }
   }, []);
 
+  const openExoplanetByName = useCallback(async (name: string, mode: 'orbit' | 'surface') => {
+    const key = name.toLowerCase();
+    const cached = exoCacheRef.current.get(key);
+    if (cached) {
+      setActiveExoplanet(cached);
+      setExoplanetMode(mode);
+      return;
+    }
+    try {
+      const res = await fetchExoplanets('all', name, 6);
+      const match =
+        res.planets.find((p) => p.name.toLowerCase() === key) ?? res.planets[0] ?? null;
+      if (match) {
+        exoCacheRef.current.set(match.name.toLowerCase(), match);
+        setActiveExoplanet(match);
+        setExoplanetMode(mode);
+      }
+    } catch {
+      // Ignore lookup failures
+    }
+  }, []);
+
+  const handleVisitExoplanet = useCallback((planet: ExoplanetRecord, mode: 'orbit' | 'surface') => {
+    exoCacheRef.current.set(planet.name.toLowerCase(), planet);
+    setActiveExoplanet(planet);
+    setExoplanetMode(mode);
+    setActiveDrawer('none');
+  }, []);
+
+  // Subscribe to real-time WebSocket exploration room client & auto-join ?room=CODE
+  useEffect(() => {
+    const unsub = explorationRoomClient.subscribe(setRoomSnap);
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlRoom = params.get('room');
+      if (urlRoom && urlRoom.trim().length >= 4) {
+        const savedName = window.localStorage.getItem('helios_callsign') || '';
+        explorationRoomClient.join(urlRoom, savedName);
+      }
+    } catch {
+      // Ignore URL parsing issues
+    }
+    return () => {
+      unsub();
+      explorationRoomClient.leave(true);
+    };
+  }, []);
+
+  const currentLocationLabel = useMemo(() => {
+    if (activeExoplanet) {
+      return `${activeExoplanet.name} · ${exoplanetMode === 'surface' ? 'Surface' : 'Orbit'}`;
+    }
+    if (viewMode === 'neighborhood' && selectedStellarId) {
+      return STELLAR_CATALOG_BY_ID[selectedStellarId]?.name ?? 'Nearby Stars';
+    }
+    if (selectedId) {
+      return `${STAGE_LABELS[viewMode]?.short ?? viewMode} · ${selectedId}`;
+    }
+    return STAGE_LABELS[viewMode]?.short ?? viewMode;
+  }, [activeExoplanet, exoplanetMode, viewMode, selectedStellarId, selectedId]);
+
+  // Push discrete tier/exoplanet/spaceship hull transitions to room immediately
+  useEffect(() => {
+    if (roomSnap.status !== 'connected' || isRemoteSyncRef.current) return;
+    explorationRoomClient.sendPose(
+      {
+        tier: viewMode,
+        targetLabel: currentLocationLabel,
+        exoplanetName: activeExoplanet?.name ?? null,
+        exoplanetMode: activeExoplanet ? exoplanetMode : null,
+        cameraPos: null,
+        cameraTarget: null,
+        shipActive: spaceship.active,
+        shipHull: spaceship.hull,
+      },
+      true
+    );
+  }, [roomSnap.status, viewMode, currentLocationLabel, activeExoplanet, exoplanetMode, spaceship.active, spaceship.hull]);
+
+  // Follow active tour leader across tiers & exoplanet landings
+  const activeLeaderPeer = useMemo(() => {
+    if (!roomSnap.leaderId || roomSnap.leaderId === roomSnap.selfId) return null;
+    return roomSnap.peers.find((p) => p.id === roomSnap.leaderId) ?? null;
+  }, [roomSnap.leaderId, roomSnap.selfId, roomSnap.peers]);
+
+  const shouldFollowLeader = Boolean(followLeader && activeLeaderPeer);
+
+  useEffect(() => {
+    if (!shouldFollowLeader || !activeLeaderPeer) return;
+    isRemoteSyncRef.current = true;
+    if (activeLeaderPeer.exoplanetName) {
+      const targetMode = activeLeaderPeer.exoplanetMode === 'surface' ? 'surface' : 'orbit';
+      if (
+        !activeExoplanet ||
+        activeExoplanet.name.toLowerCase() !== activeLeaderPeer.exoplanetName.toLowerCase()
+      ) {
+        void openExoplanetByName(activeLeaderPeer.exoplanetName, targetMode);
+      } else if (exoplanetMode !== targetMode) {
+        setExoplanetMode(targetMode);
+      }
+    } else {
+      if (activeExoplanet) setActiveExoplanet(null);
+      if (VALID_VIEW_MODES.has(activeLeaderPeer.tier) && activeLeaderPeer.tier !== viewMode) {
+        setViewMode(activeLeaderPeer.tier as ViewMode);
+      }
+    }
+    const t = window.setTimeout(() => {
+      isRemoteSyncRef.current = false;
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [
+    shouldFollowLeader,
+    activeLeaderPeer?.tier,
+    activeLeaderPeer?.exoplanetName,
+    activeLeaderPeer?.exoplanetMode,
+    activeExoplanet,
+    exoplanetMode,
+    viewMode,
+    openExoplanetByName,
+  ]);
+
+  const remoteLeaderCameraPose = useMemo(() => {
+    if (!shouldFollowLeader || !activeLeaderPeer?.cameraPos || !activeLeaderPeer?.cameraTarget) {
+      return null;
+    }
+    if (activeExoplanet) {
+      if (
+        activeLeaderPeer.exoplanetName?.toLowerCase() !== activeExoplanet.name.toLowerCase() ||
+        activeLeaderPeer.exoplanetMode !== exoplanetMode
+      ) {
+        return null;
+      }
+    } else if (activeLeaderPeer.exoplanetName || activeLeaderPeer.tier !== viewMode) {
+      return null;
+    }
+    return {
+      pos: activeLeaderPeer.cameraPos,
+      target: activeLeaderPeer.cameraTarget,
+    };
+  }, [shouldFollowLeader, activeLeaderPeer, activeExoplanet, exoplanetMode, viewMode]);
+
+  const handleBroadcastCameraPose = useCallback(
+    (pos: [number, number, number], target: [number, number, number]) => {
+      if (roomSnap.status !== 'connected' || shouldFollowLeader || isRemoteSyncRef.current) return;
+      explorationRoomClient.sendPose({
+        tier: viewMode,
+        targetLabel: currentLocationLabel,
+        exoplanetName: activeExoplanet?.name ?? null,
+        exoplanetMode: activeExoplanet ? exoplanetMode : null,
+        cameraPos: pos,
+        cameraTarget: target,
+        shipActive: spaceship.active,
+        shipHull: spaceship.hull,
+      });
+    },
+    [roomSnap.status, shouldFollowLeader, viewMode, currentLocationLabel, activeExoplanet, exoplanetMode, spaceship.active, spaceship.hull]
+  );
+
+  const handleJoinRoom = useCallback((code: string, callsign: string) => {
+    const clean = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    explorationRoomClient.join(clean, callsign);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', clean);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history failures
+    }
+  }, []);
+
+  const handleLeaveRoom = useCallback(() => {
+    explorationRoomClient.leave();
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('room');
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history failures
+    }
+  }, []);
+
+  const handleJumpToPeer = useCallback(
+    (peer: RoomPeer) => {
+      setFollowLeader(false);
+      if (peer.exoplanetName) {
+        void openExoplanetByName(
+          peer.exoplanetName,
+          peer.exoplanetMode === 'surface' ? 'surface' : 'orbit'
+        );
+        return;
+      }
+      setActiveExoplanet(null);
+      if (VALID_VIEW_MODES.has(peer.tier)) {
+        handleChangeViewMode(peer.tier as ViewMode);
+      }
+    },
+    [handleChangeViewMode, openExoplanetByName]
+  );
+
+  const handlePinWaypoint = useCallback(
+    (title: string, note: string) => {
+      explorationRoomClient.addWaypoint({
+        title,
+        note,
+        tier: viewMode,
+        targetId: selectedId ?? selectedStellarId ?? selectedExtragalacticId ?? null,
+        exoplanetName: activeExoplanet?.name ?? null,
+        exoplanetMode: activeExoplanet ? exoplanetMode : null,
+      });
+    },
+    [viewMode, selectedId, selectedStellarId, selectedExtragalacticId, activeExoplanet, exoplanetMode]
+  );
+
+  const handleJumpToWaypoint = useCallback(
+    (wp: RoomWaypoint) => {
+      setFollowLeader(false);
+      if (wp.exoplanetName) {
+        void openExoplanetByName(
+          wp.exoplanetName,
+          wp.exoplanetMode === 'surface' ? 'surface' : 'orbit'
+        );
+        return;
+      }
+      setActiveExoplanet(null);
+      if (VALID_VIEW_MODES.has(wp.tier)) {
+        handleChangeViewMode(wp.tier as ViewMode);
+      }
+    },
+    [handleChangeViewMode, openExoplanetByName]
+  );
+
+  const handleBreakFollow = useCallback(() => setFollowLeader(false), []);
+
   const handleCosmicTierHandoff = useCallback(
     (
       toStage: 'solar' | 'neighborhood' | 'milkyway' | ExtragalacticTier,
@@ -261,6 +590,14 @@ export default function App() {
       setSelectedLocalBodyId(null);
       setSelectedExtragalacticId(null);
       setSnapshot((prev) => ({ ...prev, cameraDistanceUnits: targetDistUnits }));
+      if (toStage === 'milkyway' && targetDistUnits < 90) {
+        setBoundaryCue('ORION–CYGNUS SPUR EXIT · 26,670 LY (8.18 KPC) FROM SGR A*');
+      } else if (toStage === 'neighborhood') {
+        setBoundaryCue('ORION SPUR GATE · ENTERING STELLAR NEIGHBORHOOD');
+      }
+      setSpaceship((s) =>
+        s.active ? { ...s, warpBurstNonce: s.warpBurstNonce + 1 } : s
+      );
       setViewMode(toStage);
     },
     []
@@ -536,9 +873,42 @@ export default function App() {
     setEpochJumpRequest((prev) => ({ jd, nonce: (prev?.nonce ?? 0) + 1 }));
   }, []);
 
-  const handleToggleCameraMode = useCallback(
-    () => setCameraMode((m) => (m === 'orbit' ? 'free' : 'orbit')),
-    []
+  const handleToggleCameraMode = useCallback(() => {
+    setSpaceship((s) => (s.active ? { ...s, active: false, cruise: false, boosting: false } : s));
+    setCameraMode((m) => (m === 'orbit' ? 'free' : 'orbit'));
+  }, []);
+
+  const handleToggleSpaceship = useCallback(() => {
+    stellarAudio.unlock();
+    setActiveExoplanet(null);
+    setCosmicTour((t) => (t.playing ? { ...t, playing: false } : t));
+    setAutoTourActive(false);
+    setSpaceship((prev) => {
+      const nextActive = !prev.active;
+      setCameraMode(nextActive ? 'free' : 'orbit');
+      if (nextActive) {
+        setSelectedId(null);
+        setSelectedStellarId(null);
+        setSelectedLocalBodyId(null);
+        setSelectedExtragalacticId(null);
+        return { ...prev, active: true, boosting: false, warpBurstNonce: prev.warpBurstNonce + 1 };
+      }
+      return { ...prev, active: false, cruise: false, boosting: false };
+    });
+  }, []);
+
+  const handleShipWarpToTier = useCallback(
+    (tier: ViewMode) => {
+      stellarAudio.unlock();
+      handleChangeViewMode(tier);
+      setCameraMode('free');
+      setSpaceship((prev) => ({
+        ...prev,
+        active: true,
+        warpBurstNonce: prev.warpBurstNonce + 1,
+      }));
+    },
+    [handleChangeViewMode]
   );
   const handleToggleHelical = useCallback(() => setHelicalMode((h) => !h), []);
   const handleToggleOrbits = useCallback(() => setShowOrbits((v) => !v), []);
@@ -578,10 +948,16 @@ export default function App() {
         return;
       }
       if (e.code === 'Space') {
+        if (spaceship.active) {
+          e.preventDefault();
+          return;
+        }
         e.preventDefault();
         setIsPlaying((p) => !p);
       } else if (e.key === 'f' || e.key === 'F') {
-        setCameraMode((m) => (m === 'orbit' ? 'free' : 'orbit'));
+        handleToggleCameraMode();
+      } else if (e.key === 'p' || e.key === 'P') {
+        handleToggleSpaceship();
       } else if (e.key === 'm' || e.key === 'M') {
         handleChangeViewMode(viewMode === 'solar' ? 'milkyway' : 'solar');
       } else if (e.key === 'n' || e.key === 'N') {
@@ -594,15 +970,45 @@ export default function App() {
         setShowVectors((v) => !v);
       } else if (e.key === 'c' || e.key === 'C') {
         setShowConstellations((v) => !v);
+      } else if (spaceship.active && e.key >= '1' && e.key <= '8') {
+        const idx = Number(e.key) - 1;
+        const targetTier = UNIVERSE_TIERS[idx];
+        if (targetTier) {
+          e.preventDefault();
+          handleShipWarpToTier(targetTier.id);
+        }
       } else if (e.key === 'h' || e.key === 'H') {
         setDockCollapsed((c) => !c);
       } else if (e.key === 'Escape') {
+        if (spaceship.active) {
+          setSpaceship((s) => ({ ...s, active: false, cruise: false, boosting: false }));
+          setCameraMode('orbit');
+          return;
+        }
+        if (activeExoplanet) {
+          if (exoplanetMode === 'surface') {
+            setExoplanetMode('orbit');
+          } else {
+            setActiveExoplanet(null);
+          }
+          return;
+        }
         handleReturnOverview();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleChangeViewMode, handleReturnOverview, viewMode]);
+  }, [
+    activeExoplanet,
+    exoplanetMode,
+    handleChangeViewMode,
+    handleReturnOverview,
+    handleShipWarpToTier,
+    handleToggleCameraMode,
+    handleToggleSpaceship,
+    spaceship.active,
+    viewMode,
+  ]);
 
   useEffect(() => {
     document.body.dataset.playing = String(isPlaying);
@@ -702,9 +1108,66 @@ export default function App() {
         onSimulationTick={handleSimulationTick}
         onFlySpeedChange={setFlySpeed}
         onWarpProgress={setWarpStatus}
+        roomPeers={roomSnap.status === 'connected' ? roomSnap.peers : undefined}
+        selfPeerId={roomSnap.status === 'connected' ? roomSnap.selfId : null}
+        remoteCameraPose={!activeExoplanet ? remoteLeaderCameraPose : null}
+        followLeader={!activeExoplanet && shouldFollowLeader}
+        onUserBreakFollow={handleBreakFollow}
+        onCameraPose={!activeExoplanet ? handleBroadcastCameraPose : undefined}
+        spaceship={activeExoplanet ? DEFAULT_SPACESHIP_STATE : spaceship}
+        onSpaceshipTelemetry={setShipTelemetry}
+        paused={activeExoplanet !== null}
       />
 
-      <HeaderBar
+      {activeExoplanet && (
+        <div className="fixed inset-0 z-[15] bg-[#04060c]">
+          <Suspense
+            fallback={
+              <div className="w-full h-full flex items-center justify-center bg-[#04060c] text-xs font-mono text-slate-400">
+                Generating {activeExoplanet.name}…
+              </div>
+            }
+          >
+            <ExoplanetViewport
+              planet={activeExoplanet}
+              mode={exoplanetMode}
+              starElevationDeg={starElevationDeg}
+              surfaceCameraMode={surfaceCameraMode}
+              animationsPlaying={exoAnimPlaying}
+              remoteCameraPose={remoteLeaderCameraPose}
+              followLeader={shouldFollowLeader}
+              onUserBreakFollow={handleBreakFollow}
+              onCameraPose={handleBroadcastCameraPose}
+            />
+            <ExoplanetHud
+              planet={activeExoplanet}
+              mode={exoplanetMode}
+              starElevationDeg={starElevationDeg}
+              surfaceCameraMode={surfaceCameraMode}
+              animationsPlaying={exoAnimPlaying}
+              inRoom={roomSnap.status === 'connected'}
+              onChangeMode={(next) => {
+                setSurfaceCameraMode('orbit');
+                setExoplanetMode(next);
+              }}
+              onChangeStarElevation={setStarElevationDeg}
+              onChangeSurfaceCameraMode={setSurfaceCameraMode}
+              onToggleAnimations={() => setExoAnimPlaying((v) => !v)}
+              onReturnUniverse={() => setActiveExoplanet(null)}
+              onPinWaypoint={() => {
+                handlePinWaypoint(
+                  `${activeExoplanet.name} (${exoplanetMode === 'surface' ? 'Surface' : 'Orbit'})`,
+                  `${activeExoplanet.eqTempK} K · ${activeExoplanet.distanceLy} ly`
+                );
+                setActiveDrawer('together');
+              }}
+            />
+          </Suspense>
+        </div>
+      )}
+
+      {!spaceship.active && (
+        <HeaderBar
         utcDate={snapshot.utcDate}
         isLiveMode={isLiveMode}
         viewMode={viewMode}
@@ -719,15 +1182,19 @@ export default function App() {
         showVectors={showVectors}
         showConstellations={showConstellations}
         hasSelection={
-          isNeighborhood
-            ? selectedStellarId !== null
-            : isExtragalactic
-              ? selectedExtragalacticId !== null
-              : selectedId !== null
+          activeExoplanet !== null
+            ? false
+            : isNeighborhood
+              ? selectedStellarId !== null
+              : isExtragalactic
+                ? selectedExtragalacticId !== null
+                : selectedId !== null
         }
         audioMuted={audioMuted}
         onChangeViewMode={handleChangeViewMode}
         onToggleCameraMode={handleToggleCameraMode}
+        spaceshipActive={spaceship.active && !activeExoplanet}
+        onToggleSpaceship={handleToggleSpaceship}
         onToggleHelical={handleToggleHelical}
         onCycleTheme={handleCycleTheme}
         onToggleOrbits={handleToggleOrbits}
@@ -738,14 +1205,32 @@ export default function App() {
         onToggleVectors={handleToggleVectors}
         onToggleConstellations={handleToggleConstellations}
         onToggleAudioMute={handleToggleAudioMute}
-        onReturnOverview={handleReturnOverview}
+        onReturnOverview={() => {
+          if (activeExoplanet) setActiveExoplanet(null);
+          handleReturnOverview();
+        }}
         liveFeedsOpen={showLiveFeeds}
-        onToggleLiveFeeds={() => setShowLiveFeeds((v) => !v)}
+        onToggleLiveFeeds={() =>
+          setActiveDrawer((d) => (d === 'livefeeds' ? 'none' : 'livefeeds'))
+        }
+        exoplanetsOpen={showExoplanets}
+        exoplanetActive={activeExoplanet !== null}
+        onToggleExoplanets={() =>
+          setActiveDrawer((d) => (d === 'exoplanets' ? 'none' : 'exoplanets'))
+        }
+        togetherOpen={showTogether}
+        roomPeerCount={roomSnap.status === 'connected' ? roomSnap.peers.length : 0}
+        onToggleTogether={() =>
+          setActiveDrawer((d) => (d === 'together' ? 'none' : 'together'))
+        }
         onSyncLive={handleSyncLive}
         onOpenCredits={handleOpenCredits}
       />
+      )}
 
-      {!isNeighborhood && !isExtragalactic && (
+      {!activeExoplanet && (
+        <>
+      {!isNeighborhood && !isExtragalactic && !spaceship.active && (
         <ViewportHandles
           viewMode={viewMode}
           cameraMode={cameraMode}
@@ -760,15 +1245,17 @@ export default function App() {
         />
       )}
 
-      {!isNeighborhood && !isExtragalactic && showSpacetimeMatrix && (
-        <SpacetimeMatrixPanel
-          mode={matrixMode}
-          warpStrength={matrixWarpStrength}
-          probe={snapshot.matrixProbe}
-          onChangeMode={setMatrixMode}
-          onChangeWarp={setMatrixWarpStrength}
-          onClose={handleCloseSpacetimeMatrix}
-        />
+      {!isNeighborhood && !isExtragalactic && !spaceship.active && showSpacetimeMatrix && (
+        <Suspense fallback={null}>
+          <SpacetimeMatrixPanel
+            mode={matrixMode}
+            warpStrength={matrixWarpStrength}
+            probe={snapshot.matrixProbe}
+            onChangeMode={setMatrixMode}
+            onChangeWarp={setMatrixWarpStrength}
+            onClose={handleCloseSpacetimeMatrix}
+          />
+        </Suspense>
       )}
 
       {warpStatus.active && (
@@ -804,58 +1291,65 @@ export default function App() {
         </div>
       )}
 
-      {!isNeighborhood && !isExtragalactic && selectedId && (
-        <PlanetInspector
-          bodyId={selectedId}
-          liveState={
-            (isPlanetOrSun(selectedId) && selectedId !== 'sun') || isCometId(selectedId)
-              ? snapshot.planetStates[selectedId]
-              : undefined
-          }
-          bodyPhysics={
-            (isPlanetOrSun(selectedId) && selectedId !== 'sun') || isCometId(selectedId)
-              ? snapshot.planetaryPhysics[selectedId]
-              : undefined
-          }
-          barycenterOffset={snapshot.barycenterOffset}
-          galacticState={snapshot.galacticState}
-          exoticStates={snapshot.exoticStates}
-          onSelectBody={handleVisitBody}
-          onFlyToBody={handleVisitBody}
-          onTriggerDestinationWarp={handleLaunchDeepSpaceWarp}
-          onClose={handleReturnOverview}
-        />
+      {!isNeighborhood && !isExtragalactic && !spaceship.active && selectedId && (
+        <Suspense fallback={null}>
+          <PlanetInspector
+            bodyId={selectedId}
+            liveState={
+              (isPlanetOrSun(selectedId) && selectedId !== 'sun') || isCometId(selectedId)
+                ? snapshot.planetStates[selectedId]
+                : undefined
+            }
+            bodyPhysics={
+              (isPlanetOrSun(selectedId) && selectedId !== 'sun') || isCometId(selectedId)
+                ? snapshot.planetaryPhysics[selectedId]
+                : undefined
+            }
+            barycenterOffset={snapshot.barycenterOffset}
+            galacticState={snapshot.galacticState}
+            exoticStates={snapshot.exoticStates}
+            onSelectBody={handleVisitBody}
+            onFlyToBody={handleVisitBody}
+            onTriggerDestinationWarp={handleLaunchDeepSpaceWarp}
+            onClose={handleReturnOverview}
+          />
+        </Suspense>
       )}
 
-      {isExtragalactic && selectedExtragalacticId && (
-        <ExtragalacticInspector
-          selectedId={selectedExtragalacticId}
-          onClose={() => setSelectedExtragalacticId(null)}
-          onFocus={handleFocusExtragalactic}
-          onEnterInnerTier={handleEnterInnerExtragalacticTier}
-        />
+      {isExtragalactic && !spaceship.active && selectedExtragalacticId && (
+        <Suspense fallback={null}>
+          <ExtragalacticInspector
+            selectedId={selectedExtragalacticId}
+            onClose={() => setSelectedExtragalacticId(null)}
+            onFocus={handleFocusExtragalactic}
+            onEnterInnerTier={handleEnterInnerExtragalacticTier}
+          />
+        </Suspense>
       )}
 
-      {(viewMode === 'virgo' ||
-        viewMode === 'supercluster' ||
-        viewMode === 'cosmicweb' ||
-        viewMode === 'universe') && (
-        <CosmicWebDock
-          settings={cosmicWebSettings}
-          tierLabel={
-            viewMode === 'universe'
-              ? 'Observable Universe · 93 Gly'
-              : viewMode === 'cosmicweb'
-                ? 'Cosmic Web · 2.5 Gly'
-                : viewMode === 'virgo'
-                  ? 'Virgo Supercluster · 110 Mly'
-                  : 'Laniakea Supercluster · 520 Mly'
-          }
-          onChange={setCosmicWebSettings}
-        />
-      )}
+      {!spaceship.active &&
+        (viewMode === 'virgo' ||
+          viewMode === 'supercluster' ||
+          viewMode === 'cosmicweb' ||
+          viewMode === 'universe') && (
+          <Suspense fallback={null}>
+            <CosmicWebDock
+              settings={cosmicWebSettings}
+              tierLabel={
+                viewMode === 'universe'
+                  ? 'Observable Universe · 93 Gly'
+                  : viewMode === 'cosmicweb'
+                    ? 'Cosmic Web · 2.5 Gly'
+                    : viewMode === 'virgo'
+                      ? 'Virgo Supercluster · 110 Mly'
+                      : 'Laniakea Supercluster · 520 Mly'
+              }
+              onChange={setCosmicWebSettings}
+            />
+          </Suspense>
+        )}
 
-      {!isNeighborhood && !isExtragalactic && (
+      {!isNeighborhood && !isExtragalactic && !spaceship.active && (
         <ControlDock
           viewMode={viewMode}
           cameraMode={cameraMode}
@@ -889,8 +1383,8 @@ export default function App() {
         />
       )}
 
-      {isNeighborhood && (
-        <>
+      {isNeighborhood && !spaceship.active && (
+        <Suspense fallback={null}>
           <CatalogDrawer
             selectedStellarId={selectedStellarId}
             unitMode={neighborhoodControls.unitMode}
@@ -929,45 +1423,120 @@ export default function App() {
             onExportPng={handleExportPng}
             onOpenCredits={handleOpenCredits}
           />
+        </Suspense>
+      )}
+
+      {spaceship.active && (
+        <Suspense fallback={null}>
+          <SpaceshipHud
+            state={spaceship}
+            telemetry={shipTelemetry}
+            viewMode={viewMode}
+            onChangeHull={(hull) => setSpaceship((s) => ({ ...s, hull }))}
+            onChangeView={(view) => setSpaceship((s) => ({ ...s, view }))}
+            onChangeThrottle={(throttle) => setSpaceship((s) => ({ ...s, throttle }))}
+            onToggleCruise={() => setSpaceship((s) => ({ ...s, cruise: !s.cruise }))}
+            onSetBoosting={(boosting) => setSpaceship((s) => ({ ...s, boosting }))}
+            onBrake={() =>
+              setSpaceship((s) => ({
+                ...s,
+                cruise: false,
+                boosting: false,
+                brakeNonce: s.brakeNonce + 1,
+              }))
+            }
+            onWarpToTier={handleShipWarpToTier}
+            onExitShip={() => {
+              setSpaceship((s) => ({ ...s, active: false, cruise: false, boosting: false }));
+              setCameraMode('orbit');
+            }}
+          />
+        </Suspense>
+      )}
         </>
       )}
 
-      <CosmicScaleBar
-        viewMode={viewMode}
-        cameraDistanceUnits={snapshot.cameraDistanceUnits}
-        selectedId={selectedId}
-        tour={cosmicTour}
-        onToggleTour={handleToggleCosmicTour}
-        onStartUniverseToEarth={handleStartUniverseToEarth}
-        onToggleDirection={handleToggleTourDirection}
-        onCycleSpeed={handleCycleTourSpeed}
-        onSeekLogU={handleSeekCosmicLogU}
-        onSelectCheckpoint={handleSelectCosmicCheckpoint}
-      />
+      {!activeExoplanet && !spaceship.active && (
+        <CosmicScaleBar
+          viewMode={viewMode}
+          cameraDistanceUnits={snapshot.cameraDistanceUnits}
+          selectedId={selectedId}
+          tour={cosmicTour}
+          onToggleTour={handleToggleCosmicTour}
+          onStartUniverseToEarth={handleStartUniverseToEarth}
+          onToggleDirection={handleToggleTourDirection}
+          onCycleSpeed={handleCycleTourSpeed}
+          onSeekLogU={handleSeekCosmicLogU}
+          onSelectCheckpoint={handleSelectCosmicCheckpoint}
+        />
+      )}
 
-      <LiveFeedsDrawer
-        open={showLiveFeeds}
-        simJd={snapshot.julianDate}
-        onClose={() => setShowLiveFeeds(false)}
-        onFocusSpacecraft={(craftId: SpacecraftId) => {
-          setShowLiveFeeds(false);
-          setViewMode('solar');
-          setSelectedId(craftId);
-          setFlyToNonce((n) => n + 1);
-        }}
-        onFocusBody={(bodyId: CelestialBodyId) => {
-          setShowLiveFeeds(false);
-          setViewMode('solar');
-          setSelectedId(bodyId);
-          setFlyToNonce((n) => n + 1);
-        }}
-        onJumpToJd={(jd: number) => {
-          setIsPlaying(false);
-          handleScrubEpoch(jd);
-        }}
-      />
+      {showExoplanets && (
+        <Suspense fallback={null}>
+          <ExoplanetDrawer
+            open={showExoplanets}
+            activePlanetName={activeExoplanet?.name ?? null}
+            onClose={() => setActiveDrawer('none')}
+            onVisitPlanet={handleVisitExoplanet}
+          />
+        </Suspense>
+      )}
 
-      <CreditsModal open={showCredits} onClose={handleCloseCredits} />
+      {showTogether && (
+        <Suspense fallback={null}>
+          <TogetherDrawer
+            open={showTogether}
+            room={roomSnap}
+            followLeader={followLeader}
+            currentLocationLabel={currentLocationLabel}
+            onClose={() => setActiveDrawer('none')}
+            onJoinRoom={handleJoinRoom}
+            onLeaveRoom={handleLeaveRoom}
+            onRename={(name) => explorationRoomClient.rename(name)}
+            onToggleLeadTour={(active) => explorationRoomClient.claimTour(active)}
+            onToggleFollowLeader={setFollowLeader}
+            onJumpToPeer={handleJumpToPeer}
+            onPinWaypoint={handlePinWaypoint}
+            onJumpToWaypoint={handleJumpToWaypoint}
+            onRemoveWaypoint={(id) => explorationRoomClient.removeWaypoint(id)}
+            onSendChat={(text) => explorationRoomClient.sendChat(text)}
+          />
+        </Suspense>
+      )}
+
+      {showLiveFeeds && (
+        <Suspense fallback={null}>
+          <LiveFeedsDrawer
+            open={showLiveFeeds}
+            simJd={snapshot.julianDate}
+            onClose={() => setActiveDrawer('none')}
+            onFocusSpacecraft={(craftId: SpacecraftId) => {
+              setActiveDrawer('none');
+              setActiveExoplanet(null);
+              setViewMode('solar');
+              setSelectedId(craftId);
+              setFlyToNonce((n) => n + 1);
+            }}
+            onFocusBody={(bodyId: CelestialBodyId) => {
+              setActiveDrawer('none');
+              setActiveExoplanet(null);
+              setViewMode('solar');
+              setSelectedId(bodyId);
+              setFlyToNonce((n) => n + 1);
+            }}
+            onJumpToJd={(jd: number) => {
+              setIsPlaying(false);
+              handleScrubEpoch(jd);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {showCredits && (
+        <Suspense fallback={null}>
+          <CreditsModal open={showCredits} onClose={handleCloseCredits} />
+        </Suspense>
+      )}
     </main>
   );
 }

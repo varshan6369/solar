@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   BODY_ORDER,
@@ -25,6 +25,7 @@ import { createInputController } from './inputController';
 import { createLabelProjector } from './labelProjector';
 import { createSolarScene } from './sceneSetup';
 import { startSimulationLoop } from './simulationTick';
+import { createRemotePeerShipMesh } from './playerSpaceship';
 import { EXTRAGALACTIC_BY_ID, EXTRAGALACTIC_CATALOG } from '../astronomy/extragalacticCatalog';
 import {
   CameraPresetKind,
@@ -95,7 +96,7 @@ const ALL_LABEL_ITEMS: ReadonlyArray<{ id: CelestialBodyId; name: string; accent
     accent: COMETS_BY_ID[id].accentColor,
   })),
   { id: 'sagittarius-a', name: 'Sagittarius A* (Core)', accent: '#F59E0B' },
-  { id: 'solar-galactic', name: 'Solar System (Orion Spur)', accent: '#38BDF8' },
+  { id: 'solar-galactic', name: 'Orion Spur Gate · Sol (26.7 kly)', accent: '#38BDF8' },
   ...EXOTIC_ORDER.map((id) => ({
     id: id as CelestialBodyId,
     name: EXOTIC_BODIES_BY_ID[id].name,
@@ -156,9 +157,26 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   onSimulationTick,
   onFlySpeedChange,
   onWarpProgress,
+  roomPeers,
+  selfPeerId,
+  remoteCameraPose,
+  followLeader,
+  onUserBreakFollow,
+  onCameraPose,
+  spaceship,
+  onSpaceshipTelemetry,
+  paused,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const activeHandlesRef = useRef<ReturnType<typeof createSolarScene> | null>(null);
+  const peerMarkerRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const roomPeersRef = useRef(roomPeers);
+  const selfPeerIdRef = useRef(selfPeerId);
+  const remotePoseRef = useRef(remoteCameraPose);
+  const followLeaderRef = useRef(Boolean(followLeader));
+  const onBreakFollowRef = useRef(onUserBreakFollow);
+  const onCameraPoseRef = useRef(onCameraPose);
   const labelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const stellarLabelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const stellarBridgeLabelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -230,45 +248,59 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
     onSimulationTick,
     onFlySpeedChange,
     onWarpProgress,
+    spaceship,
+    onSpaceshipTelemetry,
+    paused,
   });
-  propsRef.current = {
-    viewMode,
-    cameraMode,
-    helicalMode,
-    graphicsTheme,
-    exposureMode,
-    selectedId,
-    selectedStellarId,
-    selectedLocalBodyId,
-    selectedExtragalacticId,
-    cosmicTour,
-    cosmicWebSettings,
-    neighborhoodControls,
-    isPlaying,
-    speedDaysPerSec,
-    showOrbits,
-    showBelts,
-    showLabels,
-    showGravityWell,
-    showSpacetimeMatrix,
-    matrixMode,
-    matrixWarpStrength,
-    showVectors,
-    showConstellations,
-    showSolarFlares,
-    trueScalePlanets,
-    onSelectBody,
-    onSelectStellarId,
-    onSelectLocalBody,
-    onSelectExtragalacticId,
-    onAutoCaptureStellar,
-    onSolarBridgeHandoff,
-    onCosmicTierHandoff,
-    onUserInterruptTour,
-    onSimulationTick,
-    onFlySpeedChange,
-    onWarpProgress,
-  };
+  useLayoutEffect(() => {
+    roomPeersRef.current = roomPeers;
+    selfPeerIdRef.current = selfPeerId;
+    remotePoseRef.current = remoteCameraPose;
+    followLeaderRef.current = Boolean(followLeader);
+    onBreakFollowRef.current = onUserBreakFollow;
+    onCameraPoseRef.current = onCameraPose;
+    propsRef.current = {
+      viewMode,
+      cameraMode,
+      helicalMode,
+      graphicsTheme,
+      exposureMode,
+      selectedId,
+      selectedStellarId,
+      selectedLocalBodyId,
+      selectedExtragalacticId,
+      cosmicTour,
+      cosmicWebSettings,
+      neighborhoodControls,
+      isPlaying,
+      speedDaysPerSec,
+      showOrbits,
+      showBelts,
+      showLabels,
+      showGravityWell,
+      showSpacetimeMatrix,
+      matrixMode,
+      matrixWarpStrength,
+      showVectors,
+      showConstellations,
+      showSolarFlares,
+      trueScalePlanets,
+      onSelectBody,
+      onSelectStellarId,
+      onSelectLocalBody,
+      onSelectExtragalacticId,
+      onAutoCaptureStellar,
+      onSolarBridgeHandoff,
+      onCosmicTierHandoff,
+      onUserInterruptTour,
+      onSimulationTick,
+      onFlySpeedChange,
+      onWarpProgress,
+      spaceship,
+      onSpaceshipTelemetry,
+      paused,
+    };
+  });
 
   const transitionRef = useRef<TransitionState>({
     active: false,
@@ -594,6 +626,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       });
 
       const activeHandles = sceneHandles;
+      activeHandlesRef.current = activeHandles;
       getSolarDirRef.current = () => {
         if (!activeHandles.camera || !activeHandles.solarGroup) {
           return { x: 0.38, y: 0.34, z: 0.86 };
@@ -701,8 +734,180 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       } catch {
         // Ignore WebGL scene disposal errors
       }
+      activeHandlesRef.current = null;
     };
   }, []);
+
+  // Real-time multiplayer beacon projection, pose telemetry, & damped leader follow
+  const isInMultiplayerRoom = Boolean(selfPeerId);
+  useEffect(() => {
+    if (!isInMultiplayerRoom) return;
+    const handles = activeHandlesRef.current;
+    if (!handles) return;
+
+    const projVec = new THREE.Vector3();
+    let rafId = 0;
+    let lastEmit = 0;
+    let lastTick = performance.now();
+
+    const onStart = () => {
+      if (followLeaderRef.current) {
+        onBreakFollowRef.current?.();
+      }
+    };
+    handles.controls.addEventListener('start', onStart);
+
+    // Independent 3D spacecraft meshes for each remote peer in the multiplayer room
+    const peerShipGroup = new THREE.Group();
+    peerShipGroup.name = 'multiplayer-peer-ships';
+    handles.scene.add(peerShipGroup);
+    const peerShipMap = new Map<
+      string,
+      { mesh: THREE.Group; hull: string; color: string; initialized: boolean }
+    >();
+    const fwdBroadcast = new THREE.Vector3();
+    const peerLookScratch = new THREE.Vector3();
+
+    const disposePeerMesh = (group: THREE.Group) => {
+      peerShipGroup.remove(group);
+      group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material?.dispose();
+        }
+      });
+    };
+
+    const step = () => {
+      const now = performance.now();
+      const dt = Math.min(0.08, (now - lastTick) / 1000);
+      lastTick = now;
+
+      // Damped follow-leader camera sync (optional — by default every player flies independently)
+      if (followLeaderRef.current && remotePoseRef.current) {
+        const rp = remotePoseRef.current;
+        const lambda = 6.2;
+        handles.camera.position.x = THREE.MathUtils.damp(handles.camera.position.x, rp.pos[0], lambda, dt);
+        handles.camera.position.y = THREE.MathUtils.damp(handles.camera.position.y, rp.pos[1], lambda, dt);
+        handles.camera.position.z = THREE.MathUtils.damp(handles.camera.position.z, rp.pos[2], lambda, dt);
+        handles.controls.target.x = THREE.MathUtils.damp(handles.controls.target.x, rp.target[0], lambda, dt);
+        handles.controls.target.y = THREE.MathUtils.damp(handles.controls.target.y, rp.target[1], lambda, dt);
+        handles.controls.target.z = THREE.MathUtils.damp(handles.controls.target.z, rp.target[2], lambda, dt);
+      } else if (onCameraPoseRef.current && now - lastEmit > 100) {
+        lastEmit = now;
+        const isFreeOrShip =
+          propsRef.current.cameraMode === 'free' || Boolean(propsRef.current.spaceship?.active);
+        if (isFreeOrShip) {
+          handles.camera.getWorldDirection(fwdBroadcast);
+          const lookDist = Math.max(8, handles.camera.near * 60);
+          onCameraPoseRef.current(
+            [handles.camera.position.x, handles.camera.position.y, handles.camera.position.z],
+            [
+              handles.camera.position.x + fwdBroadcast.x * lookDist,
+              handles.camera.position.y + fwdBroadcast.y * lookDist,
+              handles.camera.position.z + fwdBroadcast.z * lookDist,
+            ]
+          );
+        } else {
+          onCameraPoseRef.current(
+            [handles.camera.position.x, handles.camera.position.y, handles.camera.position.z],
+            [handles.controls.target.x, handles.controls.target.y, handles.controls.target.z]
+          );
+        }
+      }
+
+      // Render independent 3D spacecraft + projected callsign beacons for same-tier remote peers
+      const peers = roomPeersRef.current ?? [];
+      const seenPeerIds = new Set<string>();
+      const vw = handles.viewportEl.clientWidth || window.innerWidth;
+      const vh = handles.viewportEl.clientHeight || window.innerHeight;
+      const activeTier = propsRef.current.viewMode;
+      for (const peer of peers) {
+        if (peer.id === selfPeerIdRef.current) continue;
+        seenPeerIds.add(peer.id);
+
+        const hullKey = peer.shipHull || 'interceptor';
+        let shipEntry = peerShipMap.get(peer.id);
+        if (!shipEntry || shipEntry.hull !== hullKey || shipEntry.color !== peer.color) {
+          if (shipEntry) disposePeerMesh(shipEntry.mesh);
+          const mesh = createRemotePeerShipMesh(peer.color, hullKey);
+          peerShipGroup.add(mesh);
+          shipEntry = { mesh, hull: hullKey, color: peer.color, initialized: false };
+          peerShipMap.set(peer.id, shipEntry);
+        }
+
+        const inSameTier = !peer.exoplanetName && peer.tier === activeTier && Boolean(peer.cameraPos);
+        if (inSameTier && peer.cameraPos) {
+          shipEntry.mesh.visible = true;
+          const [px, py, pz] = peer.cameraPos;
+          if (!shipEntry.initialized) {
+            shipEntry.mesh.position.set(px, py, pz);
+            shipEntry.initialized = true;
+          } else {
+            shipEntry.mesh.position.x = THREE.MathUtils.damp(shipEntry.mesh.position.x, px, 9.0, dt);
+            shipEntry.mesh.position.y = THREE.MathUtils.damp(shipEntry.mesh.position.y, py, 9.0, dt);
+            shipEntry.mesh.position.z = THREE.MathUtils.damp(shipEntry.mesh.position.z, pz, 9.0, dt);
+          }
+          if (peer.cameraTarget) {
+            peerLookScratch.set(peer.cameraTarget[0], peer.cameraTarget[1], peer.cameraTarget[2]);
+            if (peerLookScratch.distanceToSquared(shipEntry.mesh.position) > 1e-4) {
+              // Remote ship geometry faces -Z; flip target through position for Object3D.lookAt (+Z)
+              peerLookScratch.sub(shipEntry.mesh.position).multiplyScalar(-1).add(shipEntry.mesh.position);
+              shipEntry.mesh.lookAt(peerLookScratch);
+            }
+          }
+          const camDist = Math.max(1.5, handles.camera.position.distanceTo(shipEntry.mesh.position));
+          const dynamicScale = THREE.MathUtils.clamp(camDist * 0.042, 0.35, 18.0);
+          shipEntry.mesh.scale.setScalar(dynamicScale);
+        } else {
+          shipEntry.mesh.visible = false;
+        }
+
+        const el = peerMarkerRefs.current[peer.id];
+        if (!el) continue;
+        const anchor = peer.cameraPos ?? peer.cameraTarget;
+        if (!anchor || peer.exoplanetName || peer.tier !== activeTier) {
+          el.style.opacity = '0';
+          continue;
+        }
+        projVec.set(anchor[0], anchor[1], anchor[2]).project(handles.camera);
+        if (projVec.z < -1 || projVec.z > 1) {
+          el.style.opacity = '0';
+          continue;
+        }
+        const sx = (projVec.x * 0.5 + 0.5) * vw;
+        const sy = (-projVec.y * 0.5 + 0.5) * vh;
+        if (sx < -40 || sx > vw + 40 || sy < -40 || sy > vh + 40) {
+          el.style.opacity = '0';
+          continue;
+        }
+        el.style.opacity = '0.92';
+        el.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 14).toFixed(1)}px, 0) translate(-50%, -100%)`;
+      }
+
+      // Clean up 3D ships for disconnected peers
+      for (const [id, entry] of peerShipMap.entries()) {
+        if (!seenPeerIds.has(id)) {
+          disposePeerMesh(entry.mesh);
+          peerShipMap.delete(id);
+        }
+      }
+
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(rafId);
+      handles.controls.removeEventListener('start', onStart);
+      for (const entry of peerShipMap.values()) {
+        disposePeerMesh(entry.mesh);
+      }
+      peerShipMap.clear();
+      handles.scene.remove(peerShipGroup);
+    };
+  }, [isInMultiplayerRoom]);
 
   const allLabelItems = ALL_LABEL_ITEMS;
 
@@ -1052,6 +1257,32 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
             </button>
           );
         })}
+
+        {/* Live Multiplayer Explorer 3D Beacons */}
+        {roomPeers
+          ?.filter((p) => p.id !== selfPeerId && !p.exoplanetName && p.tier === viewMode)
+          .map((peer) => (
+            <div
+              key={`peer:${peer.id}`}
+              ref={(el) => {
+                peerMarkerRefs.current[peer.id] = el;
+              }}
+              style={{ opacity: 0 }}
+              className="pointer-events-none absolute top-0 left-0 flex flex-col items-center gap-0.5 whitespace-nowrap"
+            >
+              <span
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold text-slate-950 shadow-md"
+                style={{ backgroundColor: peer.color }}
+              >
+                {peer.callsign}
+              </span>
+              <span
+                aria-hidden="true"
+                className="w-2 h-2 rotate-45 border border-white/60"
+                style={{ backgroundColor: peer.color }}
+              />
+            </div>
+          ))}
       </div>
 
       {/* Hover telemetry readout */}

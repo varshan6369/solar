@@ -3,13 +3,16 @@ import {
   Box,
   ChevronDown,
   Compass,
+  Globe,
   Info,
   Navigation,
   Orbit,
   Palette,
   Radio,
+  Rocket,
   RotateCcw,
   SlidersHorizontal,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -33,6 +36,8 @@ interface HeaderBarProps {
   audioMuted: boolean;
   onChangeViewMode: (mode: ViewMode) => void;
   onToggleCameraMode: () => void;
+  spaceshipActive: boolean;
+  onToggleSpaceship: () => void;
   onToggleHelical: () => void;
   onCycleTheme: () => void;
   onToggleOrbits: () => void;
@@ -46,6 +51,12 @@ interface HeaderBarProps {
   onReturnOverview: () => void;
   liveFeedsOpen: boolean;
   onToggleLiveFeeds: () => void;
+  exoplanetsOpen: boolean;
+  exoplanetActive: boolean;
+  onToggleExoplanets: () => void;
+  togetherOpen: boolean;
+  roomPeerCount: number;
+  onToggleTogether: () => void;
   onSyncLive: () => void;
   onOpenCredits: () => void;
 }
@@ -121,6 +132,8 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
   audioMuted,
   onChangeViewMode,
   onToggleCameraMode,
+  spaceshipActive,
+  onToggleSpaceship,
   onToggleHelical,
   onCycleTheme,
   onToggleOrbits,
@@ -134,6 +147,12 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
   onReturnOverview,
   liveFeedsOpen,
   onToggleLiveFeeds,
+  exoplanetsOpen,
+  exoplanetActive,
+  onToggleExoplanets,
+  togetherOpen,
+  roomPeerCount,
+  onToggleTogether,
   onSyncLive,
   onOpenCredits,
 }) => {
@@ -331,6 +350,24 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             )}
           </div>
 
+          <button
+            type="button"
+            data-testid="exoplanets-nav-btn"
+            onClick={onToggleExoplanets}
+            aria-pressed={exoplanetsOpen || exoplanetActive}
+            className={`relative inline-flex items-center gap-1 py-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm ${
+              exoplanetsOpen || exoplanetActive
+                ? 'text-white'
+                : 'text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5 hidden md:inline" aria-hidden="true" />
+            <span>Exoplanets</span>
+            {(exoplanetsOpen || exoplanetActive) && (
+              <span className="absolute inset-x-0 -bottom-[1px] h-[2px] rounded-full bg-sky-400" />
+            )}
+          </button>
+
           {hasSelection && (
             <button
               type="button"
@@ -370,6 +407,22 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
               <Orbit className="w-3.5 h-3.5" aria-hidden="true" />
             )}
             <span>{cameraMode === 'free' ? 'Free Fly' : 'Orbit'}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="spaceship-pilot-btn"
+            onClick={onToggleSpaceship}
+            aria-pressed={spaceshipActive}
+            title="Pilot a 3D spaceship across the 8-tier universe (P)"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              spaceshipActive
+                ? 'glass-control-active text-white'
+                : 'glass-control text-slate-200 hover:text-white'
+            }`}
+          >
+            <Rocket className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">{spaceshipActive ? 'Piloting' : 'Fly Ship'}</span>
           </button>
 
           {/* View & Layers Popover */}
@@ -520,6 +573,26 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
 
           <button
             type="button"
+            data-testid="together-btn"
+            onClick={onToggleTogether}
+            aria-pressed={togetherOpen}
+            title="Explore together in a shared real-time room"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              togetherOpen
+                ? 'glass-control-active'
+                : roomPeerCount > 0
+                  ? 'glass-control-amber'
+                  : 'glass-control text-slate-200 hover:text-white'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden md:inline">
+              {roomPeerCount > 0 ? `Room (${roomPeerCount})` : 'Together'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             data-testid="live-feeds-btn"
             onClick={onToggleLiveFeeds}
             aria-pressed={liveFeedsOpen}
@@ -530,7 +603,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             }`}
           >
             <Radio className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Live Feeds</span>
+            <span className="hidden sm:inline">Live Feeds</span>
           </button>
         </div>
       </div>

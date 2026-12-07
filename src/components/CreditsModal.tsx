@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { STELLAR_ASSET_MANIFEST } from '../astronomy/assetManifest';
+import { EXTRA_SOURCE_CREDITS } from '../astronomy/provenanceCatalog';
 
 interface CreditsModalProps {
   open: boolean;
@@ -133,7 +134,7 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
                 : 'bg-[#0B1220] text-slate-400 border-slate-800 hover:text-slate-200'
             }`}
           >
-            Catalogs &amp; Ephemerides ({CATALOG_CREDIT_ITEMS.length})
+            Catalogs &amp; Ephemerides ({CATALOG_CREDIT_ITEMS.length + EXTRA_SOURCE_CREDITS.length})
           </button>
         </div>
 
@@ -202,6 +203,20 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
                   <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">{item.details}</p>
                 </div>
               ))}
+          {tab === 'catalogs' &&
+            EXTRA_SOURCE_CREDITS.map((extra) => (
+              <div key={extra.name} className="py-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-semibold text-slate-100 uppercase tracking-wider">
+                      {extra.name}
+                    </h3>
+                    <p className="text-xs text-emerald-300/90 font-mono mt-0.5">{extra.license}</p>
+                  </div>
+                </div>
+                <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">{extra.detail}</p>
+              </div>
+            ))}
         </div>
 
         <div className="flex items-center justify-between px-5 py-3 border-t border-slate-800 bg-[#070B14] text-[11px] text-slate-400">

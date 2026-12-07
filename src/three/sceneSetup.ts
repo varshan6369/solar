@@ -577,19 +577,6 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     renderer.compile(scene, camera);
   }
 
-  let prewarmTimerId = 0;
-  let sceneDisposed = false;
-  if (!isSoftwareGl && propsRef.current.viewMode === 'solar') {
-    prewarmTimerId = window.setTimeout(() => {
-      if (sceneDisposed || neighborhoodStage) return;
-      const nb = ensureNeighborhoodStage();
-      const wasVis = nb.root.visible;
-      nb.root.visible = true;
-      renderer.compile(nb.root, camera, scene);
-      nb.root.visible = wasVis;
-    }, 350);
-  }
-
   const setHdrMsaaSamplesZero = () => {
     if (!hdrTarget || !composer || hdrTarget.samples === 0) return;
     const prevTarget = hdrTarget;
@@ -605,8 +592,6 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   };
 
   const disposeScene = () => {
-    sceneDisposed = true;
-    window.clearTimeout(prewarmTimerId);
     canvas.removeEventListener('webglcontextlost', onContextLost);
     canvas.removeEventListener('webglcontextrestored', onContextRestored);
     controls.dispose();

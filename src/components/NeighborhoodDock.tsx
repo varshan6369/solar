@@ -81,233 +81,104 @@ const NeighborhoodDockInner: React.FC<NeighborhoodDockProps> = ({
   const isTrueRatioActive =
     controls.scaleMode === 'true-ratio' ||
     (controls.scaleMode === 'auto' && Boolean(selectedStellarId) && selectedStellarId !== 'sol');
-  const activeScaleLabel = isTrueRatioActive
-    ? 'Scale: True Ratios (Focused)'
-    : 'Scale: Compressed (Overview)';
+  const activeScaleLabel = isTrueRatioActive ? 'Scale: True Ratios' : 'Scale: Compressed';
   const selectedPhys = selectedStellarId ? STELLAR_PHYSICS_CONFIG[selectedStellarId] : undefined;
 
   return (
     <section
       aria-label="Stellar Neighborhood Controls"
       data-testid="neighborhood-dock"
-      className="fixed bottom-[100px] sm:bottom-[108px] left-1/2 -translate-x-1/2 z-20 w-[min(1040px,calc(100vw-1.5rem))] rounded-2xl glass-panel overflow-hidden"
+      className="fixed bottom-[88px] sm:bottom-[96px] left-1/2 -translate-x-1/2 z-20 max-w-[calc(100vw-1.5rem)] flex flex-col items-center gap-2"
     >
-      {/* Top Action Bar + Scale HUD */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-white/[0.08] bg-white/[0.03]">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setShowSliders((s) => !s)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[9px] glass-control text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap cursor-pointer"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-            <span>Controls (8)</span>
-            {showSliders ? (
-              <ChevronDown className="w-3 h-3 text-slate-400" aria-hidden="true" />
-            ) : (
-              <ChevronUp className="w-3 h-3 text-slate-400" aria-hidden="true" />
-            )}
-          </button>
+      {/* Expandable Controls & Display Settings Popover (opens upward) */}
+      {showSliders && (
+        <div className="w-[min(780px,calc(100vw-1.5rem))] rounded-2xl glass-panel-elevated p-3 space-y-2.5 max-h-[42vh] overflow-y-auto helios-scroll">
+          {/* Quick Display & Utility Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                aria-label="Render quality"
+                value={controls.quality}
+                onChange={(e) => onChangeControls({ quality: e.target.value as 'high' | 'balanced' })}
+                className="px-2 py-1 rounded-lg border border-white/12 bg-white/[0.04] text-[11px] font-mono text-slate-200 focus:outline-none focus:border-sky-400"
+              >
+                <option value="high" className="bg-[#0a101e]">Quality: High</option>
+                <option value="balanced" className="bg-[#0a101e]">Quality: Balanced</option>
+              </select>
 
-          <select
-            aria-label="Jump to stellar catalog object"
-            data-testid="neighborhood-jump-select"
-            value={selectedStellarId ?? ''}
-            onChange={(e) => onSelectStellarId(e.target.value || null)}
-            className="px-2 py-1 rounded-md border border-slate-700 bg-[#030509] text-[11px] font-mono text-slate-200 focus:outline-none focus:border-sky-400"
-          >
-            <option value="">Jump To (Overview)</option>
-            {STELLAR_CATALOG.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name} ({entry.distanceLy === 0 ? 'Origin' : `${entry.distanceLy.toFixed(1)} ly`})
-              </option>
-            ))}
-          </select>
+              <select
+                aria-label="Radius scale mode"
+                data-testid="scale-mode-select"
+                value={controls.scaleMode}
+                onChange={(e) => onChangeControls({ scaleMode: e.target.value as StellarScaleMode })}
+                className="px-2 py-1 rounded-lg border border-white/12 bg-white/[0.04] text-[11px] font-mono text-slate-200 focus:outline-none focus:border-sky-400"
+              >
+                <option value="auto" className="bg-[#0a101e]">{activeScaleLabel}</option>
+                <option value="compressed" className="bg-[#0a101e]">Scale: Compressed (Log)</option>
+                <option value="true-ratio" className="bg-[#0a101e]">Scale: True Ratios</option>
+              </select>
 
-          <select
-            aria-label="Render quality"
-            value={controls.quality}
-            onChange={(e) => onChangeControls({ quality: e.target.value as 'high' | 'balanced' })}
-            className="px-2 py-1 rounded-md border border-slate-700 bg-[#030509] text-[11px] font-mono text-slate-200 focus:outline-none focus:border-sky-400"
-          >
-            <option value="high">Quality: High</option>
-            <option value="balanced">Quality: Balanced</option>
-          </select>
+              <button
+                type="button"
+                data-testid="texture-res-toggle-btn"
+                onClick={() =>
+                  onChangeControls({
+                    textureResolution: controls.textureResolution === '2k' ? '8k' : '2k',
+                  })
+                }
+                title="Toggle Sun SDO texture resolution (2K default / optional 8K)"
+                className="px-2 py-1 rounded-lg glass-control text-[11px] font-mono text-amber-200 whitespace-nowrap cursor-pointer"
+              >
+                Tex: {controls.textureResolution.toUpperCase()}
+              </button>
 
-          <select
-            aria-label="Radius scale mode"
-            data-testid="scale-mode-select"
-            value={controls.scaleMode}
-            onChange={(e) => onChangeControls({ scaleMode: e.target.value as StellarScaleMode })}
-            className="px-2 py-1 rounded-md border border-slate-700 bg-[#030509] text-[11px] font-mono text-slate-200 focus:outline-none focus:border-sky-400"
-          >
-            <option value="auto">{activeScaleLabel}</option>
-            <option value="compressed">Scale: Compressed (Log)</option>
-            <option value="true-ratio">Scale: True Ratios</option>
-          </select>
+              <button
+                type="button"
+                data-testid="unit-toggle-btn"
+                onClick={() => onChangeControls({ unitMode: controls.unitMode === 'ly' ? 'pc' : 'ly' })}
+                className="px-2 py-1 rounded-lg glass-control text-[11px] font-mono text-sky-300 whitespace-nowrap cursor-pointer"
+              >
+                Units: {controls.unitMode}
+              </button>
+            </div>
 
-          <button
-            type="button"
-            data-testid="texture-res-toggle-btn"
-            onClick={() =>
-              onChangeControls({
-                textureResolution: controls.textureResolution === '2k' ? '8k' : '2k',
-              })
-            }
-            title="Toggle Sun SDO texture resolution (2K default / optional 8K)"
-            className="px-2 py-1 rounded-md border border-slate-700 bg-[#070B14] text-[11px] font-mono text-amber-200 hover:border-amber-400/50 whitespace-nowrap"
-          >
-            Tex: {controls.textureResolution.toUpperCase()}
-          </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="neighborhood-randomize-btn"
+                onClick={onRandomize}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg glass-control text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap cursor-pointer"
+              >
+                <Shuffle className="w-3 h-3 text-teal-400" aria-hidden="true" />
+                <span>Random</span>
+              </button>
 
-          <button
-            type="button"
-            data-testid="unit-toggle-btn"
-            onClick={() => onChangeControls({ unitMode: controls.unitMode === 'ly' ? 'pc' : 'ly' })}
-            className="px-2 py-1 rounded-md border border-slate-700 bg-[#070B14] text-[11px] font-mono text-sky-300 hover:border-sky-400/50 whitespace-nowrap"
-          >
-            Units: {controls.unitMode}
-          </button>
+              <button
+                type="button"
+                data-testid="neighborhood-export-png-btn"
+                onClick={onExportPng}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg glass-control text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap cursor-pointer"
+              >
+                <Camera className="w-3 h-3 text-sky-400" aria-hidden="true" />
+                <span>PNG</span>
+              </button>
 
-          {selectedPhys?.spinPeriodMs && (
-            <span
-              data-testid="pulsar-slowmo-badge"
-              className="px-2 py-1 rounded bg-sky-500/15 border border-sky-400/40 text-[11px] font-mono tabular-nums text-sky-200 whitespace-nowrap"
-            >
-              ×{controls.pulsarSlowdown} slow motion ({selectedPhys.spinPeriodMs} ms real)
-            </span>
-          )}
-
-          {selectedStellarId === 'wise-0855' && (
-            <button
-              type="button"
-              data-testid="wise-mode-dock-btn"
-              onClick={() =>
-                onChangeControls({
-                  wiseViewMode: controls.wiseViewMode === 'infrared' ? 'visible' : 'infrared',
-                })
-              }
-              className="px-2 py-1 rounded border border-fuchsia-400/45 bg-fuchsia-500/15 text-[11px] font-mono text-fuchsia-200 hover:bg-fuchsia-500/25 whitespace-nowrap"
-            >
-              {controls.wiseViewMode === 'infrared'
-                ? 'Infrared false-color (JWST view)'
-                : 'Visible (near-black plum)'}
-            </button>
-          )}
-        </div>
-
-        {/* Scale HUD + Primary Actions */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(onZoomIn || onZoomOut) && (
-            <div className="inline-flex items-center rounded-md border border-slate-700 bg-[#070B14] overflow-hidden">
-              {onZoomOut && (
+              {onOpenCredits && (
                 <button
                   type="button"
-                  aria-label="Zoom out"
-                  data-testid="neighborhood-zoom-out-btn"
-                  onClick={onZoomOut}
-                  className="px-2 py-1 text-slate-300 hover:text-white hover:bg-slate-800/80 transition-colors"
+                  data-testid="neighborhood-credits-btn"
+                  onClick={onOpenCredits}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg glass-control text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap cursor-pointer"
                 >
-                  <Minus className="w-3 h-3" aria-hidden="true" />
-                </button>
-              )}
-              {onZoomIn && (
-                <button
-                  type="button"
-                  aria-label="Zoom in"
-                  data-testid="neighborhood-zoom-in-btn"
-                  onClick={onZoomIn}
-                  className="px-2 py-1 border-l border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800/80 transition-colors"
-                >
-                  <Plus className="w-3 h-3" aria-hidden="true" />
+                  <BookOpen className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                  <span>Credits</span>
                 </button>
               )}
             </div>
-          )}
+          </div>
 
-          <span
-            data-testid="neighborhood-scale-hud"
-            className="px-1.5 py-1 text-[11px] font-mono tabular-nums text-slate-300 whitespace-nowrap"
-          >
-            Sol: {camDistFormatted}
-          </span>
-
-          <button
-            type="button"
-            data-testid="neighborhood-autotour-btn"
-            onClick={onToggleAutoTour}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap ${
-              autoTourActive
-                ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
-                : 'bg-[#070B14] text-slate-200 border-slate-700 hover:text-white'
-            }`}
-          >
-            {autoTourActive ? (
-              <Square className="w-3 h-3" aria-hidden="true" />
-            ) : (
-              <Play className="w-3 h-3" aria-hidden="true" />
-            )}
-            <span>{autoTourActive ? 'Stop Tour' : 'Auto-Tour'}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="neighborhood-randomize-btn"
-            onClick={onRandomize}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-[#070B14] text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap"
-          >
-            <Shuffle className="w-3 h-3 text-teal-400" aria-hidden="true" />
-            <span>Randomize</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="neighborhood-reset-btn"
-            onClick={onReset}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-[#070B14] text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap"
-          >
-            <RotateCcw className="w-3 h-3" aria-hidden="true" />
-            <span>Reset</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="neighborhood-export-png-btn"
-            onClick={onExportPng}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-[#070B14] text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap"
-          >
-            <Camera className="w-3 h-3 text-sky-400" aria-hidden="true" />
-            <span>PNG</span>
-          </button>
-
-          {onOpenCredits && (
-            <button
-              type="button"
-              data-testid="neighborhood-credits-btn"
-              onClick={onOpenCredits}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 bg-[#070B14] text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap"
-            >
-              <BookOpen className="w-3 h-3 text-emerald-400" aria-hidden="true" />
-              <span>Credits</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            data-testid="neighborhood-warp-out-btn"
-            onClick={onWarpOut}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-400/45 bg-amber-500/15 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 whitespace-nowrap"
-          >
-            <Orbit className="w-3 h-3" aria-hidden="true" />
-            <span>Warp Out</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Expandable 8 Sliders + Layer Toggles */}
-      {showSliders && (
-        <div className="p-3 space-y-2.5 bg-[#070B14] max-h-[45vh] overflow-y-auto helios-scroll">
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-x-3 gap-y-2">
+          {/* 8 Physics & Rendering Sliders */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3.5 gap-y-2">
             {SLIDER_SPECS.map((spec) => {
               const val = controls[spec.key] as number;
               return (
@@ -333,7 +204,8 @@ const NeighborhoodDockInner: React.FC<NeighborhoodDockProps> = ({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800/80">
+          {/* Layer Toggles */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-white/[0.08]">
             {(
               [
                 { key: 'showLabels', label: 'Labels' },
@@ -342,7 +214,7 @@ const NeighborhoodDockInner: React.FC<NeighborhoodDockProps> = ({
                 { key: 'pmTimeLapse', label: 'PM Time-Lapse' },
                 { key: 'enhancedColor', label: 'Enhanced Color' },
                 { key: 'binaryExaggerated', label: 'Binary Exag.' },
-                { key: 'decorativeBackdrop', label: 'HYG Backdrop (Decorative)' },
+                { key: 'decorativeBackdrop', label: 'HYG Backdrop' },
               ] as const
             ).map((t) => {
               const active = controls[t.key];
@@ -355,10 +227,10 @@ const NeighborhoodDockInner: React.FC<NeighborhoodDockProps> = ({
                   onClick={() =>
                     onChangeControls({ [t.key]: !active } as Partial<NeighborhoodControlsState>)
                   }
-                  className={`px-2 py-0.5 rounded border text-[10px] font-mono whitespace-nowrap transition-colors ${
+                  className={`px-2 py-1 rounded-md text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                     active
-                      ? 'bg-sky-500/20 text-sky-200 border-sky-400/50'
-                      : 'bg-[#0B1220] text-slate-400 border-slate-800 hover:text-slate-200'
+                      ? 'bg-sky-400/22 text-sky-100'
+                      : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   {t.label}
@@ -368,6 +240,140 @@ const NeighborhoodDockInner: React.FC<NeighborhoodDockProps> = ({
           </div>
         </div>
       )}
+
+      {/* Compact Single-Row Centered Bar (no overlap with CatalogDrawer) */}
+      <div className="rounded-2xl glass-panel px-2.5 py-1.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto max-w-full">
+        <button
+          type="button"
+          onClick={() => setShowSliders((s) => !s)}
+          aria-expanded={showSliders}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+            showSliders
+              ? 'glass-control-active'
+              : 'glass-control text-slate-200 hover:text-white'
+          }`}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+          <span>Controls</span>
+          {showSliders ? (
+            <ChevronDown className="w-3 h-3 text-slate-300" aria-hidden="true" />
+          ) : (
+            <ChevronUp className="w-3 h-3 text-slate-400" aria-hidden="true" />
+          )}
+        </button>
+
+        <select
+          aria-label="Jump to stellar catalog object"
+          data-testid="neighborhood-jump-select"
+          value={selectedStellarId ?? ''}
+          onChange={(e) => onSelectStellarId(e.target.value || null)}
+          className="px-2 py-1.5 rounded-[10px] border border-white/10 bg-white/[0.04] text-[11px] text-slate-200 focus:outline-none focus:border-sky-400 max-w-[165px] truncate shrink-0 cursor-pointer"
+        >
+          <option value="" className="bg-[#0a101e]">Overview</option>
+          {STELLAR_CATALOG.map((entry) => (
+            <option key={entry.id} value={entry.id} className="bg-[#0a101e]">
+              {entry.name} ({entry.distanceLy === 0 ? '0 ly' : `${entry.distanceLy.toFixed(1)} ly`})
+            </option>
+          ))}
+        </select>
+
+        {(onZoomIn || onZoomOut) && (
+          <div className="inline-flex items-center rounded-[10px] border border-white/10 bg-white/[0.04] overflow-hidden shrink-0">
+            {onZoomOut && (
+              <button
+                type="button"
+                aria-label="Zoom out"
+                data-testid="neighborhood-zoom-out-btn"
+                onClick={onZoomOut}
+                className="px-2 py-1.5 text-slate-300 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+              >
+                <Minus className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+            {onZoomIn && (
+              <button
+                type="button"
+                aria-label="Zoom in"
+                data-testid="neighborhood-zoom-in-btn"
+                onClick={onZoomIn}
+                className="px-2 py-1.5 border-l border-white/10 text-slate-300 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+              >
+                <Plus className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <span
+          data-testid="neighborhood-scale-hud"
+          className="hidden sm:inline px-1 text-[11px] font-mono tabular-nums text-slate-300 whitespace-nowrap shrink-0"
+        >
+          Sol · {camDistFormatted}
+        </span>
+
+        {selectedPhys?.spinPeriodMs && (
+          <span
+            data-testid="pulsar-slowmo-badge"
+            className="hidden md:inline px-1 text-[11px] font-mono tabular-nums text-sky-300 whitespace-nowrap shrink-0"
+          >
+            ×{controls.pulsarSlowdown} slow
+          </span>
+        )}
+
+        {selectedStellarId === 'wise-0855' && (
+          <button
+            type="button"
+            data-testid="wise-mode-dock-btn"
+            onClick={() =>
+              onChangeControls({
+                wiseViewMode: controls.wiseViewMode === 'infrared' ? 'visible' : 'infrared',
+              })
+            }
+            className="px-2 py-1.5 rounded-[10px] border border-fuchsia-400/40 bg-fuchsia-500/15 text-[11px] font-medium text-fuchsia-200 hover:bg-fuchsia-500/25 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {controls.wiseViewMode === 'infrared' ? 'IR View' : 'Visible'}
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-testid="neighborhood-autotour-btn"
+          onClick={onToggleAutoTour}
+          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+            autoTourActive
+              ? 'glass-control-amber'
+              : 'glass-control text-slate-200 hover:text-white'
+          }`}
+        >
+          {autoTourActive ? (
+            <Square className="w-3 h-3" aria-hidden="true" />
+          ) : (
+            <Play className="w-3 h-3" aria-hidden="true" />
+          )}
+          <span>{autoTourActive ? 'Stop' : 'Tour'}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="neighborhood-reset-btn"
+          onClick={onReset}
+          title="Reset neighborhood view"
+          aria-label="Reset neighborhood view"
+          className="p-1.5 rounded-[10px] glass-control text-slate-300 hover:text-white shrink-0 cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="neighborhood-warp-out-btn"
+          onClick={onWarpOut}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[10px] glass-control-amber text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Orbit className="w-3 h-3" aria-hidden="true" />
+          <span>Solar</span>
+        </button>
+      </div>
     </section>
   );
 };

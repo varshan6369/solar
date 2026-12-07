@@ -48,6 +48,7 @@ export interface InputController {
   setIsLookDragging: (dragging: boolean) => void;
   getLookAngles: () => { yaw: number; pitch: number; targetYaw: number; targetPitch: number };
   setLookAngles: (yaw: number, pitch: number) => void;
+  nudgeLookAngles: (dYaw: number, dPitch: number) => void;
   syncLookAnglesFromCamera: () => void;
   isPointerInsideCanvas: () => boolean;
   pollHover: (now: number) => CelestialBodyId | null;
@@ -122,7 +123,29 @@ export function createInputController(ctx: InputControllerContext): InputControl
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     stellarAudio.unlock();
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    const tgt = e.target;
+    const isTextInput =
+      (tgt instanceof HTMLInputElement &&
+        tgt.type !== 'range' &&
+        tgt.type !== 'button' &&
+        tgt.type !== 'checkbox') ||
+      tgt instanceof HTMLTextAreaElement ||
+      tgt instanceof HTMLSelectElement;
+    if (isTextInput) return;
+    if (
+      propsRef.current.cameraMode === 'free' &&
+      (e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        e.code === 'PageUp' ||
+        e.code === 'PageDown')
+    ) {
+      e.preventDefault();
+      if (tgt instanceof HTMLInputElement && tgt.type === 'range') {
+        tgt.blur();
+      }
+    }
     keysDown.add(e.code);
   };
   const onKeyUp = (e: KeyboardEvent) => {
@@ -697,6 +720,13 @@ export function createInputController(ctx: InputControllerContext): InputControl
     setLookAngles: (yaw: number, pitch: number) => {
       lookYaw = yaw;
       lookPitch = pitch;
+    },
+    nudgeLookAngles: (dYaw: number, dPitch: number) => {
+      targetLookYaw += dYaw;
+      targetLookPitch = Math.max(
+        -Math.PI * 0.48,
+        Math.min(Math.PI * 0.48, targetLookPitch + dPitch)
+      );
     },
     syncLookAnglesFromCamera,
     isPointerInsideCanvas: () => pointerInsideCanvas,

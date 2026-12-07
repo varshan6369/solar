@@ -9,6 +9,7 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
+  resetKey: number;
 }
 
 /**
@@ -19,9 +20,10 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   public override state: ErrorBoundaryState = {
     hasError: false,
     message: '',
+    resetKey: 0,
   };
 
-  public static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  public static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return {
       hasError: true,
       message: error?.message || 'Unexpected rendering error.',
@@ -33,7 +35,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   private handleReload = (): void => {
-    this.setState({ hasError: false, message: '' });
+    this.setState((prev) => ({
+      hasError: false,
+      message: '',
+      resetKey: prev.resetKey + 1,
+    }));
   };
 
   public override render(): React.ReactNode {
@@ -76,6 +82,6 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         </div>
       );
     }
-    return this.props.children;
+    return <React.Fragment key={this.state.resetKey}>{this.props.children}</React.Fragment>;
   }
 }

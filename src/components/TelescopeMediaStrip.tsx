@@ -57,16 +57,62 @@ export const TelescopeMediaStrip: React.FC<TelescopeMediaStripProps> = ({
 
     let cancelled = false;
     setLoading(true);
+    const fetchDirectNasaMedia = async (): Promise<NasaMediaItem[]> => {
+      const qs = new URLSearchParams({
+        q: cleanQ,
+        media_type: effectiveType === 'all' ? 'image,video' : effectiveType,
+        page_size: String(limit),
+      });
+      const resp = await fetch(`https://images-api.nasa.gov/search?${qs.toString()}`);
+      if (!resp.ok) return [];
+      const json = (await resp.json()) as {
+        collection?: {
+          items?: Array<{
+            data?: Array<Record<string, string | undefined>>;
+            links?: Array<{ href?: string; rel?: string; render?: string }>;
+          }>;
+        };
+      };
+      const raw = Array.isArray(json?.collection?.items) ? json.collection.items : [];
+      return raw
+        .map((entry): NasaMediaItem | null => {
+          const meta = entry.data?.[0];
+          if (!meta?.nasa_id || !meta?.title) return null;
+          const preview =
+            entry.links?.find((l) => l.rel === 'preview' && l.href)?.href ??
+            entry.links?.find((l) => l.render === 'image' && l.href)?.href ??
+            null;
+          if (!preview) return null;
+          const safeThumb = preview.replace(/^http:\/\//i, 'https://');
+          if (!safeThumb.startsWith('https://images-assets.nasa.gov/')) return null;
+          const rawDesc = String(meta.description || '').replace(/<[^>]*>/g, '').trim();
+          return {
+            nasaId: String(meta.nasa_id),
+            title: String(meta.title).trim(),
+            description: rawDesc.length > 420 ? `${rawDesc.slice(0, 417)}...` : rawDesc,
+            dateCreated: String(meta.date_created || '').slice(0, 10),
+            center: String(meta.center || 'NASA'),
+            credit: String(meta.secondary_creator || meta.photographer || `NASA / ${meta.center || 'Public Archive'}`),
+            mediaType: meta.media_type === 'video' ? 'video' : 'image',
+            thumbUrl: safeThumb,
+          };
+        })
+        .filter((x): x is NasaMediaItem => x !== null)
+        .slice(0, limit);
+    };
+
     fetch(`/api/nasa/media?q=${encodeURIComponent(cleanQ)}&type=${effectiveType}&limit=${limit}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { items?: NasaMediaItem[] } | null) => {
-        if (cancelled) return;
+      .then(async (r) => {
+        if (!r.ok) return fetchDirectNasaMedia();
+        const data = (await r.json()) as { items?: NasaMediaItem[] } | null;
         const list = Array.isArray(data?.items) ? data.items : [];
+        return list.length > 0 ? list : fetchDirectNasaMedia();
+      })
+      .catch(() => fetchDirectNasaMedia().catch(() => [] as NasaMediaItem[]))
+      .then((list) => {
+        if (cancelled) return;
         clientMediaCache.set(cacheKey, list);
         setItems(list);
-      })
-      .catch(() => {
-        if (!cancelled) setItems([]);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -86,13 +132,30 @@ export const TelescopeMediaStrip: React.FC<TelescopeMediaStripProps> = ({
     let cancelled = false;
     setVideoLoading(true);
     setVideoUrl(null);
+    const fetchDirectVideo = async (): Promise<string | null> => {
+      const resp = await fetch(`https://images-api.nasa.gov/asset/${encodeURIComponent(active.nasaId)}`);
+      if (!resp.ok) return null;
+      const json = (await resp.json()) as { collection?: { items?: Array<{ href?: string }> } };
+      const hrefs = (json?.collection?.items ?? [])
+        .map((it) => (typeof it?.href === 'string' ? it.href.replace(/^http:\/\//i, 'https://') : ''))
+        .filter((h) => h.startsWith('https://images-assets.nasa.gov/') && h.toLowerCase().endsWith('.mp4'));
+      return (
+        hrefs.find((h) => /~medium\.mp4$/i.test(h)) ??
+        hrefs.find((h) => /~small\.mp4$/i.test(h)) ??
+        hrefs[0] ??
+        null
+      );
+    };
+
     fetch(`/api/nasa/video-src?nasaId=${encodeURIComponent(active.nasaId)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { videoUrl?: string | null } | null) => {
-        if (!cancelled) setVideoUrl(data?.videoUrl ?? null);
+      .then(async (r) => {
+        if (!r.ok) return fetchDirectVideo();
+        const data = (await r.json()) as { videoUrl?: string | null } | null;
+        return data?.videoUrl ?? fetchDirectVideo();
       })
-      .catch(() => {
-        if (!cancelled) setVideoUrl(null);
+      .catch(() => fetchDirectVideo().catch(() => null))
+      .then((url) => {
+        if (!cancelled) setVideoUrl(url);
       })
       .finally(() => {
         if (!cancelled) setVideoLoading(false);

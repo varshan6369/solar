@@ -37,6 +37,7 @@ import { SolarSkyBridgeAssembly } from './solarSkyBridge';
 import type { ExtragalacticTier } from '../astronomy/extragalacticCatalog';
 import type { ExtragalacticStageHandles } from './extragalacticModels';
 import type { CosmicWebSettings } from '../astronomy/cosmicWebConfig';
+import type { SpaceshipControlState, SpaceshipTelemetry } from './playerSpaceship';
 
 export type DeepSpaceStage = ExoticBodyId | 'ton618';
 export type ViewMode =
@@ -182,6 +183,28 @@ export interface SolarSystemCanvasProps {
     fromStage: ViewMode;
     toStage: ViewMode;
   }) => void;
+  roomPeers?: ReadonlyArray<{
+    id: string;
+    callsign: string;
+    color: string;
+    tier: string;
+    exoplanetName: string | null;
+    cameraPos: [number, number, number] | null;
+    cameraTarget: [number, number, number] | null;
+    shipActive?: boolean;
+    shipHull?: string;
+  }>;
+  selfPeerId?: string | null;
+  remoteCameraPose?: {
+    pos: [number, number, number];
+    target: [number, number, number];
+  } | null;
+  followLeader?: boolean;
+  onUserBreakFollow?: () => void;
+  onCameraPose?: (pos: [number, number, number], target: [number, number, number]) => void;
+  spaceship?: SpaceshipControlState;
+  onSpaceshipTelemetry?: (telemetry: SpaceshipTelemetry) => void;
+  paused?: boolean;
 }
 
 export interface CanvasRuntimeProps {
@@ -235,6 +258,9 @@ export interface CanvasRuntimeProps {
     fromStage: ViewMode;
     toStage: ViewMode;
   }) => void;
+  spaceship?: SpaceshipControlState;
+  onSpaceshipTelemetry?: (telemetry: SpaceshipTelemetry) => void;
+  paused?: boolean;
 }
 
 export interface TransitionState {

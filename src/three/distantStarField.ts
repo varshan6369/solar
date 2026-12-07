@@ -561,6 +561,8 @@ export class DistantStarField {
         uExtragalacticMix: { value: 0.0 },
         uGlobalOpacity: { value: 1.0 },
         uDensityBoost: { value: 0.45 },
+        uRelBeta: { value: 0.0 },
+        uTravelDir: { value: new THREE.Vector3(0, 0, -1) },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aColor;
@@ -580,6 +582,8 @@ export class DistantStarField {
         uniform float uExtragalacticMix;
         uniform float uGlobalOpacity;
         uniform float uDensityBoost;
+        uniform float uRelBeta;
+        uniform vec3 uTravelDir;
 
         varying vec3 vColor;
         varying float vFlare;
@@ -588,8 +592,24 @@ export class DistantStarField {
         varying float vKind;
         varying float vPhase;
 
+        vec3 applyDopplerShift(vec3 baseCol, float doppler) {
+          // Physically motivated blackbody chromatic shift for D = gamma * (1 + beta * cos(theta))
+          float shift = clamp(log2(max(0.2, doppler)), -1.8, 1.8);
+          vec3 blueTint = vec3(0.62, 0.80, 1.0);
+          vec3 violetTint = vec3(0.76, 0.72, 1.0);
+          vec3 redTint = vec3(1.0, 0.54, 0.26);
+          if (shift >= 0.0) {
+            float t1 = clamp(shift * 0.65, 0.0, 1.0);
+            float t2 = clamp((shift - 0.85) * 0.55, 0.0, 1.0);
+            vec3 c = mix(baseCol, max(baseCol, blueTint), t1 * 0.72);
+            return mix(c, violetTint, t2 * 0.42);
+          } else {
+            float tR = clamp(-shift * 0.7, 0.0, 1.0);
+            return mix(baseCol, baseCol * redTint + redTint * 0.18, tR * 0.8);
+          }
+        }
+
         void main() {
-          vColor = aColor;
           vKind = aStarKind;
           vPhase = aPhase;
 
@@ -610,10 +630,6 @@ export class DistantStarField {
           // while preserving rich isotropic deep-space stars around the galaxy
           float bandMask = mix(1.0, 1.0 - aSeed * 0.92, uExtragalacticMix);
           float scaledMag = mix(aMag * zoomDensityReveal, min(aMag * 1.15, 0.58) * 0.68, uExtragalacticMix);
-          vMag = scaledMag * bandMask * uGlobalOpacity;
-
-          // Delicate 4-point telescopic spider diffraction cross on bright anchor stars
-          vFlare = smoothstep(0.92, 1.62, aMag) * (1.0 - uExtragalacticMix * 0.65) * (0.9 + glint * 1.4);
 
           float rawShiftMag = length(uParallaxDelta);
           vec3 boundedDelta = rawShiftMag > 1e-4
@@ -621,15 +637,52 @@ export class DistantStarField {
             : vec3(0.0);
           vec3 shiftedPos = position - boundedDelta * (1.0 - aDepth) * uParallaxScale;
 
+          // Special-Relativistic Stellar Aberration & Doppler Shift on each real star
+          // cos(theta') = (cos(theta) + beta) / (1 + beta * cos(theta))
+          // D = gamma * (1 + beta * cos(theta))
+          float doppler = 1.0;
+          float relSizeBoost = 1.0;
+          float beta = clamp(uRelBeta, 0.0, 0.88);
+          if (beta > 0.002) {
+            float distR = length(shiftedPos);
+            if (distR > 1e-3) {
+              vec3 dHat = shiftedPos / distR;
+              vec3 vHat = normalize(uTravelDir);
+              float cosT = clamp(dot(dHat, vHat), -1.0, 1.0);
+              float denom = max(0.08, 1.0 + beta * cosT);
+              float cosTp = clamp((cosT + beta) / denom, -1.0, 1.0);
+              float sinTp = sqrt(max(0.0, 1.0 - cosTp * cosTp));
+              vec3 perp = dHat - vHat * cosT;
+              float perpLen = length(perp);
+              vec3 warpedDir = perpLen > 1e-5
+                ? (vHat * cosTp + (perp / perpLen) * sinTp)
+                : dHat;
+              shiftedPos = warpedDir * distR;
+
+              float gamma = inversesqrt(max(0.04, 1.0 - beta * beta));
+              doppler = gamma * denom;
+              // Softly tonemapped relativistic headlight beaming
+              float beam = clamp(pow(doppler, 0.62), 0.32, 2.35);
+              scaledMag *= beam;
+              relSizeBoost = clamp(0.86 + 0.24 * doppler, 0.72, 1.48);
+            }
+          }
+
+          vColor = beta > 0.002 ? applyDopplerShift(aColor, doppler) : aColor;
+          vMag = scaledMag * bandMask * uGlobalOpacity;
+
+          // Delicate 4-point telescopic spider diffraction cross on bright anchor stars
+          vFlare = smoothstep(0.92, 1.62, aMag) * (1.0 - uExtragalacticMix * 0.65) * (0.9 + glint * 1.4);
+
           vec4 mvPosition = modelViewMatrix * vec4(shiftedPos, 1.0);
           float viewDist = max(140.0, -mvPosition.z);
           float kindSizeMult = aStarKind > 2.5 ? 1.25 : (aStarKind > 0.5 ? 1.14 : 0.94);
           float sizeExtraScale = mix(1.0, 0.74, uExtragalacticMix);
           float sizeShimmer = 0.95 + 0.05 * vTwinkle;
           gl_PointSize = clamp(
-            aSize * 0.72 * kindSizeMult * sizeExtraScale * sizeShimmer * uPixelRatio * (1180.0 / viewDist),
+            aSize * 0.72 * kindSizeMult * sizeExtraScale * sizeShimmer * relSizeBoost * uPixelRatio * (1180.0 / viewDist),
             0.85,
-            mix(10.6, 3.8, uExtragalacticMix)
+            mix(11.4, 4.2, uExtragalacticMix)
           );
           vec4 clipPos = projectionMatrix * mvPosition;
           if (mvPosition.z < 0.0) {
@@ -720,7 +773,8 @@ export class DistantStarField {
   }
 
   /**
-   * Updates parallax relative to the camera's anchoring infinity boundary and scale-dependent opacity.
+   * Updates parallax relative to the camera's anchoring infinity boundary, scale-dependent opacity,
+   * and special-relativistic aberration + Doppler shift (beta = v/c along travelDir).
    * Zero per-frame heap allocations.
    */
   public update(
@@ -732,7 +786,9 @@ export class DistantStarField {
     parallaxGain = 1.0,
     extragalacticMix = 0.0,
     globalOpacity = 1.0,
-    densityBoost = 0.45
+    densityBoost = 0.45,
+    relBeta = 0.0,
+    travelDir?: THREE.Vector3
   ): void {
     this.points.position.copy(cameraWorldPos);
     this._parallaxDelta.subVectors(cameraWorldPos, anchorInfinityPos);
@@ -745,6 +801,10 @@ export class DistantStarField {
     this.material.uniforms.uExtragalacticMix.value = extragalacticMix;
     this.material.uniforms.uGlobalOpacity.value = globalOpacity;
     this.material.uniforms.uDensityBoost.value = densityBoost;
+    this.material.uniforms.uRelBeta.value = THREE.MathUtils.clamp(relBeta, 0, 0.88);
+    if (travelDir && travelDir.lengthSq() > 1e-6) {
+      this.material.uniforms.uTravelDir.value.copy(travelDir).normalize();
+    }
   }
 
   public dispose(): void {

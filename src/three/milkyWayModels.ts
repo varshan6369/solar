@@ -790,6 +790,82 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
   );
   solarSystemMarker.add(apexArrow);
 
+  // =========================================================================
+  // ORION-CYGNUS SPUR EXACT ENTRY / EXIT PORTAL GATE (8.178 kpc / 26,670 ly)
+  // =========================================================================
+  const portalGateGroup = new THREE.Group();
+  portalGateGroup.name = 'orion-spur-portal-gate';
+
+  const portalOuterMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const portalOuterRing = new THREE.Mesh(
+    new THREE.TorusGeometry(6.4, 0.11, 10, 64),
+    portalOuterMat
+  );
+  portalOuterRing.rotation.x = Math.PI / 2;
+  portalGateGroup.add(portalOuterRing);
+
+  const portalInnerMat = new THREE.MeshBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.65,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const portalInnerRing = new THREE.Mesh(
+    new THREE.TorusGeometry(5.1, 0.075, 8, 48),
+    portalInnerMat
+  );
+  portalInnerRing.rotation.x = Math.PI / 2;
+  portalGateGroup.add(portalInnerRing);
+
+  // 4 glowing diamond chevron brackets pointing inward to exact Sol coordinates
+  const chevronGeo = new THREE.ConeGeometry(0.46, 1.35, 4);
+  chevronGeo.rotateX(Math.PI / 2);
+  const chevronMat = new THREE.MeshBasicMaterial({
+    color: 0xbae6fd,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  for (let i = 0; i < 4; i++) {
+    const angle = (i * Math.PI) / 2;
+    const chev = new THREE.Mesh(chevronGeo, chevronMat);
+    chev.position.set(Math.cos(angle) * 7.6, 0, Math.sin(angle) * 7.6);
+    chev.lookAt(0, 0, 0);
+    portalGateGroup.add(chev);
+  }
+
+  // Vertical galactic-plane beacon spire so pilots spot the exact gate from anywhere
+  const spireGeo = new THREE.CylinderGeometry(0.055, 0.055, 24, 8, 1, true);
+  const spireMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.34,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const spire = new THREE.Mesh(spireGeo, spireMat);
+  portalGateGroup.add(spire);
+
+  // Polar marker diamonds above & below galactic plane
+  const capGeo = new THREE.OctahedronGeometry(0.45, 0);
+  const topCap = new THREE.Mesh(capGeo, chevronMat);
+  topCap.position.y = 12.2;
+  portalGateGroup.add(topCap);
+  const botCap = new THREE.Mesh(capGeo, chevronMat);
+  botCap.position.y = -12.2;
+  portalGateGroup.add(botCap);
+
+  solarSystemMarker.add(portalGateGroup);
+
   const solarHitProxy = new THREE.Mesh(
     new THREE.SphereGeometry(4.5, 14, 14),
     new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false })
@@ -819,6 +895,13 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     sgrAccretionMat.uniforms.uTime.value = elapsedVisual;
     sgrCoreGroup.rotation.y = elapsedVisual * 0.35;
     locatorRing.rotation.y = -elapsedVisual * 0.35;
+    portalGateGroup.rotation.y = elapsedVisual * 0.42;
+    const gatePulse = 0.5 + 0.5 * Math.sin(elapsedVisual * 2.8);
+    portalOuterMat.opacity = 0.48 + gatePulse * 0.38;
+    portalInnerMat.opacity = 0.42 + (1 - gatePulse) * 0.34;
+    const gateScale = 1 + gatePulse * 0.06;
+    portalOuterRing.scale.set(gateScale, gateScale, 1);
+    spireMat.opacity = 0.22 + gatePulse * 0.2;
 
     (corePoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
     (armPoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
