@@ -157,6 +157,8 @@ export function createInputController(ctx: InputControllerContext): InputControl
     keysDown.clear();
     isLookDragging = false;
     pointerSteerActive = false;
+    lastFreeHoverX = null;
+    lastFreeHoverY = null;
   };
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
@@ -178,7 +180,9 @@ export function createInputController(ctx: InputControllerContext): InputControl
   let pointerInsideCanvas = false;
   let pointerSteerActive = false;
   let pointerSteerX = 0;
-  let pointerSteerY = 0.12;
+  let pointerSteerY = 0;
+  let lastFreeHoverX: number | null = null;
+  let lastFreeHoverY: number | null = null;
   let hoverDirty = false;
   let lastHoverCheck = 0;
   let pointerButtons = 0;
@@ -318,30 +322,65 @@ export function createInputController(ctx: InputControllerContext): InputControl
       }
     }
 
-    if (propsRef.current.cameraMode === 'free' && (e.button === 0 || e.button === 2)) {
-      isLookDragging = true;
-      transitionRef.current.active = false;
-      syncLookAnglesFromCamera();
-      canvas.style.cursor = 'crosshair';
+    if (propsRef.current.cameraMode === 'free' && e.target === canvas) {
+      const isShipDesktopLeftClick =
+        Boolean(propsRef.current.spaceship?.active) &&
+        e.button === 0 &&
+        e.pointerType !== 'touch' &&
+        !e.altKey;
+
+      if (isShipDesktopLeftClick) {
+        if (
+          document.pointerLockElement !== canvas &&
+          typeof canvas.requestPointerLock === 'function'
+        ) {
+          try {
+            void Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+          } catch {
+            // Pointer lock may be unavailable in sandboxed iframes; unlocked 1:1 hover steering remains active
+          }
+        }
+        transitionRef.current.active = false;
+        lastFreeHoverX = e.clientX;
+        lastFreeHoverY = e.clientY;
+        canvas.style.cursor = 'crosshair';
+      } else if (e.button === 0 || e.button === 2) {
+        isLookDragging = true;
+        transitionRef.current.active = false;
+        syncLookAnglesFromCamera();
+        canvas.style.cursor = 'crosshair';
+      }
     }
   };
 
   const onPointerMove = (e: PointerEvent) => {
     pointerButtons = e.buttons;
-    if (document.pointerLockElement === canvas && propsRef.current.cameraMode === 'free') {
+    const isFreeMode = propsRef.current.cameraMode === 'free';
+
+    if (document.pointerLockElement === canvas && isFreeMode) {
       pointerSteerActive = false;
-      targetLookYaw -= e.movementX * 0.0026;
+      lastFreeHoverX = null;
+      lastFreeHoverY = null;
+      const mx = Math.max(-220, Math.min(220, e.movementX));
+      const my = Math.max(-220, Math.min(220, e.movementY));
+      if (Math.hypot(mx, my) > 1) {
+        transitionRef.current.active = false;
+      }
+      targetLookYaw -= mx * 0.0026;
       targetLookPitch = Math.max(
         -Math.PI * 0.48,
-        Math.min(Math.PI * 0.48, targetLookPitch - e.movementY * 0.0026)
+        Math.min(Math.PI * 0.48, targetLookPitch - my * 0.0026)
       );
       return;
     }
-    if (isLookDragging && propsRef.current.cameraMode === 'free') {
+
+    if (isLookDragging && isFreeMode) {
       const dx = e.clientX - prevPointerX;
       const dy = e.clientY - prevPointerY;
       prevPointerX = e.clientX;
       prevPointerY = e.clientY;
+      lastFreeHoverX = e.clientX;
+      lastFreeHoverY = e.clientY;
       if (Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) > 4) {
         suppressLabelClickRef.current = true;
       }
@@ -356,6 +395,8 @@ export function createInputController(ctx: InputControllerContext): InputControl
     if (e.target !== canvas) {
       pointerInsideCanvas = false;
       pointerSteerActive = false;
+      lastFreeHoverX = null;
+      lastFreeHoverY = null;
       hoverDirty = false;
       rayHoveredId = null;
       return;
@@ -363,11 +404,35 @@ export function createInputController(ctx: InputControllerContext): InputControl
 
     pointerInsideCanvas = true;
     updateRayMouse(e);
-    if (e.pointerType !== 'touch' && !e.altKey) {
+
+    if (isFreeMode && e.pointerType !== 'touch' && !e.altKey) {
+      // Direct 1:1 game-style cursor mouselook: stops turning the instant the mouse stops
+      if (lastFreeHoverX === null || lastFreeHoverY === null) {
+        lastFreeHoverX = e.clientX;
+        lastFreeHoverY = e.clientY;
+      } else {
+        const dx = e.clientX - lastFreeHoverX;
+        const dy = e.clientY - lastFreeHoverY;
+        lastFreeHoverX = e.clientX;
+        lastFreeHoverY = e.clientY;
+        if (Math.abs(dx) < 280 && Math.abs(dy) < 280) {
+          if (Math.hypot(dx, dy) > 1) {
+            transitionRef.current.active = false;
+          }
+          targetLookYaw -= dx * 0.0036;
+          targetLookPitch = Math.max(
+            -Math.PI * 0.48,
+            Math.min(Math.PI * 0.48, targetLookPitch - dy * 0.0036)
+          );
+        }
+      }
+      // Track normalized position only for gentle outer screen-edge pan fallback
       pointerSteerX = scratch.rayMouse.x;
       pointerSteerY = scratch.rayMouse.y;
       pointerSteerActive = true;
     } else {
+      lastFreeHoverX = null;
+      lastFreeHoverY = null;
       pointerSteerActive = false;
     }
     hoverDirty = true;
@@ -376,6 +441,8 @@ export function createInputController(ctx: InputControllerContext): InputControl
   const onPointerLeave = () => {
     pointerInsideCanvas = false;
     pointerSteerActive = false;
+    lastFreeHoverX = null;
+    lastFreeHoverY = null;
     hoverDirty = false;
     rayHoveredId = null;
     rayHoveredStellarId = null;
@@ -394,6 +461,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
     }
     if (e.target !== canvas) return;
     if (wasDragging && e.button === 2) return;
+    if (propsRef.current.spaceship?.active && document.pointerLockElement === canvas) return;
 
     const dist = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
     if (dist > 6) return;
@@ -567,12 +635,19 @@ export function createInputController(ctx: InputControllerContext): InputControl
     e.preventDefault();
   };
 
+  const onPointerLockChange = () => {
+    lastFreeHoverX = null;
+    lastFreeHoverY = null;
+    pointerSteerActive = false;
+  };
+
   canvas.style.cursor = 'grab';
   viewportEl.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointerleave', onPointerLeave);
   viewportEl.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
+  document.addEventListener('pointerlockchange', onPointerLockChange);
   viewportEl.addEventListener('wheel', onWheel, { passive: false, capture: true });
 
   const handleResize = () => {
@@ -730,6 +805,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
     viewportEl.removeEventListener('contextmenu', onContextMenu);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
+    document.removeEventListener('pointerlockchange', onPointerLockChange);
     viewportEl.removeEventListener('wheel', onWheel, true);
   };
 
@@ -771,7 +847,9 @@ export function createInputController(ctx: InputControllerContext): InputControl
     resetPointerSteer: () => {
       pointerSteerActive = false;
       pointerSteerX = 0;
-      pointerSteerY = 0.12;
+      pointerSteerY = 0;
+      lastFreeHoverX = null;
+      lastFreeHoverY = null;
     },
     isPointerInsideCanvas: () => pointerInsideCanvas,
     pollHover,

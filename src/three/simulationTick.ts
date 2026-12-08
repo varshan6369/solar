@@ -2412,7 +2412,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       }
 
       if (curCamMode === 'free' && !transitionRef.current.active) {
-        const lookAlpha = 1 - Math.exp(-24 * rawDt);
+        const lookAlpha = 1 - Math.exp(-32 * rawDt);
         const angles = inputController.getLookAngles();
         const nextYaw = angles.yaw + (angles.targetYaw - angles.yaw) * lookAlpha;
         const nextPitch = angles.pitch + (angles.targetPitch - angles.pitch) * lookAlpha;
@@ -2449,45 +2449,49 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         keysDown.has('ShiftRight') ||
         (isShipActive && keysDown.has('Space'));
 
-      // Reset pointer steer once upon entering ship mode so clicking the corner launch button doesn't spin the ship
-      if (isShipActive && !wasShipActiveForSteer) {
+      // Reset pointer steer anchor once upon entering free-fly or ship mode so clicking launch buttons never snaps the camera
+      const inDirectLookMode = curCamMode === 'free';
+      if (inDirectLookMode && !wasShipActiveForSteer) {
         inputController.resetPointerSteer();
       }
-      wasShipActiveForSteer = isShipActive;
+      wasShipActiveForSteer = inDirectLookMode;
 
-      // Mouse-pointer + Arrow-key direction steering when piloting (no right-click required)
-      if (isShipActive && curCamMode === 'free' && !transitionRef.current.active) {
+      // Direct 1:1 mouse movement is applied immediately inside inputController.onPointerMove.
+      // Here we add only: (1) a gentle outer 5% screen-edge pan when unlocked, and (2) Arrow-key steering in ship mode.
+      if (curCamMode === 'free' && !transitionRef.current.active) {
         let dYaw = 0;
         let dPitch = 0;
 
-        // 1. Free mouse-pointer virtual-joystick steering relative to the HUD reticle center (0, +0.12 NDC)
-        if (!inputController.getIsLookDragging()) {
+        // 1. Soft outer-edge pan fallback (allows continuous 360° turning even when Pointer Lock is off)
+        if (!document.pointerLockElement && !inputController.getIsLookDragging()) {
           const steer = inputController.getPointerSteer();
           if (steer.active) {
-            const ox = steer.x;
-            const oy = steer.y - 0.12;
-            const radial = Math.hypot(ox, oy);
-            const deadzone = 0.085;
-            if (radial > deadzone) {
-              const norm = Math.min(1, (radial - deadzone) / (0.95 - deadzone));
-              const curved = Math.pow(norm, 1.45);
-              const invR = 1 / radial;
-              dYaw -= ox * invR * curved * 2.05 * rawDt;
-              dPitch += oy * invR * curved * 1.45 * rawDt;
+            const edgeThreshold = 0.90;
+            const ax = Math.abs(steer.x);
+            const ay = Math.abs(steer.y);
+            if (ax > edgeThreshold) {
+              const t = Math.min(1, (ax - edgeThreshold) / (1 - edgeThreshold));
+              dYaw -= Math.sign(steer.x) * t * t * 1.45 * rawDt;
+            }
+            if (ay > edgeThreshold) {
+              const t = Math.min(1, (ay - edgeThreshold) / (1 - edgeThreshold));
+              dPitch += Math.sign(steer.y) * t * t * 1.05 * rawDt;
             }
           }
         }
 
-        // 2. Arrow-key direction pointer steering (↑↓ pitch, ←→ yaw; R/T pitch alias)
-        const yawTurnRate = 1.85;
-        const pitchTurnRate = 1.35;
-        const arrowYaw = (keysDown.has('ArrowRight') ? 1 : 0) - (keysDown.has('ArrowLeft') ? 1 : 0);
-        const arrowPitch =
-          (keysDown.has('ArrowUp') || keysDown.has('KeyR') ? 1 : 0) -
-          (keysDown.has('ArrowDown') || keysDown.has('KeyT') ? 1 : 0);
-        if (arrowYaw !== 0 || arrowPitch !== 0) {
-          dYaw -= arrowYaw * yawTurnRate * rawDt;
-          dPitch += arrowPitch * pitchTurnRate * rawDt;
+        // 2. Arrow-key direction pointer steering (↑↓ pitch, ←→ yaw; R/T pitch alias) when piloting
+        if (isShipActive) {
+          const yawTurnRate = 1.85;
+          const pitchTurnRate = 1.35;
+          const arrowYaw = (keysDown.has('ArrowRight') ? 1 : 0) - (keysDown.has('ArrowLeft') ? 1 : 0);
+          const arrowPitch =
+            (keysDown.has('ArrowUp') || keysDown.has('KeyR') ? 1 : 0) -
+            (keysDown.has('ArrowDown') || keysDown.has('KeyT') ? 1 : 0);
+          if (arrowYaw !== 0 || arrowPitch !== 0) {
+            dYaw -= arrowYaw * yawTurnRate * rawDt;
+            dPitch += arrowPitch * pitchTurnRate * rawDt;
+          }
         }
 
         if (dYaw !== 0 || dPitch !== 0) {
@@ -2502,8 +2506,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           prevShipPitch = angles.pitch;
           shipYawInit = true;
         }
-        shipFrameYawDelta = angles.yaw - prevShipYaw;
-        shipFramePitchDelta = angles.pitch - prevShipPitch;
+        // Normalize angular delta to a 60Hz reference step so ship banking is identical across 30/60/120/144Hz monitors
+        const norm60 = (1 / 60) / Math.max(0.004, rawDt);
+        shipFrameYawDelta = (angles.yaw - prevShipYaw) * norm60;
+        shipFramePitchDelta = (angles.pitch - prevShipPitch) * norm60;
         prevShipYaw = angles.yaw;
         prevShipPitch = angles.pitch;
       } else {

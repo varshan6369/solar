@@ -1244,25 +1244,25 @@ export function createPlayerSpaceshipRig(
       camera.updateProjectionMatrix();
     }
 
-    // Banking & organic flight attitude relative to camera
+    // Banking & organic flight attitude relative to camera (yawDelta/pitchDelta are 60Hz-normalized)
     const targetRoll = THREE.MathUtils.clamp(
-      -strafeInput * 0.46 + yawDelta * 14.0,
-      -0.62,
-      0.62
+      -strafeInput * 0.46 + yawDelta * 16.5,
+      -0.68,
+      0.68
     );
     const targetPitch = THREE.MathUtils.clamp(
-      climbInput * 0.16 + pitchDelta * 8.5,
+      climbInput * 0.16 + pitchDelta * 9.5,
+      -0.32,
+      0.32
+    );
+    const targetYaw = THREE.MathUtils.clamp(
+      -strafeInput * 0.14 + yawDelta * 6.4,
       -0.28,
       0.28
     );
-    const targetYaw = THREE.MathUtils.clamp(
-      -strafeInput * 0.14 + yawDelta * 5.2,
-      -0.24,
-      0.24
-    );
-    bankRoll = THREE.MathUtils.damp(bankRoll, targetRoll, 7.5, dt);
-    pitchOffset = THREE.MathUtils.damp(pitchOffset, targetPitch, 8.5, dt);
-    yawOffset = THREE.MathUtils.damp(yawOffset, targetYaw, 8.0, dt);
+    bankRoll = THREE.MathUtils.damp(bankRoll, targetRoll, 9.0, dt);
+    pitchOffset = THREE.MathUtils.damp(pitchOffset, targetPitch, 9.5, dt);
+    yawOffset = THREE.MathUtils.damp(yawOffset, targetYaw, 9.0, dt);
     recoilZ = THREE.MathUtils.damp(
       recoilZ,
       isBoosting ? -0.34 : forwardInput > 0 ? -0.14 : forwardInput < 0 ? 0.16 : 0,

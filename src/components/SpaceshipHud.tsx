@@ -60,71 +60,68 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
 
   const relBeta = telemetry.relBeta ?? 0;
 
-  // Lightweight zero-rerender DOM refs for the live game-style mouse-pointer direction indicator
-  const steerLineRef = useRef<SVGLineElement | null>(null);
-  const steerRingRef = useRef<SVGCircleElement | null>(null);
-  const steerArrowRef = useRef<SVGPathElement | null>(null);
-  const steerSvgRef = useRef<SVGSVGElement | null>(null);
+  // Lightweight zero-rerender DOM ref for a subtle center velocity pip that follows mouse deltas and springs back to center
+  const pipRef = useRef<SVGCircleElement | null>(null);
 
   useEffect(() => {
-    const hideIndicator = () => {
-      if (steerSvgRef.current) steerSvgRef.current.style.opacity = '0';
+    let lastX: number | null = null;
+    let lastY: number | null = null;
+    let resetTimer: number | null = null;
+
+    const resetPip = () => {
+      lastX = null;
+      lastY = null;
+      if (pipRef.current) {
+        pipRef.current.setAttribute('cx', '60');
+        pipRef.current.setAttribute('cy', '60');
+      }
     };
+
     const onMove = (e: PointerEvent) => {
-      const svg = steerSvgRef.current;
-      const line = steerLineRef.current;
-      const ring = steerRingRef.current;
-      const arrow = steerArrowRef.current;
-      if (!svg || !line || !ring || !arrow) return;
+      const pip = pipRef.current;
+      if (!pip) return;
+      const locked = Boolean(document.pointerLockElement);
       const isCanvas = e.target instanceof HTMLCanvasElement;
-      if (!isCanvas || e.pointerType === 'touch' || e.altKey || document.pointerLockElement) {
-        svg.style.opacity = '0';
+      if ((!locked && !isCanvas) || e.pointerType === 'touch' || e.altKey) {
+        resetPip();
         return;
       }
-      const w = window.innerWidth || 1;
-      const h = window.innerHeight || 1;
-      const cx = w * 0.5;
-      const cy = h * 0.44; // matches -6vh reticle offset (+0.12 NDC)
-      const dx = e.clientX - cx;
-      const dy = e.clientY - cy;
-      const dist = Math.hypot(dx, dy);
-      const deadzonePx = Math.min(w, h) * 0.042;
-      if (dist <= deadzonePx) {
-        svg.style.opacity = '0';
-        return;
+      let dx = 0;
+      let dy = 0;
+      if (locked) {
+        dx = Math.max(-180, Math.min(180, e.movementX));
+        dy = Math.max(-180, Math.min(180, e.movementY));
+      } else {
+        if (lastX === null || lastY === null) {
+          lastX = e.clientX;
+          lastY = e.clientY;
+          return;
+        }
+        dx = e.clientX - lastX;
+        dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        if (Math.abs(dx) >= 260 || Math.abs(dy) >= 260) {
+          resetPip();
+          return;
+        }
       }
-      const angle = Math.atan2(dy, dx);
-      const startX = cx + Math.cos(angle) * 24;
-      const startY = cy + Math.sin(angle) * 24;
-      const endX = e.clientX - Math.cos(angle) * 10;
-      const endY = e.clientY - Math.sin(angle) * 10;
-
-      line.setAttribute('x1', startX.toFixed(1));
-      line.setAttribute('y1', startY.toFixed(1));
-      line.setAttribute('x2', (dist > 36 ? endX : startX).toFixed(1));
-      line.setAttribute('y2', (dist > 36 ? endY : startY).toFixed(1));
-
-      ring.setAttribute('cx', e.clientX.toFixed(1));
-      ring.setAttribute('cy', e.clientY.toFixed(1));
-
-      const tipX = e.clientX + Math.cos(angle) * 14;
-      const tipY = e.clientY + Math.sin(angle) * 14;
-      const leftX = e.clientX + Math.cos(angle + 2.45) * 6;
-      const leftY = e.clientY + Math.sin(angle + 2.45) * 6;
-      const rightX = e.clientX + Math.cos(angle - 2.45) * 6;
-      const rightY = e.clientY + Math.sin(angle - 2.45) * 6;
-      arrow.setAttribute(
-        'd',
-        `M${tipX.toFixed(1)},${tipY.toFixed(1)} L${leftX.toFixed(1)},${leftY.toFixed(1)} L${rightX.toFixed(1)},${rightY.toFixed(1)} Z`
-      );
-
-      const alpha = Math.min(0.82, 0.25 + (dist - deadzonePx) / 260);
-      svg.style.opacity = alpha.toFixed(2);
+      const ox = Math.max(-16, Math.min(16, dx * 0.45));
+      const oy = Math.max(-16, Math.min(16, dy * 0.45));
+      pip.setAttribute('cx', (60 + ox).toFixed(1));
+      pip.setAttribute('cy', (60 + oy).toFixed(1));
+      if (resetTimer !== null) window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        if (pipRef.current) {
+          pipRef.current.setAttribute('cx', '60');
+          pipRef.current.setAttribute('cy', '60');
+        }
+      }, 85);
     };
 
     window.addEventListener('pointermove', onMove, { passive: true });
-    window.addEventListener('blur', hideIndicator);
-    document.addEventListener('mouseleave', hideIndicator);
+    window.addEventListener('blur', resetPip);
+    document.addEventListener('mouseleave', resetPip);
 
     const toggleLock = () => {
       try {
@@ -143,13 +140,13 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
     const onLockChange = () => {
       const locked = Boolean(document.pointerLockElement);
       setPointerLocked(locked);
-      if (locked) hideIndicator();
+      resetPip();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tgt = e.target;
       if (tgt instanceof HTMLInputElement || tgt instanceof HTMLTextAreaElement) return;
-      if (e.code === 'KeyM') {
+      if (e.code === 'KeyL') {
         e.preventDefault();
         toggleLock();
       }
@@ -157,9 +154,10 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
     document.addEventListener('pointerlockchange', onLockChange);
     window.addEventListener('keydown', onKey);
     return () => {
+      if (resetTimer !== null) window.clearTimeout(resetTimer);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('blur', hideIndicator);
-      document.removeEventListener('mouseleave', hideIndicator);
+      window.removeEventListener('blur', resetPip);
+      document.removeEventListener('mouseleave', resetPip);
       document.removeEventListener('pointerlockchange', onLockChange);
       window.removeEventListener('keydown', onKey);
       if (document.pointerLockElement) {
@@ -210,35 +208,10 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
         </div>
       )}
 
-      {/* Dynamic Mouse-Pointer Steering Tether (zero-click game flight aim) */}
-      <svg
-        ref={steerSvgRef}
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 w-full h-full transition-opacity duration-100"
-        style={{ opacity: 0 }}
-      >
-        <line
-          ref={steerLineRef}
-          stroke="#7dd3fc"
-          strokeOpacity="0.45"
-          strokeWidth="1.25"
-          strokeDasharray="4 6"
-        />
-        <circle
-          ref={steerRingRef}
-          r="8"
-          fill="none"
-          stroke="#bae6fd"
-          strokeOpacity="0.7"
-          strokeWidth="1.2"
-        />
-        <path ref={steerArrowRef} fill="#bae6fd" fillOpacity="0.85" />
-      </svg>
-
-      {/* Center Minimal Direction-Pointer Reticle & Artificial Horizon */}
+      {/* True-Center Flight Reticle & Artificial Horizon (matches exact camera flight ray) */}
       <div
         aria-hidden="true"
-        className="absolute inset-0 flex items-center justify-center -translate-y-[6vh]"
+        className="absolute inset-0 flex items-center justify-center"
       >
         <div
           className="relative w-28 h-28 flex items-center justify-center transition-transform duration-75"
@@ -248,26 +221,38 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
             <circle
               cx="60"
               cy="60"
-              r={relBeta > 0.25 ? 36 : 28}
+              r={relBeta > 0.25 ? 36 : 26}
               fill="none"
               stroke={relBeta > 0.25 ? '#93c5fd' : '#38bdf8'}
-              strokeOpacity={relBeta > 0.25 ? 0.42 : 0.24}
+              strokeOpacity={relBeta > 0.25 ? 0.42 : 0.26}
               strokeWidth="1.1"
               strokeDasharray="8 14"
             />
-            {/* Arrow-key directional pointer chevrons */}
-            <path d="M60,22 L56,28 L64,28 Z" fill="#7dd3fc" fillOpacity="0.45" />
-            <path d="M60,98 L56,92 L64,92 Z" fill="#7dd3fc" fillOpacity="0.32" />
-            <path d="M22,60 L28,56 L28,64 Z" fill="#7dd3fc" fillOpacity="0.38" />
-            <path d="M98,60 L92,56 L92,64 Z" fill="#7dd3fc" fillOpacity="0.38" />
-            <line x1="34" y1="60" x2="48" y2="60" stroke="#7dd3fc" strokeOpacity="0.44" strokeWidth="1.1" />
-            <line x1="72" y1="60" x2="86" y2="60" stroke="#7dd3fc" strokeOpacity="0.44" strokeWidth="1.1" />
+            <path d="M60,24 L56.5,29.5 L63.5,29.5 Z" fill="#7dd3fc" fillOpacity="0.45" />
+            <path d="M60,96 L56.5,90.5 L63.5,90.5 Z" fill="#7dd3fc" fillOpacity="0.32" />
+            <path d="M24,60 L29.5,56.5 L29.5,63.5 Z" fill="#7dd3fc" fillOpacity="0.38" />
+            <path d="M96,60 L90.5,56.5 L90.5,63.5 Z" fill="#7dd3fc" fillOpacity="0.38" />
+            <line x1="35" y1="60" x2="49" y2="60" stroke="#7dd3fc" strokeOpacity="0.46" strokeWidth="1.1" />
+            <line x1="71" y1="60" x2="85" y2="60" stroke="#7dd3fc" strokeOpacity="0.46" strokeWidth="1.1" />
+            {/* Fixed center bore-sight dot */}
             <circle
               cx="60"
               cy="60"
-              r="2.1"
+              r="1.9"
               fill={relBeta > 0.25 ? '#dbeafe' : '#e0f2fe'}
-              fillOpacity="0.88"
+              fillOpacity="0.92"
+            />
+            {/* Dynamic cursor-turn velocity pip (springs back to dead-center when idle) */}
+            <circle
+              ref={pipRef}
+              cx="60"
+              cy="60"
+              r="4.2"
+              fill="none"
+              stroke="#bae6fd"
+              strokeOpacity="0.72"
+              strokeWidth="1.15"
+              style={{ transition: 'cx 90ms ease-out, cy 90ms ease-out' }}
             />
           </svg>
         </div>
@@ -371,7 +356,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
               handleTogglePointerLock();
             }}
             aria-pressed={pointerLocked}
-            title="Toggle FPS Pointer Lock (M) · Esc releases cursor"
+            title="Toggle 360° Cursor Lock (L) · Esc releases"
             className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer ${
               pointerLocked
                 ? 'bg-sky-400/25 border-sky-400/55 text-sky-100'
@@ -379,7 +364,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
             }`}
           >
             <Crosshair className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-            <span>{pointerLocked ? 'Locked' : 'FPS Lock'}</span>
+            <span>{pointerLocked ? '360° Locked' : '360° Lock'}</span>
           </button>
         </div>
       </div>
@@ -561,7 +546,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
           </span>
         </div>
         <div className="font-mono text-[10px] text-slate-400/90 drop-shadow">
-          Mouse / ↑↓←→ steer · W/S fly · A/D strafe · E/Q climb · Shift/Space boost · Z stop · 1–8 jump
+          Move mouse to steer · Click/L for 360° lock · Alt hold UI · WASD fly · ↑↓←→ turn · Shift/Space boost · Z stop · 1–8 jump
         </div>
       </div>
     </div>

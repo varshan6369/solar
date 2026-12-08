@@ -1168,6 +1168,14 @@ export default function App() {
       } else if (e.key === 'h' || e.key === 'H') {
         setDockCollapsed((c) => !c);
       } else if (e.key === 'Escape') {
+        if (document.pointerLockElement) {
+          try {
+            document.exitPointerLock?.();
+          } catch {
+            // Ignore unlock error
+          }
+          return;
+        }
         if (spaceship.active) {
           setSpaceship((s) => ({ ...s, active: false, cruise: false, boosting: false }));
           setCameraMode('orbit');
