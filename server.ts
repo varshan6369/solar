@@ -1082,7 +1082,7 @@ async function startServer(): Promise<void> {
   // ── NASA Solar System Treks WMTS Terrain Tile Proxy (Cycle 4) ──────────────
   const TREK_LAYER_ALLOWLIST: Record<
     string,
-    { body: 'Moon' | 'Mars'; layer: string; ext: 'jpg' | 'png'; maxZoom: number; mime: string }
+    { body: 'Moon' | 'Mars' | 'Mercury' | 'Ceres' | 'Vesta'; layer: string; ext: 'jpg' | 'png'; maxZoom: number; mime: string }
   > = {
     'moon-albedo': {
       body: 'Moon',
@@ -1110,6 +1110,34 @@ async function startServer(): Promise<void> {
       layer: 'Mars_MGS_MOLA_ClrShade_merge_global_463m',
       ext: 'jpg',
       maxZoom: 6,
+      mime: 'image/jpeg',
+    },
+    'mercury-color': {
+      body: 'Mercury',
+      layer: 'Mercury_MESSENGER_MDIS_Basemap_EnhancedColor_Mosaic_Global_665m',
+      ext: 'jpg',
+      maxZoom: 5,
+      mime: 'image/jpeg',
+    },
+    'mercury-bdr': {
+      body: 'Mercury',
+      layer: 'Mercury_MESSENGER_MDIS_Basemap_BDR_Mosaic_Global_166m',
+      ext: 'jpg',
+      maxZoom: 6,
+      mime: 'image/jpeg',
+    },
+    'ceres-relief': {
+      body: 'Ceres',
+      layer: 'Ceres_Dawn_FC_HAMO_ClrShade_DLR_Global_60ppd_Oct2016',
+      ext: 'jpg',
+      maxZoom: 5,
+      mime: 'image/jpeg',
+    },
+    'vesta-albedo': {
+      body: 'Vesta',
+      layer: 'Vesta_Dawn_FC_HAMO_Mosaic_Global_74ppd',
+      ext: 'jpg',
+      maxZoom: 5,
       mime: 'image/jpeg',
     },
   };

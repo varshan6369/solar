@@ -20,9 +20,14 @@ import {
   NASA_TREK_LAYERS,
   buildUpstreamTrekTileUrl,
   classifyTrekHttpStatus,
+  getTrekLayerSpec,
   getTrekTileCacheKey,
   latLonToWmtsTile,
 } from './nasaTrekTiles.ts';
+import {
+  OBSERVATORY_PROFILES,
+  resolveProfileEpochDate,
+} from './observatoryProfiles.ts';
 import {
   extrapolateSyncedJd,
   resolveRoomWsOrigin,
@@ -205,3 +210,33 @@ test('WebSocket origin resolution and velocity-aware synced epoch extrapolation'
   );
   assert.equal(extrap, jd0 + 20);
 });
+
+test('Expanded NASA Trek layers cover Moon, Mars, Mercury, Ceres, and Vesta with non-elevation honesty', () => {
+  for (const body of ['moon', 'mars', 'mercury', 'ceres', 'vesta'] as const) {
+    const spec = getTrekLayerSpec(body, 'albedo');
+    assert.ok(spec, `missing layer for ${body}`);
+    assert.equal(spec.supportsNumericElevation, false);
+    assert.equal(spec.projection, 'EQ:default028mm');
+    const built = buildUpstreamTrekTileUrl(spec.id, 0, 0, 0);
+    assert.ok(built?.url.startsWith('https://trek.nasa.gov/tiles/'));
+  }
+  assert.ok(Object.keys(NASA_TREK_LAYERS).length >= 8);
+});
+
+test('OpenSpace-inspired observatory profiles have unique IDs, valid epochs, and eclipse alignment disclosures', () => {
+  const ids = new Set<string>();
+  const now = new Date('2026-06-01T12:00:00Z');
+  for (const p of OBSERVATORY_PROFILES) {
+    assert.equal(ids.has(p.id), false, `duplicate profile ${p.id}`);
+    ids.add(p.id);
+    const resolved = resolveProfileEpochDate(p, now);
+    assert.ok(!Number.isNaN(resolved.getTime()));
+    if (p.category === 'eclipse') {
+      assert.ok(p.accuracyBadge && /illustrative/i.test(p.accuracyBadge));
+    }
+  }
+  assert.ok(ids.has('default'));
+  assert.ok(ids.has('eclipse-2026'));
+  assert.ok(ids.has('missions-live'));
+});
+

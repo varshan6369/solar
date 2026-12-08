@@ -131,12 +131,16 @@ function parseJsonPreservingBigInts(raw: string): unknown {
 
 const TREK_ALLOWLIST: Record<
   string,
-  { body: 'Moon' | 'Mars'; layer: string; ext: 'jpg' | 'png'; maxZoom: number; mime: string }
+  { body: 'Moon' | 'Mars' | 'Mercury' | 'Ceres' | 'Vesta'; layer: string; ext: 'jpg' | 'png'; maxZoom: number; mime: string }
 > = {
   'moon-albedo': { body: 'Moon', layer: 'LRO_WAC_Mosaic_Global_303ppd_v02', ext: 'jpg', maxZoom: 6, mime: 'image/jpeg' },
   'moon-relief': { body: 'Moon', layer: 'LRO_LOLA_ClrShade_Global_128ppd_v04', ext: 'jpg', maxZoom: 5, mime: 'image/jpeg' },
   'mars-albedo': { body: 'Mars', layer: 'Mars_Viking_MDIM21_ClrMosaic_global_232m', ext: 'jpg', maxZoom: 6, mime: 'image/jpeg' },
   'mars-relief': { body: 'Mars', layer: 'Mars_MGS_MOLA_ClrShade_merge_global_463m', ext: 'jpg', maxZoom: 6, mime: 'image/jpeg' },
+  'mercury-color': { body: 'Mercury', layer: 'Mercury_MESSENGER_MDIS_Basemap_EnhancedColor_Mosaic_Global_665m', ext: 'jpg', maxZoom: 5, mime: 'image/jpeg' },
+  'mercury-bdr': { body: 'Mercury', layer: 'Mercury_MESSENGER_MDIS_Basemap_BDR_Mosaic_Global_166m', ext: 'jpg', maxZoom: 6, mime: 'image/jpeg' },
+  'ceres-relief': { body: 'Ceres', layer: 'Ceres_Dawn_FC_HAMO_ClrShade_DLR_Global_60ppd_Oct2016', ext: 'jpg', maxZoom: 5, mime: 'image/jpeg' },
+  'vesta-albedo': { body: 'Vesta', layer: 'Vesta_Dawn_FC_HAMO_Mosaic_Global_74ppd', ext: 'jpg', maxZoom: 5, mime: 'image/jpeg' },
 };
 
 const FALLBACK_EXOPLANETS = [
@@ -157,7 +161,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   const url = new URL(req.url || '/', `https://${req.headers.host || 'localhost'}`);
-  const pathname = url.pathname.replace(/\/+$/, '');
+  const rewrittenPath = url.searchParams.get('__path');
+  const rawPathname =
+    rewrittenPath !== null && (url.pathname === '/api' || url.pathname === '/api/' || url.pathname === '/api/index')
+      ? `/api/${rewrittenPath.replace(/^\/+/, '')}`
+      : url.pathname;
+  const pathname = rawPathname.replace(/\/+$/, '');
 
   if (pathname === '/api/nasa/apod') {
     try {

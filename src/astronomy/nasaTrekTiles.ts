@@ -6,14 +6,14 @@
  * via a same-origin Express caching proxy (`/api/trek/tile/...`).
  */
 
-export type TrekBodyKey = 'moon' | 'mars';
+export type TrekBodyKey = 'moon' | 'mars' | 'mercury' | 'ceres' | 'vesta';
 export type TrekLayerMode = 'albedo' | 'relief';
 export type TrekDataKind = 'imagery-mosaic' | 'shaded-relief-rgb';
 
 export interface TrekLayerSpec {
   id: string;
   body: TrekBodyKey;
-  trekBodyPath: 'Moon' | 'Mars';
+  trekBodyPath: 'Moon' | 'Mars' | 'Mercury' | 'Ceres' | 'Vesta';
   mode: TrekLayerMode;
   /** Explicit data honesty: WMTS JPG/PNG hillshades are RGB visuals, NOT numeric elevation meters */
   dataKind: TrekDataKind;
@@ -87,6 +87,66 @@ export const NASA_TREK_LAYERS: Record<string, TrekLayerSpec> = {
     ext: 'jpg',
     maxZoom: 6,
     elevationSpanM: 29400,
+  },
+  'mercury-color': {
+    id: 'mercury-color',
+    body: 'mercury',
+    trekBodyPath: 'Mercury',
+    mode: 'albedo',
+    dataKind: 'imagery-mosaic',
+    supportsNumericElevation: false,
+    projection: 'EQ:default028mm',
+    label: 'MESSENGER MDIS Enhanced Color',
+    attribution: 'NASA / JHUAPL / Carnegie MESSENGER MDIS',
+    wmtsLayer: 'Mercury_MESSENGER_MDIS_Basemap_EnhancedColor_Mosaic_Global_665m',
+    ext: 'jpg',
+    maxZoom: 5,
+    elevationSpanM: 9850,
+  },
+  'mercury-bdr': {
+    id: 'mercury-bdr',
+    body: 'mercury',
+    trekBodyPath: 'Mercury',
+    mode: 'relief',
+    dataKind: 'imagery-mosaic',
+    supportsNumericElevation: false,
+    projection: 'EQ:default028mm',
+    label: 'MESSENGER MDIS Monochrome BDR (166m)',
+    attribution: 'NASA / JHUAPL / Carnegie MESSENGER MDIS',
+    wmtsLayer: 'Mercury_MESSENGER_MDIS_Basemap_BDR_Mosaic_Global_166m',
+    ext: 'jpg',
+    maxZoom: 6,
+    elevationSpanM: 9850,
+  },
+  'ceres-relief': {
+    id: 'ceres-relief',
+    body: 'ceres',
+    trekBodyPath: 'Ceres',
+    mode: 'relief',
+    dataKind: 'shaded-relief-rgb',
+    supportsNumericElevation: false,
+    projection: 'EQ:default028mm',
+    label: 'Dawn FC HAMO Color Shaded Relief (Visual)',
+    attribution: 'NASA / JPL-Caltech / UCLA / MPS / DLR Dawn',
+    wmtsLayer: 'Ceres_Dawn_FC_HAMO_ClrShade_DLR_Global_60ppd_Oct2016',
+    ext: 'jpg',
+    maxZoom: 5,
+    elevationSpanM: 15000,
+  },
+  'vesta-albedo': {
+    id: 'vesta-albedo',
+    body: 'vesta',
+    trekBodyPath: 'Vesta',
+    mode: 'albedo',
+    dataKind: 'imagery-mosaic',
+    supportsNumericElevation: false,
+    projection: 'EQ:default028mm',
+    label: 'Dawn FC HAMO Global Mosaic (74ppd)',
+    attribution: 'NASA / JPL-Caltech / UCLA / MPS / DLR Dawn',
+    wmtsLayer: 'Vesta_Dawn_FC_HAMO_Mosaic_Global_74ppd',
+    ext: 'jpg',
+    maxZoom: 5,
+    elevationSpanM: 41000,
   },
 };
 
@@ -172,17 +232,67 @@ export const NASA_TERRAIN_SITES: ReadonlyArray<NasaTerrainSite> = [
     defaultZoom: 3,
     elevationKm: -4.5,
   },
+  {
+    id: 'mercury-caloris',
+    body: 'mercury',
+    name: 'Caloris Basin',
+    subtitle: '1,550 km ringed impact basin',
+    latDeg: 30.5,
+    lonDeg: -170.2,
+    defaultZoom: 2,
+    elevationKm: -2.0,
+  },
+  {
+    id: 'mercury-rachmaninoff',
+    body: 'mercury',
+    name: 'Rachmaninoff Basin',
+    subtitle: '306 km double-ring peak basin',
+    latDeg: 27.6,
+    lonDeg: 57.6,
+    defaultZoom: 3,
+    elevationKm: -5.4,
+  },
+  {
+    id: 'ceres-occator',
+    body: 'ceres',
+    name: 'Occator Crater (Cerealia Facula)',
+    subtitle: 'Bright sodium-carbonate salt dome',
+    latDeg: 19.82,
+    lonDeg: -120.67,
+    defaultZoom: 3,
+    elevationKm: -3.5,
+  },
+  {
+    id: 'vesta-rheasilvia',
+    body: 'vesta',
+    name: 'Rheasilvia Basin',
+    subtitle: '505 km south-polar impact basin · 22 km peak',
+    latDeg: -71.95,
+    lonDeg: 86.3,
+    defaultZoom: 2,
+    elevationKm: 22.0,
+  },
 ];
 
 export function resolveTrekBodyForPlanetName(name: string): TrekBodyKey | null {
   const lower = name.trim().toLowerCase();
   if (lower === 'moon' || lower === 'luna' || lower === 'earth moon') return 'moon';
   if (lower === 'mars') return 'mars';
+  if (lower === 'mercury') return 'mercury';
+  if (lower === 'ceres') return 'ceres';
+  if (lower === 'vesta') return 'vesta';
   return null;
 }
 
 export function getTrekLayerSpec(body: TrekBodyKey, mode: TrekLayerMode): TrekLayerSpec {
-  return NASA_TREK_LAYERS[`${body}-${mode}`];
+  const direct = NASA_TREK_LAYERS[`${body}-${mode}`];
+  if (direct) return direct;
+  const all = Object.values(NASA_TREK_LAYERS);
+  return (
+    all.find((l) => l.body === body && l.mode === mode) ??
+    all.find((l) => l.body === body) ??
+    NASA_TREK_LAYERS['moon-albedo']
+  );
 }
 
 /**

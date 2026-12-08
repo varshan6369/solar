@@ -6,6 +6,7 @@ import {
   Compass,
   Globe,
   Info,
+  Layers,
   Navigation,
   Orbit,
   Palette,
@@ -60,6 +61,8 @@ interface HeaderBarProps {
   onToggleTogether: () => void;
   bookmarksOpen: boolean;
   onToggleBookmarks: () => void;
+  toolsOpen: boolean;
+  onToggleTools: () => void;
   onSyncLive: () => void;
   onOpenCredits: () => void;
 }
@@ -158,6 +161,8 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
   onToggleTogether,
   bookmarksOpen,
   onToggleBookmarks,
+  toolsOpen,
+  onToggleTools,
   onSyncLive,
   onOpenCredits,
 }) => {
@@ -575,6 +580,22 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            data-testid="observatory-tools-btn"
+            onClick={onToggleTools}
+            aria-pressed={toolsOpen}
+            title="Observatory Tools: Mission Planner, NASA Trek Tiles, Gaia DR3, Profiles & Sync"
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              toolsOpen
+                ? 'glass-control-active text-white'
+                : 'glass-control text-slate-200 hover:text-white'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+            <span className="hidden lg:inline">Tools</span>
+          </button>
 
           <button
             type="button"

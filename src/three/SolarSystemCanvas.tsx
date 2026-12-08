@@ -26,6 +26,7 @@ import { createLabelProjector } from './labelProjector';
 import { createSolarScene } from './sceneSetup';
 import { startSimulationLoop } from './simulationTick';
 import { createRemotePeerShipMesh, SHIP_HULL_CATALOG } from './playerSpaceship';
+import { createMissionArcOverlay, MissionArcOverlayHandles } from './missionArcOverlay';
 
 const PEER_HULL_LABELS = new Map(SHIP_HULL_CATALOG.map((h) => [h.id, h.label]));
 import { EXTRAGALACTIC_BY_ID, EXTRAGALACTIC_CATALOG } from '../astronomy/extragalacticCatalog';
@@ -170,11 +171,15 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   onCameraPose,
   spaceship,
   onSpaceshipTelemetry,
+  missionPlan,
+  missionArcVisible,
+  missionProgress,
   paused,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const activeHandlesRef = useRef<ReturnType<typeof createSolarScene> | null>(null);
+  const missionOverlayRef = useRef<MissionArcOverlayHandles | null>(null);
   const peerMarkerRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const roomPeersRef = useRef(roomPeers);
   const selfPeerIdRef = useRef(selfPeerId);
@@ -781,6 +786,29 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       protectUntil: performance.now() + 450,
     };
   }, [peerWarpRequest]);
+
+  // Pre-allocated 3D Mission Transfer Arc overlay (created once per scene, updated in place)
+  useEffect(() => {
+    if (!sceneReady) return;
+    const handles = activeHandlesRef.current;
+    if (!handles) return;
+    const overlay = createMissionArcOverlay();
+    handles.scene.add(overlay.group);
+    missionOverlayRef.current = overlay;
+    return () => {
+      handles.scene.remove(overlay.group);
+      overlay.dispose();
+      missionOverlayRef.current = null;
+    };
+  }, [sceneReady]);
+
+  useEffect(() => {
+    missionOverlayRef.current?.update(
+      missionPlan ?? null,
+      missionProgress ?? 0,
+      Boolean(missionArcVisible) && viewMode === 'solar'
+    );
+  }, [missionPlan, missionProgress, missionArcVisible, viewMode, sceneReady]);
 
   // Real-time multiplayer beacon projection, pose telemetry, & damped leader follow
   const isInMultiplayerRoom = Boolean(selfPeerId);

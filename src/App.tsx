@@ -74,6 +74,13 @@ const LiveFeedsDrawer = lazy(() =>
 const BookmarksDrawer = lazy(() =>
   import('./components/BookmarksDrawer').then((m) => ({ default: m.BookmarksDrawer }))
 );
+const ObservatoryToolsDrawer = lazy(() =>
+  import('./components/ObservatoryToolsDrawer').then((m) => ({
+    default: m.ObservatoryToolsDrawer,
+  }))
+);
+import { MissionPlanResult } from './astronomy/orbitalMission';
+import { ObservatoryProfile, resolveProfileEpochDate } from './astronomy/observatoryProfiles';
 const CreditsModal = lazy(() =>
   import('./components/CreditsModal').then((m) => ({ default: m.CreditsModal }))
 );
@@ -200,8 +207,11 @@ export default function App() {
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [showCredits, setShowCredits] = useState<boolean>(false);
   const [activeDrawer, setActiveDrawer] = useState<
-    'none' | 'livefeeds' | 'exoplanets' | 'together' | 'bookmarks'
+    'none' | 'livefeeds' | 'exoplanets' | 'together' | 'bookmarks' | 'tools'
   >('none');
+  const [activeMissionPlan, setActiveMissionPlan] = useState<MissionPlanResult | null>(null);
+  const [missionArcVisible, setMissionArcVisible] = useState<boolean>(false);
+  const [missionProgress, setMissionProgress] = useState<number>(0);
   const [pickedSkyStar, setPickedSkyStar] = useState<PickedSkyStar | null>(null);
   const [activeCustomTour, setActiveCustomTour] = useState<{
     tour: CustomTour;
@@ -233,6 +243,7 @@ export default function App() {
   const showExoplanets = activeDrawer === 'exoplanets';
   const showTogether = activeDrawer === 'together';
   const showBookmarks = activeDrawer === 'bookmarks';
+  const showTools = activeDrawer === 'tools';
 
   const [overviewNonce, setOverviewNonce] = useState<number>(0);
   const [flyToNonce, setFlyToNonce] = useState<number>(0);
@@ -1168,12 +1179,19 @@ export default function App() {
       } else if (e.key === 'h' || e.key === 'H') {
         setDockCollapsed((c) => !c);
       } else if (e.key === 'Escape') {
+        // Centralized priority stack:
+        // 1. Pointer lock -> 2. Credits / active drawer (Tools, LiveFeeds, Exoplanets, Together, Bookmarks)
+        // -> 3. Spaceship -> 4. Exoplanet surface/orbit -> 5. Return overview
         if (document.pointerLockElement) {
           try {
             document.exitPointerLock?.();
           } catch {
             // Ignore unlock error
           }
+          return;
+        }
+        if (activeDrawer !== 'none') {
+          setActiveDrawer('none');
           return;
         }
         if (spaceship.active) {
@@ -1195,6 +1213,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    activeDrawer,
     activeExoplanet,
     exoplanetMode,
     handleChangeViewMode,
@@ -1314,6 +1333,9 @@ export default function App() {
         onCameraPose={!activeExoplanet ? handleBroadcastCameraPose : undefined}
         spaceship={activeExoplanet ? DEFAULT_SPACESHIP_STATE : spaceship}
         onSpaceshipTelemetry={setShipTelemetry}
+        missionPlan={activeMissionPlan}
+        missionArcVisible={missionArcVisible}
+        missionProgress={missionProgress}
         paused={activeExoplanet !== null}
       />
 
@@ -1424,6 +1446,10 @@ export default function App() {
         bookmarksOpen={showBookmarks}
         onToggleBookmarks={() =>
           setActiveDrawer((d) => (d === 'bookmarks' ? 'none' : 'bookmarks'))
+        }
+        toolsOpen={showTools}
+        onToggleTools={() =>
+          setActiveDrawer((d) => (d === 'tools' ? 'none' : 'tools'))
         }
         onSyncLive={handleSyncLive}
         onOpenCredits={handleOpenCredits}
@@ -1790,6 +1816,60 @@ export default function App() {
             activePlanetName={activeExoplanet?.name ?? null}
             onClose={() => setActiveDrawer('none')}
             onVisitPlanet={handleVisitExoplanet}
+          />
+        </Suspense>
+      )}
+
+      {showTools && (
+        <Suspense fallback={null}>
+          <ObservatoryToolsDrawer
+            open={showTools}
+            onClose={() => setActiveDrawer('none')}
+            simUtcDate={snapshot.utcDate}
+            activeMissionPlan={activeMissionPlan}
+            missionArcVisible={missionArcVisible}
+            missionProgress={missionProgress}
+            onChangeMissionPlan={setActiveMissionPlan}
+            onToggleMissionArcVisible={setMissionArcVisible}
+            onChangeMissionProgress={setMissionProgress}
+            onSelectSolarBody={(id) => {
+              if (activeExoplanet) setActiveExoplanet(null);
+              if (viewMode !== 'solar') handleChangeViewMode('solar');
+              handleSelectBody(id);
+            }}
+            onApplyProfile={(profile: ObservatoryProfile) => {
+              if (activeExoplanet) setActiveExoplanet(null);
+              handleChangeViewMode(profile.viewMode);
+              setShowOrbits(profile.layers.showOrbits);
+              setShowBelts(profile.layers.showBelts);
+              setShowLabels(profile.layers.showLabels);
+              setShowVectors(profile.layers.showVectors);
+              setShowConstellations(profile.layers.showConstellations);
+              setShowSolarFlares(profile.layers.showSolarFlares);
+              setShowGravityWell(profile.layers.showGravityWell);
+              setSpeedDaysPerSec(profile.speedDaysPerSec);
+              setIsPlaying(!profile.paused);
+              if (profile.epochIso === 'live') {
+                handleSyncLive();
+              } else {
+                const targetDate = resolveProfileEpochDate(profile);
+                setEpochJumpRequest((prev) => ({
+                  jd: dateToJulianDate(targetDate),
+                  nonce: (prev?.nonce ?? 0) + 1,
+                }));
+              }
+              if (profile.viewMode === 'solar') {
+                handleSelectBody(profile.focusBodyId);
+              }
+            }}
+            onOpenTogether={() => setActiveDrawer('together')}
+            roomPeerCount={roomSnap.status === 'connected' ? roomSnap.peers.length : 0}
+            roomCode={roomSnap.status === 'connected' ? roomSnap.roomCode : null}
+            isRoomHost={
+              roomSnap.status === 'connected' &&
+              Boolean(roomSnap.selfId) &&
+              roomSnap.leaderId === roomSnap.selfId
+            }
           />
         </Suspense>
       )}

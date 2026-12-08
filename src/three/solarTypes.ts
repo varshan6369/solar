@@ -15,6 +15,7 @@ import {
   SolarBarycenterTelemetry,
 } from '../astronomy/ephemeris';
 import { ExoticOrbitalTelemetry, GalacticState } from '../astronomy/galactic';
+import { MissionPlanResult } from '../astronomy/orbitalMission';
 import {
   GravityWellAssembly,
   MoonAssembly,
@@ -212,6 +213,9 @@ export interface SolarSystemCanvasProps {
   onCameraPose?: (pos: [number, number, number], target: [number, number, number]) => void;
   spaceship?: SpaceshipControlState;
   onSpaceshipTelemetry?: (telemetry: SpaceshipTelemetry) => void;
+  missionPlan?: MissionPlanResult | null;
+  missionArcVisible?: boolean;
+  missionProgress?: number;
   paused?: boolean;
 }
 

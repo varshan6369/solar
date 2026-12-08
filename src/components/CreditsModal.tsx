@@ -58,6 +58,20 @@ const CATALOG_CREDIT_ITEMS = [
     details:
       'TRAPPIST-1 seven-planet orbital periods (1.5–19 d, Agol et al. 2021) plus neutron star spin periods (Vela 89 ms, Geminga 237 ms) and thermal parameters.',
   },
+  {
+    title: 'Observatory Scenario Architecture & GlobeBrowsing Concepts',
+    source: 'OpenSpace Project (MIT License, Copyright 2014–2026)',
+    url: 'https://github.com/OpenSpace/OpenSpace',
+    details:
+      'Scenario profile structure (default, eclipse, nightsky, missions, spaceweather) and public planetary WMTS layer patterns adapted under MIT license with attribution.',
+  },
+  {
+    title: 'Planetary WMTS Tile Mosaics & Shaded Relief',
+    source: 'NASA Solar System Treks (Public Domain)',
+    url: 'https://trek.nasa.gov/',
+    details:
+      'Live OGC equirectangular WMTS visual imagery and color shaded-relief mosaics for Moon (LRO WAC/LOLA), Mars (Viking/MOLA), Mercury (MESSENGER MDIS), Ceres (Dawn), and Vesta (Dawn).',
+  },
 ];
 
 export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => {
