@@ -71,6 +71,85 @@ export function makeEventId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export interface PlanetariumSyncState {
+  presenterLocked: boolean;
+  simJd: number | null;
+  speedDaysPerSec: number | null;
+  isPlaying: boolean | null;
+  viewMode: string | null;
+  selectedId: string | null;
+  updatedAt: number;
+  updatedBy: string | null;
+}
+
+export interface PlanetariumLaserState {
+  active: boolean;
+  origin: [number, number, number] | null;
+  target: [number, number, number] | null;
+  label: string;
+  color: string;
+  authorId: string | null;
+  authorName: string;
+  updatedAt: number;
+}
+
+export const DEFAULT_PLANETARIUM_STATE: PlanetariumSyncState = {
+  presenterLocked: false,
+  simJd: null,
+  speedDaysPerSec: null,
+  isPlaying: null,
+  viewMode: null,
+  selectedId: null,
+  updatedAt: 0,
+  updatedBy: null,
+};
+
+export const DEFAULT_LASER_STATE: PlanetariumLaserState = {
+  active: false,
+  origin: null,
+  target: null,
+  label: '',
+  color: '#38bdf8',
+  authorId: null,
+  authorName: '',
+  updatedAt: 0,
+};
+
+/**
+ * Velocity-aware extrapolation of a synced Julian Date so guest planets advance
+ * smoothly between host sync packets without visible stutter-stepping.
+ */
+export function extrapolateSyncedJd(
+  state: PlanetariumSyncState,
+  nowMs = Date.now()
+): number | null {
+  if (state.simJd === null || !Number.isFinite(state.simJd)) return null;
+  if (!state.isPlaying || state.speedDaysPerSec === null || !Number.isFinite(state.speedDaysPerSec)) {
+    return state.simJd;
+  }
+  const elapsedSec = Math.max(0, Math.min(30, (nowMs - state.updatedAt) / 1000));
+  return state.simJd + state.speedDaysPerSec * elapsedSec;
+}
+
+/**
+ * Resolves the WebSocket origin from optional VITE_WS_ORIGIN (normalizing http->ws, https->wss)
+ * or falls back to the current window.location.host.
+ */
+export function resolveRoomWsOrigin(configuredOrigin?: string): string {
+  const raw = (configuredOrigin ?? '').trim().replace(/\/+$/, '');
+  if (raw) {
+    if (raw.startsWith('ws://') || raw.startsWith('wss://')) return raw;
+    if (raw.startsWith('https://')) return `wss://${raw.slice('https://'.length)}`;
+    if (raw.startsWith('http://')) return `ws://${raw.slice('http://'.length)}`;
+    return `wss://${raw}`;
+  }
+  if (typeof window !== 'undefined' && window.location?.host) {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}`;
+  }
+  return 'ws://localhost:3000';
+}
+
 export interface RoomSnapshot {
   status: RoomConnectionStatus;
   error: string | null;
@@ -80,6 +159,8 @@ export interface RoomSnapshot {
   peers: RoomPeer[];
   waypoints: RoomWaypoint[];
   messages: RoomChatMessage[];
+  planetarium: PlanetariumSyncState;
+  laser: PlanetariumLaserState;
 }
 
 type Listener = (snap: RoomSnapshot) => void;
@@ -93,6 +174,7 @@ export class ExplorationRoomClient {
   private desiredCode: string | null = null;
   private desiredCallsign = '';
   private lastPoseSentAt = 0;
+  private lastLaserSentAt = 0;
   private pendingPose: RoomPosePayload | null = null;
   private poseFlushTimer: number | null = null;
 
@@ -105,6 +187,8 @@ export class ExplorationRoomClient {
     peers: [],
     waypoints: [],
     messages: [],
+    planetarium: { ...DEFAULT_PLANETARIUM_STATE },
+    laser: { ...DEFAULT_LASER_STATE },
   };
 
   subscribe(listener: Listener): () => void {
@@ -142,10 +226,14 @@ export class ExplorationRoomClient {
 
   private openSocket(isRetry: boolean): void {
     if (!this.desiredCode) return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const configured =
+      typeof import.meta !== 'undefined' && (import.meta as { env?: Record<string, string | undefined> }).env
+        ? (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_WS_ORIGIN
+        : undefined;
+    const wsOrigin = resolveRoomWsOrigin(configured);
     const params = new URLSearchParams({ room: this.desiredCode });
     if (this.desiredCallsign) params.set('name', this.desiredCallsign);
-    const url = `${proto}//${window.location.host}/ws/rooms?${params.toString()}`;
+    const url = `${wsOrigin}/ws/rooms?${params.toString()}`;
 
     this.emit({
       status: isRetry ? 'reconnecting' : 'connecting',
@@ -192,6 +280,8 @@ export class ExplorationRoomClient {
             peers: [],
             waypoints: [],
             messages: [],
+            planetarium: { ...DEFAULT_PLANETARIUM_STATE },
+            laser: { ...DEFAULT_LASER_STATE },
           });
           return;
         }
@@ -225,6 +315,10 @@ export class ExplorationRoomClient {
         peers: Array.isArray(msg.peers) ? (msg.peers as RoomPeer[]) : [],
         waypoints: Array.isArray(msg.waypoints) ? (msg.waypoints as RoomWaypoint[]) : [],
         messages: Array.isArray(msg.messages) ? (msg.messages as RoomChatMessage[]) : [],
+        planetarium: msg.planetarium
+          ? (msg.planetarium as PlanetariumSyncState)
+          : { ...DEFAULT_PLANETARIUM_STATE },
+        laser: msg.laser ? (msg.laser as PlanetariumLaserState) : { ...DEFAULT_LASER_STATE },
       });
     } else if (type === 'peer:joined') {
       const peer = msg.peer as RoomPeer | undefined;
@@ -261,6 +355,14 @@ export class ExplorationRoomClient {
       if (!cm?.id) return;
       if (this.state.messages.some((m) => m.id === cm.id)) return; // Idempotent
       this.emit({ messages: [...this.state.messages, cm].slice(-80) });
+    } else if (type === 'planetarium:state') {
+      const ps = msg.planetarium as PlanetariumSyncState | undefined;
+      if (!ps) return;
+      this.emit({ planetarium: ps });
+    } else if (type === 'planetarium:pointer') {
+      const laser = msg.laser as PlanetariumLaserState | undefined;
+      if (!laser) return;
+      this.emit({ laser });
     }
   }
 
@@ -335,6 +437,30 @@ export class ExplorationRoomClient {
     this.sendRaw({ type: 'chat:send', id, text: clean });
   }
 
+  /** Broadcasts authoritative planetarium timeline/focus state (honored for room leader). */
+  sendPlanetariumState(patch: Partial<Omit<PlanetariumSyncState, 'updatedAt' | 'updatedBy'>>): void {
+    this.sendRaw({ type: 'planetarium:sync', ...patch });
+  }
+
+  /** Broadcasts a shared 3D sky laser pointer ray (throttled ~16 Hz). */
+  sendLaserPointer(input: {
+    active: boolean;
+    origin?: [number, number, number] | null;
+    target?: [number, number, number] | null;
+    label?: string;
+  }): void {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (input.active && now - this.lastLaserSentAt < 60) return;
+    this.lastLaserSentAt = now;
+    this.sendRaw({
+      type: 'planetarium:pointer',
+      active: input.active,
+      origin: input.active ? (input.origin ?? null) : null,
+      target: input.active ? (input.target ?? null) : null,
+      label: input.active ? (input.label ?? '') : '',
+    });
+  }
+
   leave(silent = false): void {
     this.shouldReconnect = false;
     this.desiredCode = null;
@@ -364,6 +490,8 @@ export class ExplorationRoomClient {
         peers: [],
         waypoints: [],
         messages: [],
+        planetarium: { ...DEFAULT_PLANETARIUM_STATE },
+        laser: { ...DEFAULT_LASER_STATE },
       });
     }
   }

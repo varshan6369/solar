@@ -1,34 +1,31 @@
-# Helios — 3D Solar System Explorer
+# Helios — 3D Universe Observatory & Spacecraft Explorer
 
-An interactive WebGL2 / Three.js astrophysical simulation spanning the Solar System, Milky Way galaxy, exotic stellar remnants (**Crab Pulsar**, **Scorpius X-1 Neutron Star**, **Stephenson 2-18**), and the hyperluminous quasar **TON 618**, unified by real-time **JPL Table 2 Keplerian ephemerides**, N-body perturbation telemetry, special-relativistic Doppler lensing, and a volumetric **3D Spacetime Metric Matrix Viewer**.
+An interactive Three.js / WebGL2 astrophysical observatory spanning **8 cosmic scale tiers**—from the Solar System and clickable 56,000+ star sky catalog to the Solar Neighborhood, Milky Way, Local Group, Virgo & Laniakea Superclusters, Cosmic Web, and Observable Universe—plus exotic remnants (**Crab Pulsar**, **Scorpius X-1**, **Stephenson 2-18**), the **TON 618** quasar, live **NASA exoplanet & Solar System surface landings**, and **real NASA 3D `.glb` spacecraft**.
 
 ## Features
 
-- **JPL Table 2 Keplerian Ephemeris (`3000 BC – 3000 AD`)**: Newton–Raphson Kepler solver, orbital-plane to J2000 ecliptic rotation, vis-viva orbital speeds, Solar System barycenter wobble, and live N-body perturbation arrows.
-- **Physically Based Celestial Shaders**:
-  - **Sun**: 3D Voronoi granulation photosphere, animated Fresnel corona, magnetic prominence loops, and eruptive solar flare ribbons.
-  - **Terrestrial Worlds & Earth**: Sun-direction dark-side night-lights masking with smooth terminator blending, ocean specular roughness masking, independently drifting cloud layer, Rayleigh/Mie atmospheric rim scattering, and normal-mapped rocky relief.
-  - **Gas & Ice Giants**: Zonal wind-band differential shear + bidirectional planet-on-ring and ring-on-planet raytraced shadows.
-  - **Small Bodies & Spacecraft**: Photogrammetric Phobos/Deimos meshes, procedural Asteroid/Kuiper belts, Periodic Comet Borealis with dual dust/ion tails, and ISS / JWST / Juno / Voyager 1 models (with automatic `.glb` upgrade support).
-- **Deep-Space & Relativistic Stages**:
-  - **Milky Way**: Multi-layered barred spiral galaxy with logarithmic spiral arms, dark interstellar dust lanes, 12 major 3D constellations, and galactic helical Solar trajectory mode.
-  - **Crab Pulsar & Scorpius X-1**: Dual-axis oblique dipole rotators (`~30°` magnetic inclination), volumetric 3D Simplex-noise relativistic lighthouse beams, magnetospheric field cages, and tidal accretion streams.
-  - **Stephenson 2-18**: Red hypergiant convective photosphere with turbulent flare plumes and expanding dust shell.
-  - **TON 618 Quasar**: Kerr/Schwarzschild GPU geodesic raymarcher with asymmetric event horizon shadow, $D^{3.4}$ Doppler-beamed accretion disk, and light-year-scale relativistic plasma jets.
-- **Volumetric 3D Spacetime Metric Matrix Viewer**: Real-time gravity-well curvature lattice (`Tensor`, `Funnel`, `Waves` modes) with interactive cursor probing of escape velocity ($v_e / c$) and gravitational time dilation ($\sqrt{1 - r_s / r}$).
-- **Hardware-Adaptive HDR Pipeline**: Half-float MSAA `EffectComposer` + `UnrealBloomPass` + ACES Filmic tone mapping on GPU hardware, with automatic software-WebGL fallback (`SwiftShader` / `llvmpipe`).
+- **Real Ephemerides & Physics**: `astronomy-engine` (VSOP87/ELP) and JPL Table 2 orbital elements, Solar System barycenter offset, N-body perturbation indicators, dual-cone umbra/penumbra lunar eclipse shading with NASA presets, and orbital mechanics Hohmann/Lambert transfer math.
+- **Live NASA / JPL / ESA Integrations**:
+  - **JPL Horizons Fleet Telemetry**: Live epoch vectors for ISS, Hubble, JWST, Juno, Parker Solar Probe, and Voyager 1, plus Cassini's historical 2017-09-15 Grand Finale epoch.
+  - **NASA Open APIs**: APOD, Near-Earth Objects (NeoWs), DSCOVR EPIC, NASA Image & Video Library, and NASA Exoplanet Archive TAP queries.
+  - **ESA Gaia DR3 & NASA Trek WMTS Proxies**: Parameter-validated Gaia cone queries (with 64-bit string `source_id` preservation and `parallax_over_error > 10` quality cut) and allowlisted NASA Trek visual/shaded-relief WMTS tile proxying.
+- **56,000+ Clickable Sky Stars**: Spatial picking with astrometry cards and epoch proper-motion propagation, alongside verified local catalog stars (`HYG` / `Gaia` / `Hipparcos`).
+- **Real NASA 3D Models & Direct 1:1 Flight Sim**: Cached NASA `.glb` models for player fleet, Solar System probes, and multiplayer teammate ships; direct 1:1 PC-game cursor steering with click/`L` 360° Pointer Lock and outer-edge pan fallback.
+- **Collaborative Rooms & Cloud Bookmarks**: WebSocket multiplayer exploration rooms (`/ws/rooms`, configurable via `VITE_WS_ORIGIN`) with host presenter sync, laser sky-pointer, and Firebase-persisted custom tours & shareable `?tour=` links.
+- **Deep-Space & Relativistic Stages**: Milky Way barred spiral, Crab Pulsar (ATNF `33.3924123 ms` spin, 2023 VLBI `~6,200 ly`, `~30°` tilt), Scorpius X-1, Stephenson 2-18 (`~1,840 R☉` revised SED with disputed cluster membership noted), TON 618 raymarched Kerr black hole, and 3D Spacetime Metric Matrix viewer.
 
 ## Tech Stack
 
-- **UI**: React 19, TypeScript, Tailwind CSS 4, Lucide icons
-- **3D Engine**: Three.js (`0.187+`) with `DRACOLoader`, `KTX2Loader` (Basis Universal), `OrbitControls`, and custom GLSL shaders
-- **Build & Test**: Vite 8, `tsx`, Node `node:test` astronomy suite
+- **UI**: React 19, TypeScript, Tailwind CSS 4, Lucide icons, Firebase Firestore & Auth
+- **3D Engine**: Three.js (`0.187+`) with `GLTFLoader`, `DRACOLoader`, `KTX2Loader`, `OrbitControls`, and custom GLSL shaders
+- **Server & Serverless**: Express + `ws` (`server.ts`, port 3000) and Vercel catch-all (`api/[...path].ts`)
+- **Build & Test**: Bun (`bun.lock`), Vite 8, `tsx`, Node `node:test` astronomy suite
 
 ## Getting Started
 
 ```bash
-# Install dependencies
-npm install
+# Install dependencies (uses committed bun.lock)
+bun install --frozen-lockfile
 
 # Start development server on port 3000
 npm run dev
@@ -36,11 +33,11 @@ npm run dev
 # Build production bundle
 npm run build
 
-# Type-check & lint
+# Type-check
 npm run lint
 
-# Run orbital mechanics & ephemeris verification tests
-npx tsx --test src/astronomy/*.test.ts
+# Run orbital mechanics, ephemeris & observatory tests
+npm test
 ```
 
 ## Controls & Keyboard Shortcuts

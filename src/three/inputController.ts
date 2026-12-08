@@ -16,6 +16,17 @@ import {
   TransitionState,
 } from './solarTypes';
 
+/** Allowlist of KeyboardEvent.code values tracked in keysDown for flight & camera movement. */
+const FLIGHT_KEY_CODES = new Set<string>([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD',
+  'KeyQ', 'KeyE', 'KeyR', 'KeyT', 'KeyZ',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'PageUp', 'PageDown',
+  'ShiftLeft', 'ShiftRight',
+  'AltLeft', 'AltRight',
+  'Space',
+]);
+
 export interface InputControllerContext {
   sceneHandles: SolarSceneHandles;
   propsRef: { current: CanvasRuntimeProps };
@@ -148,7 +159,9 @@ export function createInputController(ctx: InputControllerContext): InputControl
         tgt.blur();
       }
     }
-    keysDown.add(e.code);
+    if (FLIGHT_KEY_CODES.has(e.code)) {
+      keysDown.add(e.code);
+    }
   };
   const onKeyUp = (e: KeyboardEvent) => {
     keysDown.delete(e.code);

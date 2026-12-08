@@ -6,10 +6,15 @@ interface ErrorBoundaryProps {
   fallbackTitle?: string;
 }
 
+const MAX_SOFT_RETRIES = 2;
+const RETRY_WINDOW_MS = 10_000;
+
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
   resetKey: number;
+  retryCount: number;
+  lastErrorAt: number;
 }
 
 /**
@@ -21,6 +26,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     hasError: false,
     message: '',
     resetKey: 0,
+    retryCount: 0,
+    lastErrorAt: 0,
   };
 
   public static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
@@ -31,6 +38,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   public override componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    const now = Date.now();
+    this.setState((prev) => ({
+      retryCount: now - prev.lastErrorAt < RETRY_WINDOW_MS ? prev.retryCount + 1 : 1,
+      lastErrorAt: now,
+    }));
     console.error('[ErrorBoundary]', error, info.componentStack);
   }
 
@@ -44,6 +56,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   public override render(): React.ReactNode {
     if (this.state.hasError) {
+      const canSoftRecover = this.state.retryCount <= MAX_SOFT_RETRIES;
       return (
         <div className="fixed inset-0 z-50 bg-[#04070f] text-slate-100 flex items-center justify-center p-6">
           <div className="max-w-md w-full rounded-2xl border border-white/15 bg-slate-900/90 p-6 space-y-4 shadow-2xl">
@@ -54,7 +67,9 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               </h2>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              A rendering error interrupted the current view. You can reset the interface below without leaving the page.
+              {canSoftRecover
+                ? 'A rendering error interrupted the current view. You can reset the interface below without leaving the page.'
+                : 'This view crashed repeatedly during recovery. Reload the application to reset the 3D context cleanly.'}
             </p>
             {this.state.message && (
               <p className="text-[10px] font-mono text-slate-400 bg-black/40 border border-white/10 rounded p-2 break-words">
@@ -62,18 +77,24 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               </p>
             )}
             <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={this.handleReload}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Recover View</span>
-              </button>
+              {canSoftRecover && (
+                <button
+                  type="button"
+                  onClick={this.handleReload}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Recover View</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="px-3.5 py-2 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 border border-white/15 transition-colors cursor-pointer"
+                className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  canSoftRecover
+                    ? 'bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 border border-white/15'
+                    : 'bg-sky-500/25 hover:bg-sky-500/35 text-sky-100 border border-sky-400/50'
+                }`}
               >
                 Reload App
               </button>

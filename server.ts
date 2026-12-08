@@ -405,7 +405,7 @@ async function startServer(): Promise<void> {
           epic: {
             date: 'Reference Observation',
             caption: 'NASA Visible Earth / DSCOVR L1 reference sunlit Earth composite (1.5 million km sunward).',
-            imageUrl: '/textures/earth_day.jpg',
+            imageUrl: '/textures/earth_daymap.jpg',
             lat: 12.4,
             lon: -42.8,
           },
@@ -443,7 +443,7 @@ async function startServer(): Promise<void> {
         epic: {
           date: 'Reference Observation',
           caption: 'NASA Visible Earth / DSCOVR L1 reference sunlit Earth composite (1.5 million km sunward).',
-          imageUrl: '/textures/earth_day.jpg',
+          imageUrl: '/textures/earth_daymap.jpg',
           lat: 12.4,
           lon: -42.8,
         },
@@ -991,6 +991,204 @@ async function startServer(): Promise<void> {
     res.json(payload);
   });
 
+  // ── ESA Gaia DR3 TAP Cone-Search Proxy (Cycle 3) ───────────────────────────
+  app.get('/api/gaia/cone', async (req, res) => {
+    const raRaw = Number(req.query.ra);
+    const decRaw = Number(req.query.dec);
+    const radRaw = Number(req.query.radius ?? 4);
+    const magRaw = Number(req.query.maxMag ?? 11.5);
+    const limRaw = Number(req.query.limit ?? 450);
+
+    if (!Number.isFinite(raRaw) || !Number.isFinite(decRaw)) {
+      res.status(400).json({ error: 'Invalid numeric ra/dec parameters.' });
+      return;
+    }
+
+    const ra = ((raRaw % 360) + 360) % 360;
+    const dec = Math.max(-90, Math.min(90, decRaw));
+    const radius = Number.isFinite(radRaw) ? Math.max(0.25, Math.min(12, radRaw)) : 4;
+    const maxMag = Number.isFinite(magRaw) ? Math.max(4, Math.min(15.5, magRaw)) : 11.5;
+    const limit = Number.isFinite(limRaw) ? Math.max(1, Math.min(1500, Math.round(limRaw))) : 450;
+
+    const cacheKey = `gaia:${ra.toFixed(1)}:${dec.toFixed(1)}:${radius.toFixed(1)}:${maxMag.toFixed(1)}:${limit}`;
+    const cached = getCached<{ source: string; stars: unknown[] }>(cacheKey, false);
+    if (cached) {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.json(cached);
+      return;
+    }
+
+    const adql = [
+      `SELECT TOP ${limit}`,
+      `source_id, ra, dec, parallax, parallax_over_error, pmra, pmdec, radial_velocity, phot_g_mean_mag, bp_rp`,
+      `FROM gaiadr3.gaia_source`,
+      `WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', ${ra.toFixed(4)}, ${dec.toFixed(4)}, ${radius.toFixed(3)}))`,
+      `AND phot_g_mean_mag <= ${maxMag.toFixed(2)}`,
+      `AND parallax IS NOT NULL AND parallax > 0.05 AND parallax_over_error > 10`,
+      `ORDER BY phot_g_mean_mag ASC`,
+    ].join(' ');
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 9000);
+      const body = new URLSearchParams({
+        REQUEST: 'doQuery',
+        LANG: 'ADQL',
+        FORMAT: 'json',
+        PHASE: 'RUN',
+        QUERY: adql,
+      });
+      const upstream = await fetch('https://gea.esac.esa.int/tap-server/tap/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': USER_AGENT,
+        },
+        body: body.toString(),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      if (upstream.ok) {
+        const rawText = await upstream.text();
+        // Quote >=16-digit bare integers before JSON.parse so 64-bit Gaia source_id is never truncated
+        const safeText = rawText.replace(/([\[,:\s])(-?\d{16,})(?=[,\s\]}])/g, '$1"$2"');
+        const json = JSON.parse(safeText) as {
+          metadata?: Array<{ name: string }>;
+          data?: Array<Array<string | number | null>>;
+        };
+        const cols = (json.metadata ?? []).map((m) => m.name);
+        const rows = (json.data ?? []).map((arr) => {
+          const obj: Record<string, string | number | null> = {};
+          for (let i = 0; i < cols.length; i++) {
+            obj[cols[i]] = arr[i] ?? null;
+          }
+          return obj;
+        });
+        const payload = { source: 'live', epoch: 'J2016.0', catalog: 'gaiadr3', syncCap: 2000, count: rows.length, stars: rows };
+        setCached(cacheKey, payload, 6 * 60 * 60 * 1000);
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.json(payload);
+        return;
+      }
+    } catch {
+      // Fall through cleanly to offline response
+    }
+
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.json({ source: 'offline', epoch: 'J2016.0', catalog: 'gaiadr3', count: 0, stars: [] });
+  });
+
+  // ── NASA Solar System Treks WMTS Terrain Tile Proxy (Cycle 4) ──────────────
+  const TREK_LAYER_ALLOWLIST: Record<
+    string,
+    { body: 'Moon' | 'Mars'; layer: string; ext: 'jpg' | 'png'; maxZoom: number; mime: string }
+  > = {
+    'moon-albedo': {
+      body: 'Moon',
+      layer: 'LRO_WAC_Mosaic_Global_303ppd_v02',
+      ext: 'jpg',
+      maxZoom: 6,
+      mime: 'image/jpeg',
+    },
+    'moon-relief': {
+      body: 'Moon',
+      layer: 'LRO_LOLA_ClrShade_Global_128ppd_v04',
+      ext: 'jpg',
+      maxZoom: 5,
+      mime: 'image/jpeg',
+    },
+    'mars-albedo': {
+      body: 'Mars',
+      layer: 'Mars_Viking_MDIM21_ClrMosaic_global_232m',
+      ext: 'jpg',
+      maxZoom: 6,
+      mime: 'image/jpeg',
+    },
+    'mars-relief': {
+      body: 'Mars',
+      layer: 'Mars_MGS_MOLA_ClrShade_merge_global_463m',
+      ext: 'jpg',
+      maxZoom: 6,
+      mime: 'image/jpeg',
+    },
+  };
+  const trekTileCache = new Map<string, { buf: Buffer; mime: string }>();
+  const MAX_TREK_TILES = 180;
+
+  app.get('/api/trek/tile/:layerId/:z/:row/:col', async (req, res) => {
+    const spec = TREK_LAYER_ALLOWLIST[req.params.layerId];
+    if (!spec) {
+      res.status(400).json({ error: 'Unknown NASA Trek layer.' });
+      return;
+    }
+    const z = Number(req.params.z);
+    const row = Number(req.params.row);
+    const col = Number(req.params.col);
+    const rows = Number.isInteger(z) && z >= 0 && z <= spec.maxZoom ? 1 << z : 0;
+    const cols = rows * 2;
+    if (
+      !Number.isInteger(z) ||
+      z < 0 ||
+      z > spec.maxZoom ||
+      !Number.isInteger(row) ||
+      row < 0 ||
+      row >= rows ||
+      !Number.isInteger(col) ||
+      col < 0 ||
+      col >= cols
+    ) {
+      res.status(400).json({ error: 'Invalid WMTS tile coordinates.' });
+      return;
+    }
+
+    // Include body + layer + projection in cache key to prevent cross-body/projection poisoning
+    const tileKey = `${spec.body}:${req.params.layerId}:EQ:default028mm:${z}:${row}:${col}`;
+    const hit = trekTileCache.get(tileKey);
+    if (hit) {
+      trekTileCache.delete(tileKey);
+      trekTileCache.set(tileKey, hit);
+      res.setHeader('Content-Type', hit.mime);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(hit.buf);
+      return;
+    }
+
+    const url = `https://trek.nasa.gov/tiles/${spec.body}/EQ/${spec.layer}/1.0.0/default/default028mm/${z}/${row}/${col}.${spec.ext}`;
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      const upstream = await fetch(url, {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (upstream.status === 404) {
+        res.setHeader('X-Trek-Status', 'no-coverage');
+        res.status(404).end();
+        return;
+      }
+      if (!upstream.ok) {
+        res.status(502).end();
+        return;
+      }
+      const arr = await upstream.arrayBuffer();
+      const buf = Buffer.from(arr);
+      if (buf.length > 0 && buf.length < 4_000_000) {
+        if (trekTileCache.size >= MAX_TREK_TILES) {
+          const oldest = trekTileCache.keys().next().value;
+          if (oldest) trekTileCache.delete(oldest);
+        }
+        trekTileCache.set(tileKey, { buf, mime: spec.mime });
+      }
+      res.setHeader('Content-Type', spec.mime);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(buf);
+    } catch {
+      res.status(504).end();
+    }
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1058,12 +1256,36 @@ async function startServer(): Promise<void> {
     createdAt: number;
   }
 
+  interface PlanetariumState {
+    presenterLocked: boolean;
+    simJd: number | null;
+    speedDaysPerSec: number | null;
+    isPlaying: boolean | null;
+    viewMode: string | null;
+    selectedId: string | null;
+    updatedAt: number;
+    updatedBy: string | null;
+  }
+
+  interface PlanetariumLaser {
+    active: boolean;
+    origin: [number, number, number] | null;
+    target: [number, number, number] | null;
+    label: string;
+    color: string;
+    authorId: string | null;
+    authorName: string;
+    updatedAt: number;
+  }
+
   interface RoomState {
     code: string;
     leaderId: string | null;
     peers: Map<string, { peer: RoomPeer; ws: WebSocket; alive: boolean }>;
     waypoints: RoomWaypoint[];
     messages: RoomChatMessage[];
+    planetarium: PlanetariumState;
+    laser: PlanetariumLaser;
     colorCursor: number;
   }
 
@@ -1128,6 +1350,26 @@ async function startServer(): Promise<void> {
         peers: new Map(),
         waypoints: [],
         messages: [],
+        planetarium: {
+          presenterLocked: false,
+          simJd: null,
+          speedDaysPerSec: null,
+          isPlaying: null,
+          viewMode: null,
+          selectedId: null,
+          updatedAt: Date.now(),
+          updatedBy: null,
+        },
+        laser: {
+          active: false,
+          origin: null,
+          target: null,
+          label: '',
+          color: '#38bdf8',
+          authorId: null,
+          authorName: '',
+          updatedAt: Date.now(),
+        },
         colorCursor: 0,
       };
       rooms.set(code, room);
@@ -1177,6 +1419,8 @@ async function startServer(): Promise<void> {
         peers: Array.from(room.peers.values()).map((e) => e.peer),
         waypoints: room.waypoints,
         messages: room.messages,
+        planetarium: room.planetarium,
+        laser: room.laser,
       })
     );
 
@@ -1304,14 +1548,86 @@ async function startServer(): Promise<void> {
           room.messages.shift();
         }
         broadcastRoom(room, { type: 'chat:message', message: chatMsg });
+      } else if (type === 'planetarium:sync') {
+        if (room.leaderId && room.leaderId !== peerId) return;
+        if (!room.leaderId) {
+          room.leaderId = peerId;
+          broadcastRoom(room, { type: 'tour:leader', leaderId: room.leaderId });
+        }
+        const nextJd = typeof msg.simJd === 'number' && Number.isFinite(msg.simJd) ? msg.simJd : room.planetarium.simJd;
+        const nextSpeed =
+          typeof msg.speedDaysPerSec === 'number' && Number.isFinite(msg.speedDaysPerSec)
+            ? Math.max(-10000, Math.min(10000, msg.speedDaysPerSec))
+            : room.planetarium.speedDaysPerSec;
+        const nextPlaying = typeof msg.isPlaying === 'boolean' ? msg.isPlaying : room.planetarium.isPlaying;
+        const nextLocked =
+          typeof msg.presenterLocked === 'boolean' ? msg.presenterLocked : room.planetarium.presenterLocked;
+        const nextView =
+          typeof msg.viewMode === 'string' ? sanitizeText(msg.viewMode, 24) || room.planetarium.viewMode : room.planetarium.viewMode;
+        const nextSelected =
+          msg.selectedId === null
+            ? null
+            : typeof msg.selectedId === 'string'
+              ? sanitizeText(msg.selectedId, 48) || null
+              : room.planetarium.selectedId;
+
+        room.planetarium = {
+          presenterLocked: nextLocked,
+          simJd: nextJd,
+          speedDaysPerSec: nextSpeed,
+          isPlaying: nextPlaying,
+          viewMode: nextView,
+          selectedId: nextSelected,
+          updatedAt: Date.now(),
+          updatedBy: peerId,
+        };
+        broadcastRoom(room, { type: 'planetarium:state', planetarium: room.planetarium });
+      } else if (type === 'planetarium:pointer') {
+        const active = Boolean(msg.active);
+        room.laser = {
+          active,
+          origin: active ? sanitizeVec3(msg.origin) : null,
+          target: active ? sanitizeVec3(msg.target) : null,
+          label: active ? sanitizeText(msg.label, 48) : '',
+          color: peer.color,
+          authorId: active ? peerId : null,
+          authorName: active ? peer.callsign : '',
+          updatedAt: Date.now(),
+        };
+        broadcastRoom(room, { type: 'planetarium:pointer', laser: room.laser });
       }
     });
 
     ws.on('close', () => {
       if (!room) return;
       room.peers.delete(peerId);
+      if (room.laser.authorId === peerId) {
+        room.laser = {
+          active: false,
+          origin: null,
+          target: null,
+          label: '',
+          color: '#38bdf8',
+          authorId: null,
+          authorName: '',
+          updatedAt: Date.now(),
+        };
+        broadcastRoom(room, { type: 'planetarium:pointer', laser: room.laser });
+      }
       if (room.leaderId === peerId) {
-        room.leaderId = null;
+        // Auto-migrate host leadership to the earliest-joined remaining peer
+        let nextLeader: string | null = null;
+        let earliest = Number.POSITIVE_INFINITY;
+        for (const [id, e] of room.peers.entries()) {
+          if (e.peer.joinedAt < earliest) {
+            earliest = e.peer.joinedAt;
+            nextLeader = id;
+          }
+        }
+        room.leaderId = nextLeader;
+        if (!nextLeader) {
+          room.planetarium.presenterLocked = false;
+        }
       }
       if (room.peers.size === 0) {
         rooms.delete(code);

@@ -52,6 +52,8 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
   const [warpMenuOpen, setWarpMenuOpen] = useState(false);
   const [fleetMenuOpen, setFleetMenuOpen] = useState(false);
   const [pointerLocked, setPointerLocked] = useState(false);
+  const [pointerLockNote, setPointerLockNote] = useState<string | null>(null);
+  const lockNoteTimerRef = useRef<number | null>(null);
   const isCockpit = state.view === 'cockpit';
   const roll = Number.isFinite(telemetry.rollDeg) ? telemetry.rollDeg : 0;
   const throttlePct = Math.round(state.throttle * 100);
@@ -123,24 +125,42 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
     window.addEventListener('blur', resetPip);
     document.addEventListener('mouseleave', resetPip);
 
+    const showLockNote = (msg: string) => {
+      setPointerLockNote(msg);
+      if (lockNoteTimerRef.current !== null) window.clearTimeout(lockNoteTimerRef.current);
+      lockNoteTimerRef.current = window.setTimeout(() => {
+        setPointerLockNote(null);
+      }, 4200);
+    };
+
     const toggleLock = () => {
       try {
         if (document.pointerLockElement) {
           document.exitPointerLock?.();
-        } else {
-          const canvas = document.querySelector('canvas');
-          if (canvas && typeof canvas.requestPointerLock === 'function') {
-            void Promise.resolve(canvas.requestPointerLock()).catch(() => {});
-          }
+          return;
         }
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          'canvas[data-testid="solar-system-canvas"]'
+        );
+        if (!canvas || typeof canvas.requestPointerLock !== 'function') {
+          showLockNote('360° cursor lock unsupported here — move cursor freely to steer.');
+          return;
+        }
+        void Promise.resolve(canvas.requestPointerLock()).catch(() => {
+          showLockNote('Cursor lock blocked by browser/frame — free-cursor steering active.');
+        });
       } catch {
-        // Pointer lock may be restricted in sandboxed frames
+        showLockNote('Cursor lock blocked by browser/frame — free-cursor steering active.');
       }
     };
     const onLockChange = () => {
       const locked = Boolean(document.pointerLockElement);
       setPointerLocked(locked);
+      if (locked) setPointerLockNote(null);
       resetPip();
+    };
+    const onLockError = () => {
+      showLockNote('Cursor lock unavailable — free-cursor steering remains active.');
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -152,13 +172,16 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
       }
     };
     document.addEventListener('pointerlockchange', onLockChange);
+    document.addEventListener('pointerlockerror', onLockError);
     window.addEventListener('keydown', onKey);
     return () => {
       if (resetTimer !== null) window.clearTimeout(resetTimer);
+      if (lockNoteTimerRef.current !== null) window.clearTimeout(lockNoteTimerRef.current);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('blur', resetPip);
       document.removeEventListener('mouseleave', resetPip);
       document.removeEventListener('pointerlockchange', onLockChange);
+      document.removeEventListener('pointerlockerror', onLockError);
       window.removeEventListener('keydown', onKey);
       if (document.pointerLockElement) {
         try {
@@ -171,17 +194,30 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
   }, []);
 
   const handleTogglePointerLock = () => {
+    const showNote = (msg: string) => {
+      setPointerLockNote(msg);
+      if (lockNoteTimerRef.current !== null) window.clearTimeout(lockNoteTimerRef.current);
+      lockNoteTimerRef.current = window.setTimeout(() => {
+        setPointerLockNote(null);
+      }, 4200);
+    };
     try {
       if (document.pointerLockElement) {
         document.exitPointerLock?.();
-      } else {
-        const canvas = document.querySelector('canvas');
-        if (canvas && typeof canvas.requestPointerLock === 'function') {
-          void Promise.resolve(canvas.requestPointerLock()).catch(() => {});
-        }
+        return;
       }
+      const canvas = document.querySelector<HTMLCanvasElement>(
+        'canvas[data-testid="solar-system-canvas"]'
+      );
+      if (!canvas || typeof canvas.requestPointerLock !== 'function') {
+        showNote('360° cursor lock unsupported here — move cursor freely to steer.');
+        return;
+      }
+      void Promise.resolve(canvas.requestPointerLock()).catch(() => {
+        showNote('Cursor lock blocked by browser/frame — free-cursor steering active.');
+      });
     } catch {
-      // Ignore if pointer lock is blocked
+      showNote('Cursor lock blocked by browser/frame — free-cursor steering active.');
     }
   };
 
@@ -367,6 +403,15 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
             <span>{pointerLocked ? '360° Locked' : '360° Lock'}</span>
           </button>
         </div>
+        {pointerLockNote && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-1.5 max-w-[300px] px-2.5 py-1 rounded-lg bg-[#070b14]/90 border border-amber-400/35 text-[10px] text-amber-200/95 shadow-lg"
+          >
+            {pointerLockNote}
+          </div>
+        )}
       </div>
 
       {/* TOP-RIGHT CORNER: Warp Map Popover + Exit Ship */}
