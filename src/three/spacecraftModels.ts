@@ -317,7 +317,7 @@ export function buildAllSpacecraftAssemblies(): Record<SpacecraftId, SpacecraftA
     { id: 'voyager1', model: buildVoyagerGroup(), scale: 1.35, glbUrl: '/models/voyager1.glb', glbNormalizedRadius: 0.32, hitRadius: 1.45 },
   ];
 
-  specs.forEach(({ id, model, scale, glbUrl, glbNormalizedRadius, orbitRadius, hitRadius }, idx) => {
+  specs.forEach(({ id, model, scale, glbUrl, glbNormalizedRadius, orbitRadius, hitRadius }) => {
     const spec = SPACECRAFT_BY_ID[id];
     const root = new THREE.Group();
     root.name = `spacecraft:${id}`;
@@ -325,28 +325,18 @@ export function buildAllSpacecraftAssemblies(): Record<SpacecraftId, SpacecraftA
     model.scale.setScalar(scale);
     root.add(model);
 
-    // Stagger heavy NASA GLB upgrades (smallest first or spaced out) so hosted startup stays responsive
-    // while procedural spacecraft models remain immediately visible.
-    const staggerMs =
-      id === 'juno' ? 600
-      : id === 'cassini' ? 900
-      : id === 'parker' ? 1200
-      : id === 'iss' ? 1600
-      : id === 'hubble' ? 2200
-      : id === 'voyager1' ? 2800
-      : 3600 + idx * 200;
-    window.setTimeout(() => {
-      loadNormalizedGltfScene(glbUrl)
-        .then((glbGroup) => {
-          if (!glbGroup) return;
-          disposeGroupChildren(model);
-          glbGroup.scale.setScalar(glbNormalizedRadius);
-          model.add(glbGroup);
-        })
-        .catch(() => {
-          // Keep procedural spacecraft assembly visible if GLB decode fails
-        });
-    }, staggerMs);
+    // Immediately upgrade to the verified NASA 3D GLB model from /public/models/*.glb
+    // (cached & Draco-decoded once via repoAssets.ts; procedural mesh serves only during async decode).
+    void loadNormalizedGltfScene(glbUrl)
+      .then((glbGroup) => {
+        if (!glbGroup) return;
+        disposeGroupChildren(model);
+        glbGroup.scale.setScalar(glbNormalizedRadius);
+        model.add(glbGroup);
+      })
+      .catch(() => {
+        // Keep procedural spacecraft assembly visible if GLB decode fails
+      });
 
     let orbitRing: THREE.LineLoop | undefined;
     if (orbitRadius) {

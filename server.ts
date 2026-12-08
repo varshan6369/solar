@@ -80,50 +80,85 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 8000): Promise<{ ok
   }
 }
 
-const HORIZONS_MISSION_ALLOWLIST: Record<string, { command: string; name: string; center: string }> = {
-  voyager1: { command: '-31', name: 'Voyager 1', center: '500@10' },
-  jwst: { command: '-170', name: 'James Webb Space Telescope', center: '500@10' },
-  juno: { command: '-61', name: 'Juno Orbiter', center: '500@10' },
-  parker: { command: '-96', name: 'Parker Solar Probe', center: '500@10' },
-  hubble: { command: '-48', name: 'Hubble Space Telescope', center: '500@399' },
-  iss: { command: '-125544', name: 'International Space Station', center: '500@399' },
+const HORIZONS_MISSION_ALLOWLIST: Record<
+  string,
+  { command: string; name: string; center: string; endIso?: string; note?: string; arcDays: number; arcStep: string }
+> = {
+  voyager1: { command: '-31', name: 'Voyager 1', center: '500@10', arcDays: 3650, arcStep: '180 d' },
+  jwst: { command: '-170', name: 'James Webb Space Telescope', center: '500@10', arcDays: 180, arcStep: '10 d' },
+  juno: { command: '-61', name: 'Juno Orbiter', center: '500@10', arcDays: 360, arcStep: '20 d' },
+  parker: { command: '-96', name: 'Parker Solar Probe', center: '500@10', arcDays: 90, arcStep: '5 d' },
+  hubble: { command: '-48', name: 'Hubble Space Telescope', center: '500@399', arcDays: 1, arcStep: '1 h' },
+  iss: { command: '-125544', name: 'International Space Station', center: '500@399', arcDays: 1, arcStep: '1 h' },
+  cassini: {
+    command: '-82',
+    name: 'Cassini–Huygens',
+    center: '500@10',
+    endIso: '2017-09-14T12:00',
+    note: 'Historical final orbit (Grand Finale ended 2017-09-15)',
+    arcDays: 180,
+    arcStep: '10 d',
+  },
 };
 
-function parseHorizonsVector(resultText: string): {
+function parseHorizonsVectors(resultText: string): {
   xAU: number;
   yAU: number;
   zAU: number;
+  vxAuDay: number;
+  vyAuDay: number;
+  vzAuDay: number;
   distanceAU: number;
   distanceKm: number;
   speedKmS: number;
   epochUtc: string;
+  trailSamplesAu: [number, number, number][];
 } | null {
   const startIdx = resultText.indexOf('$$SOE');
   const endIdx = resultText.indexOf('$$EOE');
   if (startIdx < 0 || endIdx <= startIdx) return null;
   const block = resultText.slice(startIdx + 5, endIdx).trim();
-  const firstLine = block.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0);
-  if (!firstLine) return null;
-  const cols = firstLine.split(',').map((c) => c.trim());
-  if (cols.length < 8) return null;
-  const epochUtc = cols[1] || '';
-  const xAU = Number(cols[2]);
-  const yAU = Number(cols[3]);
-  const zAU = Number(cols[4]);
-  const vx = Number(cols[5]);
-  const vy = Number(cols[6]);
-  const vz = Number(cols[7]);
-  if (![xAU, yAU, zAU, vx, vy, vz].every(Number.isFinite)) return null;
-  const distanceAU = Math.hypot(xAU, yAU, zAU);
-  const speedAuDay = Math.hypot(vx, vy, vz);
+  const lines = block
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  if (lines.length === 0) return null;
+
+  const trailSamplesAu: [number, number, number][] = [];
+  let primary: {
+    epochUtc: string;
+    xAU: number;
+    yAU: number;
+    zAU: number;
+    vxAuDay: number;
+    vyAuDay: number;
+    vzAuDay: number;
+  } | null = null;
+
+  for (const line of lines) {
+    const cols = line.split(',').map((c) => c.trim());
+    if (cols.length < 8) continue;
+    const xAU = Number(cols[2]);
+    const yAU = Number(cols[3]);
+    const zAU = Number(cols[4]);
+    const vxAuDay = Number(cols[5]);
+    const vyAuDay = Number(cols[6]);
+    const vzAuDay = Number(cols[7]);
+    if (![xAU, yAU, zAU, vxAuDay, vyAuDay, vzAuDay].every(Number.isFinite)) continue;
+    trailSamplesAu.push([xAU, yAU, zAU]);
+    if (!primary) {
+      primary = { epochUtc: cols[1] || '', xAU, yAU, zAU, vxAuDay, vyAuDay, vzAuDay };
+    }
+  }
+  if (!primary) return null;
+  const distanceAU = Math.hypot(primary.xAU, primary.yAU, primary.zAU);
+  const speedAuDay = Math.hypot(primary.vxAuDay, primary.vyAuDay, primary.vzAuDay);
   return {
-    xAU,
-    yAU,
-    zAU,
+    ...primary,
     distanceAU,
     distanceKm: distanceAU * AU_KM,
     speedKmS: (speedAuDay * AU_KM) / SECONDS_PER_DAY,
-    epochUtc,
+    trailSamplesAu: trailSamplesAu.slice(0, 28),
   };
 }
 
@@ -432,15 +467,112 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    const includeArc = req.query.arc === '1';
     const now = new Date();
-    const startIso = now.toISOString().slice(0, 16);
-    const stopIso = new Date(now.getTime() + 60 * 60 * 1000).toISOString().slice(0, 16);
+    const refVec: Record<
+      string,
+      {
+        xAU: number;
+        yAU: number;
+        zAU: number;
+        vxAuDay: number;
+        vyAuDay: number;
+        vzAuDay: number;
+        distanceAU: number;
+        speedKmS: number;
+        ref: string;
+        note?: string;
+        source?: 'offline' | 'historical';
+        epochUtc?: string;
+      }
+    > = {
+      voyager1: {
+        xAU: -28.6,
+        yAU: -131.8,
+        zAU: 97.6,
+        vxAuDay: -0.0017,
+        vyAuDay: -0.0078,
+        vzAuDay: 0.0056,
+        distanceAU: 166.4,
+        speedKmS: 16.99,
+        ref: 'Heliocentric',
+      },
+      jwst: {
+        xAU: 0.24,
+        yAU: 0.98,
+        zAU: 0.002,
+        vxAuDay: -0.0168,
+        vyAuDay: 0.0041,
+        vzAuDay: 0.0,
+        distanceAU: 1.01,
+        speedKmS: 29.8,
+        ref: 'Heliocentric',
+      },
+      parker: {
+        xAU: 0.31,
+        yAU: -0.22,
+        zAU: 0.02,
+        vxAuDay: 0.024,
+        vyAuDay: 0.034,
+        vzAuDay: 0.002,
+        distanceAU: 0.382,
+        speedKmS: 72.4,
+        ref: 'Heliocentric',
+      },
+      juno: {
+        xAU: 1.48,
+        yAU: 4.92,
+        zAU: -0.06,
+        vxAuDay: -0.0072,
+        vyAuDay: 0.0022,
+        vzAuDay: 0.0001,
+        distanceAU: 5.14,
+        speedKmS: 13.06,
+        ref: 'Heliocentric',
+      },
+      iss: {
+        xAU: 0.000032,
+        yAU: 0.000028,
+        zAU: 0.000016,
+        vxAuDay: -0.0029,
+        vyAuDay: 0.0024,
+        vzAuDay: 0.0022,
+        distanceAU: 0.000045,
+        speedKmS: 7.66,
+        ref: 'Geocentric',
+      },
+      hubble: {
+        xAU: -0.000034,
+        yAU: 0.000029,
+        zAU: 0.000011,
+        vxAuDay: -0.0026,
+        vyAuDay: -0.0031,
+        vzAuDay: 0.0014,
+        distanceAU: 0.000046,
+        speedKmS: 7.59,
+        ref: 'Geocentric',
+      },
+      cassini: {
+        xAU: -1.12,
+        yAU: -9.98,
+        zAU: 0.21,
+        vxAuDay: 0.0052,
+        vyAuDay: -0.0006,
+        vzAuDay: -0.0002,
+        distanceAU: 10.04,
+        speedKmS: 9.68,
+        ref: 'Heliocentric',
+        source: 'historical',
+        epochUtc: '2017-09-14 12:00 UTC',
+        note: 'Historical final orbit (Grand Finale ended 2017-09-15)',
+      },
+    };
 
     const results: Record<string, unknown> = {};
     let liveCount = 0;
 
     for (const id of targets) {
-      const cacheKey = `horizons:${id}`;
+      const cacheKey = `horizons:${id}:${includeArc ? 'arc' : 'pt'}`;
       const hit = getCached(cacheKey, bypass);
       if (hit) {
         results[id] = hit;
@@ -449,6 +581,21 @@ async function startServer(): Promise<void> {
       }
 
       const spec = HORIZONS_MISSION_ALLOWLIST[id];
+      const baseDate = spec.endIso ? new Date(`${spec.endIso}:00Z`) : now;
+      const startDate = includeArc
+        ? new Date(baseDate.getTime() - spec.arcDays * 86_400_000 * 0.5)
+        : baseDate;
+      const stopDate = includeArc
+        ? new Date(
+            Math.min(
+              spec.endIso ? baseDate.getTime() : Infinity,
+              baseDate.getTime() + spec.arcDays * 86_400_000 * 0.5
+            )
+          )
+        : new Date(baseDate.getTime() + 60 * 60 * 1000);
+      const startIso = startDate.toISOString().slice(0, 16);
+      const stopIso = stopDate.toISOString().slice(0, 16);
+
       const qs = new URLSearchParams({
         format: 'json',
         COMMAND: `'${spec.command}'`,
@@ -456,72 +603,63 @@ async function startServer(): Promise<void> {
         CENTER: `'${spec.center}'`,
         START_TIME: `'${startIso}'`,
         STOP_TIME: `'${stopIso}'`,
-        STEP_SIZE: `'1 h'`,
+        STEP_SIZE: `'${includeArc ? spec.arcStep : '1 h'}'`,
         OUT_UNITS: `'AU-D'`,
         VEC_TABLE: `'2'`,
         CSV_FORMAT: `'YES'`,
       });
 
+      const buildFallback = () => {
+        const rv = refVec[id];
+        return rv
+          ? {
+              id,
+              name: spec.name,
+              source: rv.source ?? 'offline',
+              reference: rv.ref,
+              xAU: rv.xAU,
+              yAU: rv.yAU,
+              zAU: rv.zAU,
+              vxAuDay: rv.vxAuDay,
+              vyAuDay: rv.vyAuDay,
+              vzAuDay: rv.vzAuDay,
+              distanceAU: rv.distanceAU,
+              distanceKm: rv.distanceAU * AU_KM,
+              speedKmS: rv.speedKmS,
+              epochUtc: rv.epochUtc ?? 'JPL Reference Snapshot',
+              validityNote: rv.note ?? spec.note ?? null,
+              trailSamplesAu: [],
+            }
+          : { id, name: spec.name, source: 'offline' };
+      };
+
       try {
-        const { ok, data } = await fetchJsonWithTimeout(`https://ssd.jpl.nasa.gov/api/horizons.api?${qs.toString()}`, 7000);
-        const resultText = ok && data && typeof data === 'object' ? String((data as { result?: string }).result || '') : '';
-        const parsed = parseHorizonsVector(resultText);
+        const { ok, data } = await fetchJsonWithTimeout(
+          `https://ssd.jpl.nasa.gov/api/horizons.api?${qs.toString()}`,
+          7000
+        );
+        const resultText =
+          ok && data && typeof data === 'object'
+            ? String((data as { result?: string }).result || '')
+            : '';
+        const parsed = parseHorizonsVectors(resultText);
         if (parsed) {
           const entry = {
             id,
             name: spec.name,
-            source: 'live',
+            source: spec.endIso ? 'historical' : 'live',
             reference: spec.center === '500@10' ? 'Heliocentric' : 'Geocentric',
+            validityNote: spec.note ?? null,
             ...parsed,
           };
-          setCached(cacheKey, entry, 30 * 60 * 1000);
+          setCached(cacheKey, entry, (spec.endIso ? 24 * 60 : 30) * 60 * 1000);
           results[id] = entry;
-          liveCount++;
+          if (!spec.endIso) liveCount++;
         } else {
-          const refVec: Record<string, { distanceAU: number; speedKmS: number; ref: string }> = {
-            voyager1: { distanceAU: 166.4, speedKmS: 16.99, ref: 'Heliocentric' },
-            jwst: { distanceAU: 0.0101, speedKmS: 0.34, ref: 'Geocentric' },
-            parker: { distanceAU: 0.382, speedKmS: 72.4, ref: 'Heliocentric' },
-            juno: { distanceAU: 5.14, speedKmS: 13.06, ref: 'Heliocentric' },
-            iss: { distanceAU: 0.000045, speedKmS: 7.66, ref: 'Geocentric' },
-            hubble: { distanceAU: 0.000046, speedKmS: 7.59, ref: 'Geocentric' },
-          };
-          const rv = refVec[id];
-          results[id] = rv
-            ? {
-                id,
-                name: spec.name,
-                source: 'offline',
-                reference: rv.ref,
-                distanceAU: rv.distanceAU,
-                distanceKm: rv.distanceAU * AU_KM,
-                speedKmS: rv.speedKmS,
-                epochUtc: 'JPL Reference Snapshot',
-              }
-            : { id, name: spec.name, source: 'offline' };
+          results[id] = buildFallback();
         }
       } catch {
-        const refVec: Record<string, { distanceAU: number; speedKmS: number; ref: string }> = {
-          voyager1: { distanceAU: 166.4, speedKmS: 16.99, ref: 'Heliocentric' },
-          jwst: { distanceAU: 0.0101, speedKmS: 0.34, ref: 'Geocentric' },
-          parker: { distanceAU: 0.382, speedKmS: 72.4, ref: 'Heliocentric' },
-          juno: { distanceAU: 5.14, speedKmS: 13.06, ref: 'Heliocentric' },
-          iss: { distanceAU: 0.000045, speedKmS: 7.66, ref: 'Geocentric' },
-          hubble: { distanceAU: 0.000046, speedKmS: 7.59, ref: 'Geocentric' },
-        };
-        const rv = refVec[id];
-        results[id] = rv
-          ? {
-              id,
-              name: spec.name,
-              source: 'offline',
-              reference: rv.ref,
-              distanceAU: rv.distanceAU,
-              distanceKm: rv.distanceAU * AU_KM,
-              speedKmS: rv.speedKmS,
-              epochUtc: 'JPL Reference Snapshot',
-            }
-          : { id, name: spec.name, source: 'offline' };
+        results[id] = buildFallback();
       }
     }
 
@@ -895,6 +1033,7 @@ async function startServer(): Promise<void> {
     cameraTarget: [number, number, number] | null;
     shipActive: boolean;
     shipHull: string;
+    shipBoosting: boolean;
     joinedAt: number;
   }
 
@@ -1017,6 +1156,7 @@ async function startServer(): Promise<void> {
       cameraTarget: null,
       shipActive: false,
       shipHull: 'interceptor',
+      shipBoosting: false,
       joinedAt: Date.now(),
     };
 
@@ -1064,6 +1204,8 @@ async function startServer(): Promise<void> {
         const cameraTarget = sanitizeVec3(msg.cameraTarget);
         const shipActive = typeof msg.shipActive === 'boolean' ? msg.shipActive : peer.shipActive;
         const shipHull = sanitizeText(msg.shipHull, 24) || peer.shipHull;
+        const shipBoosting =
+          typeof msg.shipBoosting === 'boolean' ? msg.shipBoosting : peer.shipBoosting;
 
         peer.tier = tier;
         peer.targetLabel = targetLabel;
@@ -1071,6 +1213,7 @@ async function startServer(): Promise<void> {
         peer.exoplanetMode = exoplanetMode;
         peer.shipActive = shipActive;
         peer.shipHull = shipHull;
+        peer.shipBoosting = shipBoosting;
         if (cameraPos) peer.cameraPos = cameraPos;
         if (cameraTarget) peer.cameraTarget = cameraTarget;
 
@@ -1088,6 +1231,7 @@ async function startServer(): Promise<void> {
               cameraTarget: peer.cameraTarget,
               shipActive: peer.shipActive,
               shipHull: peer.shipHull,
+              shipBoosting: peer.shipBoosting,
             },
           },
           peerId

@@ -50,13 +50,22 @@ function sendJson(res: ServerResponse, status: number, body: unknown, maxAgeSec 
   res.end(JSON.stringify(body));
 }
 
-const HORIZONS_ALLOW: Record<string, { command: string; name: string; center: string }> = {
+const HORIZONS_ALLOW: Record<
+  string,
+  { command: string; name: string; center: string; historicalEndIso?: string }
+> = {
   voyager1: { command: '-31', name: 'Voyager 1', center: '500@10' },
   jwst: { command: '-170', name: 'James Webb Space Telescope', center: '500@10' },
   juno: { command: '-61', name: 'Juno Orbiter', center: '500@10' },
   parker: { command: '-96', name: 'Parker Solar Probe', center: '500@10' },
   hubble: { command: '-48', name: 'Hubble Space Telescope', center: '500@399' },
   iss: { command: '-125544', name: 'International Space Station', center: '500@399' },
+  cassini: {
+    command: '-82',
+    name: 'Cassini Orbiter (Grand Finale)',
+    center: '500@10',
+    historicalEndIso: '2017-09-14T12:00',
+  },
 };
 
 function parseHorizons(resultText: string) {
@@ -79,9 +88,13 @@ function parseHorizons(resultText: string) {
     xAU,
     yAU,
     zAU,
+    vxAuDay: vx,
+    vyAuDay: vy,
+    vzAuDay: vz,
     distanceAU,
     distanceKm: distanceAU * AU_KM,
     speedKmS: (Math.hypot(vx, vy, vz) * AU_KM) / SECONDS_PER_DAY,
+    trailSamplesAu: [] as [number, number, number][],
   };
 }
 
@@ -332,13 +345,15 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     await Promise.all(
       targets.map(async (id) => {
         const spec = HORIZONS_ALLOW[id];
+        const reqStart = spec.historicalEndIso ?? startIso;
+        const reqStop = spec.historicalEndIso ? '2017-09-14T18:00' : stopIso;
         const qs = new URLSearchParams({
           format: 'json',
           COMMAND: `'${spec.command}'`,
           EPHEM_TYPE: 'VECTORS',
           CENTER: `'${spec.center}'`,
-          START_TIME: `'${startIso}'`,
-          STOP_TIME: `'${stopIso}'`,
+          START_TIME: `'${reqStart}'`,
+          STOP_TIME: `'${reqStop}'`,
           STEP_SIZE: `'1 h'`,
           OUT_UNITS: `'AU-D'`,
           VEC_TABLE: `'2'`,
@@ -352,8 +367,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             missions[id] = {
               id,
               name: spec.name,
-              source: 'live',
+              source: spec.historicalEndIso ? 'historical' : 'live',
               reference: spec.center === '500@10' ? 'Heliocentric' : 'Geocentric',
+              validityNote: spec.historicalEndIso
+                ? 'Mission ended 2017-09-15 (Saturn atmospheric entry)'
+                : null,
               ...parsed,
             };
             liveCount += 1;

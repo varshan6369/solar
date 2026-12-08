@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { STELLAR_ASSET_MANIFEST } from '../astronomy/assetManifest';
 import { EXTRA_SOURCE_CREDITS } from '../astronomy/provenanceCatalog';
@@ -62,17 +62,42 @@ const CATALOG_CREDIT_ITEMS = [
 
 export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => {
   const [tab, setTab] = useState<'assets' | 'catalogs'>('assets');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusableSelector =
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const root = dialogRef.current;
+    const initialList = root ? Array.from(root.querySelectorAll<HTMLElement>(focusableSelector)) : [];
+    initialList[0]?.focus({ preventScroll: true });
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         onClose();
+        return;
+      }
+      if (e.key === 'Tab' && root) {
+        const items = Array.from(root.querySelectorAll<HTMLElement>(focusableSelector));
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      prevFocused?.focus({ preventScroll: true });
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -87,6 +112,7 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="w-full max-w-2xl rounded-2xl glass-panel-elevated overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >

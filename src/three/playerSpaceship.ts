@@ -27,17 +27,19 @@ export const SHIP_HULL_CATALOG: ReadonlyArray<{
   scale?: number;
   rot?: [number, number, number];
 }> = [
-  { id: 'interceptor', label: 'Interceptor', sub: 'Aerospace Delta Craft' },
-  { id: 'cruiser', label: 'Aether Cruiser', sub: 'Dual-Ring Deep-Space Ship' },
-  { id: 'saturnv', label: 'Saturn V Rocket', sub: 'Apollo Heavy-Lift 3-Stage Rocket' },
-  { id: 'starship', label: 'Heavy Starship', sub: 'Stainless Heatshield Rocket' },
-  { id: 'falcon', label: 'Orbital Booster', sub: 'Reusable Two-Stage Rocket' },
-  { id: 'sentinel', label: 'Comm Satellite', sub: 'Dual-Array Ka-Band Satellite' },
   {
-    id: 'hubble',
-    label: 'Hubble Telescope',
-    sub: 'NASA 3D · Orbital Space Telescope',
-    glbUrl: '/models/hubble.glb',
+    id: 'parker',
+    label: 'Parker Probe',
+    sub: 'NASA 3D · Fastest Human Craft',
+    glbUrl: '/models/parker.glb',
+    scale: 1.75,
+    rot: [Math.PI * 0.5, 0, 0],
+  },
+  {
+    id: 'voyager',
+    label: 'Voyager 1',
+    sub: 'NASA 3D · Interstellar Explorer',
+    glbUrl: '/models/voyager1.glb',
     scale: 2.0,
     rot: [Math.PI * 0.5, 0, 0],
   },
@@ -58,18 +60,10 @@ export const SHIP_HULL_CATALOG: ReadonlyArray<{
     rot: [0, Math.PI * 0.5, 0],
   },
   {
-    id: 'parker',
-    label: 'Parker Probe',
-    sub: 'NASA 3D · Fastest Human Craft',
-    glbUrl: '/models/parker.glb',
-    scale: 1.75,
-    rot: [Math.PI * 0.5, 0, 0],
-  },
-  {
-    id: 'voyager',
-    label: 'Voyager 1',
-    sub: 'NASA 3D · Interstellar Explorer',
-    glbUrl: '/models/voyager1.glb',
+    id: 'hubble',
+    label: 'Hubble Telescope',
+    sub: 'NASA 3D · Orbital Space Telescope',
+    glbUrl: '/models/hubble.glb',
     scale: 2.0,
     rot: [Math.PI * 0.5, 0, 0],
   },
@@ -89,6 +83,12 @@ export const SHIP_HULL_CATALOG: ReadonlyArray<{
     scale: 2.2,
     rot: [Math.PI * 0.5, 0, 0],
   },
+  { id: 'interceptor', label: 'Interceptor', sub: 'Aerospace Delta Craft' },
+  { id: 'cruiser', label: 'Aether Cruiser', sub: 'Dual-Ring Deep-Space Ship' },
+  { id: 'saturnv', label: 'Saturn V Rocket', sub: 'Apollo Heavy-Lift 3-Stage Rocket' },
+  { id: 'starship', label: 'Heavy Starship', sub: 'Stainless Heatshield Rocket' },
+  { id: 'falcon', label: 'Orbital Booster', sub: 'Reusable Two-Stage Rocket' },
+  { id: 'sentinel', label: 'Comm Satellite', sub: 'Dual-Array Ka-Band Satellite' },
 ];
 
 export interface SpaceshipControlState {
@@ -109,7 +109,7 @@ export interface SpaceshipControlState {
 
 export const DEFAULT_SPACESHIP_STATE: SpaceshipControlState = {
   active: false,
-  hull: 'interceptor',
+  hull: 'parker',
   view: 'chase',
   throttle: 0.35,
   cruise: false,
@@ -1423,44 +1423,73 @@ export function createRemotePeerShipMesh(colorHex: string, hullId?: string): THR
     metalness: 0.25,
   });
 
+  const fallbackGroup = new THREE.Group();
+  fallbackGroup.name = 'peer-fallback';
+
   const isRocket = hullId === 'saturnv' || hullId === 'starship' || hullId === 'falcon';
   const isSat = hullId === 'sentinel' || hullId === 'jwst' || hullId === 'iss' || hullId === 'hubble';
 
   if (isRocket) {
     const stage = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 1.8, 12), matBody);
     stage.rotation.x = Math.PI / 2;
-    group.add(stage);
+    fallbackGroup.add(stage);
     const nose = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.6, 12), matDark);
     nose.rotation.x = -Math.PI / 2;
     nose.position.z = -1.2;
-    group.add(nose);
+    fallbackGroup.add(nose);
     const band = new THREE.Mesh(new THREE.CylinderGeometry(0.225, 0.225, 0.16, 12), matAccent);
     band.rotation.x = Math.PI / 2;
     band.position.z = 0.2;
-    group.add(band);
+    fallbackGroup.add(band);
   } else if (isSat) {
     const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.72, 6), matBody);
     bus.rotation.x = Math.PI / 2;
-    group.add(bus);
+    fallbackGroup.add(bus);
     const wing = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.03, 0.42), matDark);
-    group.add(wing);
+    fallbackGroup.add(wing);
     const beacon = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.03, 8, 16), matAccent);
     beacon.position.z = -0.38;
-    group.add(beacon);
+    fallbackGroup.add(beacon);
   } else {
     const fuse = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.9, 6), matBody);
     fuse.rotation.x = -Math.PI / 2;
     fuse.scale.set(1.0, 1.0, 0.52);
-    group.add(fuse);
+    fallbackGroup.add(fuse);
 
     const wing = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.05, 0.56), matDark);
     wing.position.set(0, -0.02, 0.38);
-    group.add(wing);
+    fallbackGroup.add(wing);
 
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 1.05), matAccent);
     stripe.position.set(0, 0.11, 0.18);
-    group.add(stripe);
+    fallbackGroup.add(stripe);
   }
+  group.add(fallbackGroup);
+
+  // Upgrade remote teammate craft with cached real NASA 3D GLB asset
+  const catalogSpec = SHIP_HULL_CATALOG.find((h) => h.id === hullId);
+  const resolvedGlbUrl = catalogSpec?.glbUrl ?? '/models/parker.glb';
+  const resolvedScale = (catalogSpec?.scale ?? 1.75) * 0.78;
+  const resolvedRot = catalogSpec?.rot ?? ([Math.PI * 0.5, 0, 0] as [number, number, number]);
+  void loadNormalizedGltfScene(resolvedGlbUrl)
+    .then((model) => {
+      if (!model || !group.parent) return;
+      model.scale.setScalar(resolvedScale);
+      model.rotation.set(resolvedRot[0], resolvedRot[1], resolvedRot[2]);
+      group.add(model);
+      fallbackGroup.visible = false;
+    })
+    .catch(() => {
+      // Keep fallback mesh if GLB unavailable
+    });
+
+  // Subtle color-coded transponder ring so teammates remain visually identifiable
+  const transponderRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.18, 0.025, 8, 28),
+    matAccent
+  );
+  transponderRing.rotation.x = Math.PI / 2;
+  group.add(transponderRing);
 
   const engineOrb = new THREE.Mesh(
     new THREE.SphereGeometry(0.14, 10, 8),
@@ -1468,6 +1497,24 @@ export function createRemotePeerShipMesh(colorHex: string, hullId?: string): THR
   );
   engineOrb.position.set(0, 0, 1.02);
   group.add(engineOrb);
+
+  const boostPlume = new THREE.Mesh(
+    new THREE.ConeGeometry(0.19, 1.45, 10, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: '#93c5fd',
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  boostPlume.rotation.x = Math.PI / 2;
+  boostPlume.position.set(0, 0, 1.72);
+  boostPlume.visible = false;
+  group.add(boostPlume);
+  group.userData.boostPlume = boostPlume;
+  group.userData.engineOrb = engineOrb;
 
   const localLight = new THREE.PointLight('#e2e8f0', 0.85, 8, 1.5);
   localLight.position.set(1.5, 1.8, 1.0);

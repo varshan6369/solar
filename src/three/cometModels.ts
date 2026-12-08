@@ -6,6 +6,7 @@ import {
   sampleCometOrbitPath,
 } from '../astronomy/ephemeris';
 import { COMETS_BY_ID } from '../astronomy/planetsData';
+import { loadNormalizedGltfParts } from './repoAssets';
 
 export interface CometAssembly {
   root: THREE.Group;
@@ -284,6 +285,25 @@ export function createCometAssembly(
   });
   const nucleusMesh = new THREE.Mesh(nucleusGeo, nucleusMat);
   root.add(nucleusMesh);
+
+  // Hot-swap comet nucleus with real NASA OSIRIS-REx asteroid shape model (/models/bennu.glb)
+  void loadNormalizedGltfParts('/models/bennu.glb')
+    .then((asset) => {
+      const part = asset?.parts[0];
+      if (!part) return;
+      const prevGeo = nucleusMesh.geometry;
+      const clonedGeo = part.geometry.clone();
+      clonedGeo.scale(0.28, 0.22, 0.34);
+      nucleusMesh.geometry = clonedGeo;
+      if (part.normalMap) {
+        nucleusMat.normalMap = part.normalMap;
+        nucleusMat.needsUpdate = true;
+      }
+      prevGeo.dispose();
+    })
+    .catch(() => {
+      // Keep fallback nucleus geometry if GLB decode fails
+    });
 
   // 2. Dual-layer Glowing Coma
   const innerComaMat = createComaShaderMaterial(true);

@@ -50,6 +50,8 @@ export interface InputController {
   setLookAngles: (yaw: number, pitch: number) => void;
   nudgeLookAngles: (dYaw: number, dPitch: number) => void;
   syncLookAnglesFromCamera: () => void;
+  getPointerSteer: () => { x: number; y: number; active: boolean };
+  resetPointerSteer: () => void;
   isPointerInsideCanvas: () => boolean;
   pollHover: (now: number) => CelestialBodyId | null;
   getHoveredStellarId: () => string | null;
@@ -154,6 +156,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
   const onWindowBlur = () => {
     keysDown.clear();
     isLookDragging = false;
+    pointerSteerActive = false;
   };
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
@@ -173,6 +176,9 @@ export function createInputController(ctx: InputControllerContext): InputControl
   let lastEmittedExtragalacticHover: string | null = null;
   let lastEmittedLocalBodyId: string | null = null;
   let pointerInsideCanvas = false;
+  let pointerSteerActive = false;
+  let pointerSteerX = 0;
+  let pointerSteerY = 0.12;
   let hoverDirty = false;
   let lastHoverCheck = 0;
   let pointerButtons = 0;
@@ -322,6 +328,15 @@ export function createInputController(ctx: InputControllerContext): InputControl
 
   const onPointerMove = (e: PointerEvent) => {
     pointerButtons = e.buttons;
+    if (document.pointerLockElement === canvas && propsRef.current.cameraMode === 'free') {
+      pointerSteerActive = false;
+      targetLookYaw -= e.movementX * 0.0026;
+      targetLookPitch = Math.max(
+        -Math.PI * 0.48,
+        Math.min(Math.PI * 0.48, targetLookPitch - e.movementY * 0.0026)
+      );
+      return;
+    }
     if (isLookDragging && propsRef.current.cameraMode === 'free') {
       const dx = e.clientX - prevPointerX;
       const dy = e.clientY - prevPointerY;
@@ -340,6 +355,7 @@ export function createInputController(ctx: InputControllerContext): InputControl
 
     if (e.target !== canvas) {
       pointerInsideCanvas = false;
+      pointerSteerActive = false;
       hoverDirty = false;
       rayHoveredId = null;
       return;
@@ -347,11 +363,19 @@ export function createInputController(ctx: InputControllerContext): InputControl
 
     pointerInsideCanvas = true;
     updateRayMouse(e);
+    if (e.pointerType !== 'touch' && !e.altKey) {
+      pointerSteerX = scratch.rayMouse.x;
+      pointerSteerY = scratch.rayMouse.y;
+      pointerSteerActive = true;
+    } else {
+      pointerSteerActive = false;
+    }
     hoverDirty = true;
   };
 
   const onPointerLeave = () => {
     pointerInsideCanvas = false;
+    pointerSteerActive = false;
     hoverDirty = false;
     rayHoveredId = null;
     rayHoveredStellarId = null;
@@ -428,8 +452,12 @@ export function createInputController(ctx: InputControllerContext): InputControl
           customTarget: null,
           protectUntil: performance.now() + 260,
         };
+        propsRef.current.onPickSkyStar?.(null);
         propsRef.current.onSelectStellarId(sid);
+        return;
       }
+      const skyStar = sceneHandles.starfield.pickStarByDirection(raycaster.ray.direction, 0.022);
+      propsRef.current.onPickSkyStar?.(skyStar);
       return;
     }
 
@@ -481,8 +509,14 @@ export function createInputController(ctx: InputControllerContext): InputControl
     if (hits.length > 0) {
       const hitId = hits[0].object.userData.bodyId as CelestialBodyId;
       if (hitId) {
+        propsRef.current.onPickSkyStar?.(null);
         propsRef.current.onSelectBody(hitId);
+        return;
       }
+    }
+    if (propsRef.current.viewMode === 'solar') {
+      const skyStar = sceneHandles.starfield.pickStarByDirection(raycaster.ray.direction, 0.022);
+      propsRef.current.onPickSkyStar?.(skyStar);
     }
   };
 
@@ -729,6 +763,16 @@ export function createInputController(ctx: InputControllerContext): InputControl
       );
     },
     syncLookAnglesFromCamera,
+    getPointerSteer: () => ({
+      x: pointerSteerX,
+      y: pointerSteerY,
+      active: pointerSteerActive && pointerInsideCanvas,
+    }),
+    resetPointerSteer: () => {
+      pointerSteerActive = false;
+      pointerSteerX = 0;
+      pointerSteerY = 0.12;
+    },
     isPointerInsideCanvas: () => pointerInsideCanvas,
     pollHover,
     getHoveredStellarId: () =>

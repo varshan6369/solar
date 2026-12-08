@@ -11,6 +11,7 @@ import {
   GraphicsTheme,
   MilkyWayZoomKind,
   NeighborhoodWaypointRequest,
+  PickedSkyStar,
   SimulationSnapshot,
   SolarSystemCanvas,
   ViewMode,
@@ -45,6 +46,13 @@ import {
   DEFAULT_COSMIC_WEB_SETTINGS,
 } from './astronomy/cosmicWebConfig';
 import { CosmicScaleSeekRequest } from './three/SolarSystemCanvas';
+import type { EclipsePreset } from './astronomy/eclipseMath';
+import { SOLAR_SURFACE_PRESETS } from './astronomy/solarSurfacePresets';
+import {
+  CustomTour,
+  loadPublicTour,
+  SavedBookmark,
+} from './services/observatoryLibrary';
 
 // On-demand code-split chunks: never fetched until the user enters or opens them
 const ExoplanetViewport = lazy(() => import('./three/ExoplanetViewport'));
@@ -57,8 +65,14 @@ const ExoplanetDrawer = lazy(() =>
 const TogetherDrawer = lazy(() =>
   import('./components/TogetherDrawer').then((m) => ({ default: m.TogetherDrawer }))
 );
+const QuickSearchModal = lazy(() =>
+  import('./components/QuickSearchModal').then((m) => ({ default: m.QuickSearchModal }))
+);
 const LiveFeedsDrawer = lazy(() =>
   import('./components/LiveFeedsDrawer').then((m) => ({ default: m.LiveFeedsDrawer }))
+);
+const BookmarksDrawer = lazy(() =>
+  import('./components/BookmarksDrawer').then((m) => ({ default: m.BookmarksDrawer }))
 );
 const CreditsModal = lazy(() =>
   import('./components/CreditsModal').then((m) => ({ default: m.CreditsModal }))
@@ -185,7 +199,14 @@ export default function App() {
   const [trueScalePlanets, setTrueScalePlanets] = useState<boolean>(false);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [showCredits, setShowCredits] = useState<boolean>(false);
-  const [activeDrawer, setActiveDrawer] = useState<'none' | 'livefeeds' | 'exoplanets' | 'together'>('none');
+  const [activeDrawer, setActiveDrawer] = useState<
+    'none' | 'livefeeds' | 'exoplanets' | 'together' | 'bookmarks'
+  >('none');
+  const [pickedSkyStar, setPickedSkyStar] = useState<PickedSkyStar | null>(null);
+  const [activeCustomTour, setActiveCustomTour] = useState<{
+    tour: CustomTour;
+    stopIndex: number;
+  } | null>(null);
   const [activeExoplanet, setActiveExoplanet] = useState<ExoplanetRecord | null>(null);
   const [exoplanetMode, setExoplanetMode] = useState<'orbit' | 'surface'>('orbit');
   const [starElevationDeg, setStarElevationDeg] = useState<number>(18);
@@ -211,6 +232,7 @@ export default function App() {
   const showLiveFeeds = activeDrawer === 'livefeeds';
   const showExoplanets = activeDrawer === 'exoplanets';
   const showTogether = activeDrawer === 'together';
+  const showBookmarks = activeDrawer === 'bookmarks';
 
   const [overviewNonce, setOverviewNonce] = useState<number>(0);
   const [flyToNonce, setFlyToNonce] = useState<number>(0);
@@ -371,8 +393,126 @@ export default function App() {
     exoCacheRef.current.set(planet.name.toLowerCase(), planet);
     setActiveExoplanet(planet);
     setExoplanetMode(mode);
+    setPickedSkyStar(null);
     setActiveDrawer('none');
   }, []);
+
+  const handleLandSolarBody = useCallback((preset: ExoplanetRecord) => {
+    setActiveExoplanet(preset);
+    setExoplanetMode('surface');
+    setSurfaceCameraMode('orbit');
+    setPickedSkyStar(null);
+    setActiveDrawer('none');
+  }, []);
+
+  const handleJumpToEclipse = useCallback((preset: EclipsePreset) => {
+    setActiveExoplanet(null);
+    setPickedSkyStar(null);
+    setViewMode('solar');
+    setSelectedId(preset.focusBodyId);
+    setSpeedDaysPerSec(1 / 1440);
+    setIsPlaying(false);
+    setEpochJumpRequest((prev) => ({ jd: preset.epochJd, nonce: (prev?.nonce ?? 0) + 1 }));
+    setFlyToNonce((n) => n + 1);
+    setBoundaryCue(`${preset.label.toUpperCase()} · ${preset.dateLabel}`);
+  }, []);
+
+  const handleJumpBookmark = useCallback(
+    (bm: Pick<SavedBookmark, 'tier' | 'targetId' | 'epochJd' | 'surfaceBodyName' | 'surfaceMode'>) => {
+      setPickedSkyStar(null);
+      if (Number.isFinite(bm.epochJd)) {
+        setEpochJumpRequest((prev) => ({ jd: bm.epochJd, nonce: (prev?.nonce ?? 0) + 1 }));
+      }
+      if (bm.surfaceBodyName && bm.surfaceMode !== 'none') {
+        const solarMatch = Object.values(SOLAR_SURFACE_PRESETS).find(
+          (r) => r && r.name.toLowerCase() === bm.surfaceBodyName?.toLowerCase()
+        );
+        if (solarMatch) {
+          setActiveExoplanet(solarMatch);
+          setExoplanetMode(bm.surfaceMode);
+          return;
+        }
+        void openExoplanetByName(bm.surfaceBodyName, bm.surfaceMode);
+        return;
+      }
+      setActiveExoplanet(null);
+      if (VALID_VIEW_MODES.has(bm.tier)) {
+        const nextTier = bm.tier as ViewMode;
+        setViewMode(nextTier);
+        if (nextTier === 'neighborhood') {
+          setSelectedId(null);
+          setSelectedStellarId(bm.targetId);
+          setNeighborhoodFlyNonce((n) => n + 1);
+        } else if (
+          nextTier === 'localgroup' ||
+          nextTier === 'virgo' ||
+          nextTier === 'supercluster' ||
+          nextTier === 'cosmicweb' ||
+          nextTier === 'universe'
+        ) {
+          setSelectedId(null);
+          setSelectedExtragalacticId(bm.targetId);
+          if (bm.targetId) setExtragalacticFocusNonce((n) => n + 1);
+        } else {
+          setSelectedStellarId(null);
+          setSelectedId(bm.targetId as CelestialBodyId | null);
+          if (bm.targetId) setFlyToNonce((n) => n + 1);
+        }
+      }
+    },
+    [openExoplanetByName]
+  );
+
+  const handlePlayCustomTour = useCallback(
+    (tour: CustomTour) => {
+      if (!tour.stops.length) return;
+      setCosmicTour((t) => (t.playing ? { ...t, playing: false } : t));
+      setAutoTourActive(false);
+      setActiveDrawer('none');
+      setActiveCustomTour({ tour, stopIndex: 0 });
+      handleJumpBookmark(tour.stops[0]);
+    },
+    [handleJumpBookmark]
+  );
+
+  const handleStopCustomTour = useCallback(() => {
+    setActiveCustomTour(null);
+  }, []);
+
+  useEffect(() => {
+    if (!activeCustomTour) return;
+    const stop = activeCustomTour.tour.stops[activeCustomTour.stopIndex];
+    if (!stop) {
+      setActiveCustomTour(null);
+      return;
+    }
+    const dwellMs = Math.max(2500, Math.min(30_000, (stop.dwellSec || 6) * 1000));
+    const timer = window.setTimeout(() => {
+      const nextIdx = activeCustomTour.stopIndex + 1;
+      if (nextIdx >= activeCustomTour.tour.stops.length) {
+        setActiveCustomTour(null);
+        return;
+      }
+      setActiveCustomTour({ tour: activeCustomTour.tour, stopIndex: nextIdx });
+      handleJumpBookmark(activeCustomTour.tour.stops[nextIdx]);
+    }, dwellMs);
+    return () => window.clearTimeout(timer);
+  }, [activeCustomTour, handleJumpBookmark]);
+
+  // Auto-load shared public custom tour via ?tour=<shareId>
+  useEffect(() => {
+    try {
+      const shareId = new URLSearchParams(window.location.search).get('tour')?.trim();
+      if (!shareId) return;
+      void loadPublicTour(shareId).then((tour) => {
+        if (tour && tour.stops.length > 0) {
+          handlePlayCustomTour(tour);
+        }
+      });
+    } catch {
+      // Ignore invalid tour query params
+    }
+  }, [handlePlayCustomTour]);
 
   // Subscribe to real-time WebSocket exploration room client & auto-join ?room=CODE
   useEffect(() => {
@@ -419,10 +559,42 @@ export default function App() {
         cameraTarget: null,
         shipActive: spaceship.active,
         shipHull: spaceship.hull,
+        shipBoosting: spaceship.boosting,
       },
       true
     );
-  }, [roomSnap.status, viewMode, currentLocationLabel, activeExoplanet, exoplanetMode, spaceship.active, spaceship.hull]);
+  }, [roomSnap.status, viewMode, currentLocationLabel, activeExoplanet, exoplanetMode, spaceship.active, spaceship.hull, spaceship.boosting]);
+
+  const [peerWarpRequest, setPeerWarpRequest] = useState<{
+    pos: [number, number, number];
+    target: [number, number, number];
+    nonce: number;
+  } | null>(null);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+
+  useEffect(() => {
+    const onGlobalSearchKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickSearchOpen((v) => !v);
+        return;
+      }
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const tgt = e.target;
+        const isEditable =
+          tgt instanceof HTMLInputElement ||
+          tgt instanceof HTMLTextAreaElement ||
+          tgt instanceof HTMLSelectElement ||
+          (tgt instanceof HTMLElement && tgt.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+          setQuickSearchOpen(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', onGlobalSearchKey);
+    return () => window.removeEventListener('keydown', onGlobalSearchKey);
+  }, []);
 
   // Follow active tour leader across tiers & exoplanet landings
   const activeLeaderPeer = useMemo(() => {
@@ -498,9 +670,10 @@ export default function App() {
         cameraTarget: target,
         shipActive: spaceship.active,
         shipHull: spaceship.hull,
+        shipBoosting: spaceship.boosting,
       });
     },
-    [roomSnap.status, shouldFollowLeader, viewMode, currentLocationLabel, activeExoplanet, exoplanetMode, spaceship.active, spaceship.hull]
+    [roomSnap.status, shouldFollowLeader, viewMode, currentLocationLabel, activeExoplanet, exoplanetMode, spaceship.active, spaceship.hull, spaceship.boosting]
   );
 
   const handleJoinRoom = useCallback((code: string, callsign: string) => {
@@ -537,11 +710,26 @@ export default function App() {
         return;
       }
       setActiveExoplanet(null);
-      if (VALID_VIEW_MODES.has(peer.tier)) {
+      if (VALID_VIEW_MODES.has(peer.tier) && peer.tier !== viewMode) {
         handleChangeViewMode(peer.tier as ViewMode);
       }
+      if (peer.cameraPos) {
+        const target = peer.cameraTarget ?? [
+          peer.cameraPos[0],
+          peer.cameraPos[1],
+          peer.cameraPos[2] - 10,
+        ];
+        const delayMs = peer.tier !== viewMode ? 240 : 0;
+        window.setTimeout(() => {
+          setPeerWarpRequest({
+            pos: peer.cameraPos as [number, number, number],
+            target: target as [number, number, number],
+            nonce: Date.now(),
+          });
+        }, delayMs);
+      }
     },
-    [handleChangeViewMode, openExoplanetByName]
+    [handleChangeViewMode, openExoplanetByName, viewMode]
   );
 
   const handlePinWaypoint = useCallback(
@@ -1101,6 +1289,7 @@ export default function App() {
         onSelectStellarId={handleSelectStellar}
         onSelectLocalBody={handleSelectLocalBody}
         onSelectExtragalacticId={setSelectedExtragalacticId}
+        onPickSkyStar={setPickedSkyStar}
         onAutoCaptureStellar={handleAutoCaptureStellar}
         onSolarBridgeHandoff={handleSolarBridgeHandoff}
         onCosmicTierHandoff={handleCosmicTierHandoff}
@@ -1110,6 +1299,7 @@ export default function App() {
         onWarpProgress={setWarpStatus}
         roomPeers={roomSnap.status === 'connected' ? roomSnap.peers : undefined}
         selfPeerId={roomSnap.status === 'connected' ? roomSnap.selfId : null}
+        peerWarpRequest={peerWarpRequest}
         remoteCameraPose={!activeExoplanet ? remoteLeaderCameraPose : null}
         followLeader={!activeExoplanet && shouldFollowLeader}
         onUserBreakFollow={handleBreakFollow}
@@ -1223,6 +1413,10 @@ export default function App() {
         onToggleTogether={() =>
           setActiveDrawer((d) => (d === 'together' ? 'none' : 'together'))
         }
+        bookmarksOpen={showBookmarks}
+        onToggleBookmarks={() =>
+          setActiveDrawer((d) => (d === 'bookmarks' ? 'none' : 'bookmarks'))
+        }
         onSyncLive={handleSyncLive}
         onOpenCredits={handleOpenCredits}
       />
@@ -1291,10 +1485,118 @@ export default function App() {
         </div>
       )}
 
+      {activeCustomTour && (() => {
+        const stop = activeCustomTour.tour.stops[activeCustomTour.stopIndex];
+        if (!stop) return null;
+        return (
+          <div
+            data-testid="custom-tour-bar"
+            className="fixed top-[70px] left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-2xl glass-panel-elevated flex items-center gap-3 text-xs text-slate-100 max-w-[92vw]"
+          >
+            <span className="font-mono text-[10.5px] text-amber-300 tabular-nums shrink-0">
+              {activeCustomTour.stopIndex + 1} / {activeCustomTour.tour.stops.length}
+            </span>
+            <div className="min-w-0">
+              <div className="font-medium text-white truncate">
+                {activeCustomTour.tour.title} · {stop.title}
+              </div>
+              {stop.caption && (
+                <div className="text-[11px] text-slate-400 truncate">{stop.caption}</div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleStopCustomTour}
+              className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-400/40 transition-colors cursor-pointer"
+            >
+              Stop
+            </button>
+          </div>
+        );
+      })()}
+
+      {pickedSkyStar && !spaceship.active && (
+        <aside
+          aria-label={`${pickedSkyStar.name} star astrometry`}
+          data-testid="sky-star-card"
+          className="fixed bottom-24 left-3 sm:left-5 z-20 w-[290px] rounded-2xl glass-panel-elevated p-3.5 text-slate-100 space-y-2.5"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="font-display text-sm font-semibold text-white truncate">
+                {pickedSkyStar.name}
+              </div>
+              <div className="text-[11px] text-slate-400 truncate">
+                {pickedSkyStar.id} · {pickedSkyStar.spectralType}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPickedSkyStar(null)}
+              aria-label="Close star details"
+              className="px-1.5 py-0.5 rounded text-xs text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] font-mono tabular-nums border-t border-slate-800/90 pt-2">
+            <div>
+              <span className="text-slate-500 block text-[10px]">V Mag</span>
+              <span className="text-slate-100">{pickedSkyStar.vMag.toFixed(2)}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 block text-[10px]">Distance</span>
+              <span className="text-slate-100">
+                {pickedSkyStar.distanceLy < 100
+                  ? `${pickedSkyStar.distanceLy.toFixed(2)} ly`
+                  : `${Math.round(pickedSkyStar.distanceLy).toLocaleString('en-US')} ly`}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block text-[10px]">RA / Dec (J2000)</span>
+              <span className="text-slate-100">
+                {pickedSkyStar.raHours.toFixed(2)}h {pickedSkyStar.decDeg >= 0 ? '+' : ''}
+                {pickedSkyStar.decDeg.toFixed(1)}°
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block text-[10px]">Proper Motion</span>
+              <span className="text-slate-100">{pickedSkyStar.pmTotalMasYr.toFixed(1)} mas/yr</span>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+              RV {pickedSkyStar.rvKmS >= 0 ? '+' : ''}
+              {pickedSkyStar.rvKmS.toFixed(1)} km/s
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const targetStar = pickedSkyStar;
+                setPickedSkyStar(null);
+                setViewMode('neighborhood');
+                setSelectedId(null);
+                setSelectedStellarId(null);
+                handleJumpCoordinates(
+                  targetStar.raHours,
+                  targetStar.decDeg,
+                  Math.min(480, Math.max(4, targetStar.distanceLy)),
+                  targetStar.name
+                );
+              }}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 border border-sky-400/40 transition-colors cursor-pointer"
+            >
+              Fly Toward Star
+            </button>
+          </div>
+        </aside>
+      )}
+
       {!isNeighborhood && !isExtragalactic && !spaceship.active && selectedId && (
         <Suspense fallback={null}>
           <PlanetInspector
             bodyId={selectedId}
+            simJd={snapshot.julianDate}
             liveState={
               (isPlanetOrSun(selectedId) && selectedId !== 'sun') || isCometId(selectedId)
                 ? snapshot.planetStates[selectedId]
@@ -1311,6 +1613,8 @@ export default function App() {
             onSelectBody={handleVisitBody}
             onFlyToBody={handleVisitBody}
             onTriggerDestinationWarp={handleLaunchDeepSpaceWarp}
+            onLandSolarBody={handleLandSolarBody}
+            onJumpToEclipse={handleJumpToEclipse}
             onClose={handleReturnOverview}
           />
         </Suspense>
@@ -1532,9 +1836,61 @@ export default function App() {
         </Suspense>
       )}
 
+      {showBookmarks && (
+        <Suspense fallback={null}>
+          <BookmarksDrawer
+            open={showBookmarks}
+            currentTier={viewMode}
+            currentTargetId={selectedId ?? selectedStellarId ?? selectedExtragalacticId ?? null}
+            currentLabel={currentLocationLabel}
+            currentEpochJd={snapshot.julianDate}
+            currentSurfaceBodyName={activeExoplanet?.name ?? null}
+            currentSurfaceMode={activeExoplanet ? exoplanetMode : 'none'}
+            activeTourId={activeCustomTour?.tour.id ?? null}
+            onClose={() => setActiveDrawer('none')}
+            onJumpBookmark={(bm) => {
+              setActiveDrawer('none');
+              handleJumpBookmark(bm);
+            }}
+            onPlayTour={handlePlayCustomTour}
+            onStopTour={handleStopCustomTour}
+          />
+        </Suspense>
+      )}
+
       {showCredits && (
         <Suspense fallback={null}>
           <CreditsModal open={showCredits} onClose={handleCloseCredits} />
+        </Suspense>
+      )}
+
+      {quickSearchOpen && (
+        <Suspense fallback={null}>
+          <QuickSearchModal
+            open={quickSearchOpen}
+            onClose={() => setQuickSearchOpen(false)}
+            onJumpTier={(tier) => {
+              setActiveExoplanet(null);
+              handleChangeViewMode(tier);
+            }}
+            onSelectBody={(id, tier) => {
+              setActiveExoplanet(null);
+              if (tier !== viewMode) handleChangeViewMode(tier);
+              setSelectedId(id);
+              setFlyToNonce((n) => n + 1);
+            }}
+            onSelectStar={(id) => {
+              setActiveExoplanet(null);
+              if (viewMode !== 'neighborhood') handleChangeViewMode('neighborhood');
+              setSelectedStellarId(id);
+            }}
+            onSelectExtragalactic={(id, tier) => {
+              setActiveExoplanet(null);
+              if (viewMode !== tier) handleChangeViewMode(tier);
+              setSelectedExtragalacticId(id);
+              setExtragalacticFocusNonce((n) => n + 1);
+            }}
+          />
         </Suspense>
       )}
     </main>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bookmark,
   Box,
   ChevronDown,
   Compass,
@@ -57,6 +58,8 @@ interface HeaderBarProps {
   togetherOpen: boolean;
   roomPeerCount: number;
   onToggleTogether: () => void;
+  bookmarksOpen: boolean;
+  onToggleBookmarks: () => void;
   onSyncLive: () => void;
   onOpenCredits: () => void;
 }
@@ -153,6 +156,8 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
   togetherOpen,
   roomPeerCount,
   onToggleTogether,
+  bookmarksOpen,
+  onToggleBookmarks,
   onSyncLive,
   onOpenCredits,
 }) => {
@@ -570,6 +575,22 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            data-testid="bookmarks-btn"
+            onClick={onToggleBookmarks}
+            aria-pressed={bookmarksOpen}
+            title="Saved bookmarks and custom multi-stop tours"
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              bookmarksOpen
+                ? 'glass-control-active'
+                : 'glass-control text-slate-200 hover:text-white'
+            }`}
+          >
+            <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden xl:inline">Saved</span>
+          </button>
 
           <button
             type="button"

@@ -1,0 +1,109 @@
+{
+  "entities": {
+    "SavedBookmark": {
+      "title": "SavedBookmark",
+      "description": "A user-saved 3D universe viewpoint capturing scale tier, target object, simulation epoch, and camera pose.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the bookmark owner.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Short display title for the bookmark.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional observer notes.",
+          "maxLength": 300
+        },
+        "tier": {
+          "type": "string",
+          "description": "Active universe tier identifier.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "targetId": {
+          "type": "string",
+          "description": "Optional selected body or star identifier.",
+          "maxLength": 64
+        },
+        "epochJd": {
+          "type": "number",
+          "description": "Julian Date simulation epoch."
+        },
+        "surfaceBodyName": {
+          "type": "string",
+          "description": "Optional planet or exoplanet surface name.",
+          "maxLength": 80
+        },
+        "surfaceMode": {
+          "type": "string",
+          "enum": ["orbit", "surface", "none"]
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when created."
+        }
+      },
+      "required": ["ownerUid", "title", "tier", "epochJd", "createdAt"]
+    },
+    "CustomTour": {
+      "title": "CustomTour",
+      "description": "A multi-stop sequenced observatory flythrough tour built from saved viewpoints.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the tour creator.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Tour title.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "description": "Short summary of the tour.",
+          "maxLength": 300
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the tour is published for read-only link sharing."
+        },
+        "stopsJson": {
+          "type": "string",
+          "description": "Bounded JSON-serialized list of up to 20 tour stops.",
+          "maxLength": 12000
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when last updated."
+        }
+      },
+      "required": ["ownerUid", "title", "isPublic", "stopsJson", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/SavedBookmark" },
+      "description": "Private owner-scoped bookmarks for each signed-in explorer."
+    },
+    "/users/{userId}/tours/{tourId}": {
+      "schema": { "$ref": "#/entities/CustomTour" },
+      "description": "Private owner-scoped custom tours for each signed-in explorer."
+    },
+    "/publicTours/{shareId}": {
+      "schema": { "$ref": "#/entities/CustomTour" },
+      "description": "Opt-in read-only shareable custom tours published by their owners."
+    }
+  }
+}

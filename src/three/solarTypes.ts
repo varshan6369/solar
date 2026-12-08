@@ -38,6 +38,7 @@ import type { ExtragalacticTier } from '../astronomy/extragalacticCatalog';
 import type { ExtragalacticStageHandles } from './extragalacticModels';
 import type { CosmicWebSettings } from '../astronomy/cosmicWebConfig';
 import type { SpaceshipControlState, SpaceshipTelemetry } from './playerSpaceship';
+import type { PickedSkyStar } from '../astronomy/starSpatialIndex';
 
 export type DeepSpaceStage = ExoticBodyId | 'ton618';
 export type ViewMode =
@@ -162,6 +163,7 @@ export interface SolarSystemCanvasProps {
   onSelectStellarId: (id: string | null) => void;
   onSelectLocalBody: (localBodyId: string | null, parentStellarId?: string | null) => void;
   onSelectExtragalacticId?: (id: string | null) => void;
+  onPickSkyStar?: (star: PickedSkyStar | null) => void;
   onAutoCaptureStellar?: (stellarId: string | null) => void;
   onSolarBridgeHandoff?: (
     toStage: 'solar' | 'neighborhood',
@@ -193,8 +195,14 @@ export interface SolarSystemCanvasProps {
     cameraTarget: [number, number, number] | null;
     shipActive?: boolean;
     shipHull?: string;
+    shipBoosting?: boolean;
   }>;
   selfPeerId?: string | null;
+  peerWarpRequest?: {
+    pos: [number, number, number];
+    target: [number, number, number];
+    nonce: number;
+  } | null;
   remoteCameraPose?: {
     pos: [number, number, number];
     target: [number, number, number];
@@ -237,6 +245,7 @@ export interface CanvasRuntimeProps {
   onSelectStellarId: (id: string | null) => void;
   onSelectLocalBody: (localBodyId: string | null, parentStellarId?: string | null) => void;
   onSelectExtragalacticId?: (id: string | null) => void;
+  onPickSkyStar?: (star: PickedSkyStar | null) => void;
   onAutoCaptureStellar?: (stellarId: string | null) => void;
   onSolarBridgeHandoff?: (
     toStage: 'solar' | 'neighborhood',

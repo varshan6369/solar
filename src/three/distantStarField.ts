@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { MAJOR_CONSTELLATIONS } from '../astronomy/constellations';
 import { HygCatalogObject, loadHygBrightCatalog } from '../astronomy/hygCache';
+import {
+  NAMED_ANCHOR_STAR_META,
+  PickedSkyStar,
+  StarSpatialIndex,
+} from '../astronomy/starSpatialIndex';
 
 const J2000_OBLIQUITY_RAD = THREE.MathUtils.degToRad(23.4392911);
 const COS_OBL = Math.cos(J2000_OBLIQUITY_RAD);
@@ -220,6 +225,8 @@ export class DistantStarField {
   public readonly points: THREE.Points;
 
   private readonly _parallaxDelta = new THREE.Vector3();
+  private readonly spatialIndex: StarSpatialIndex;
+  private lastEpochCenturies = 0;
   private disposed = false;
 
   constructor(starCount = 56_000, _minRadius = 1150, maxRadius = 2850) {
@@ -235,6 +242,9 @@ export class DistantStarField {
     const seeds = new Float32Array(starCount);
     const scintAmps = new Float32Array(starCount);
     const starKinds = new Float32Array(starCount); // 0=MS, 1=O/B halo, 2=K/M giant pulser, 3=visual binary
+    const properMotions = new Float32Array(starCount * 3); // ecliptic scene units per Julian century
+    const vMags = new Float32Array(starCount);
+    const bvColors = new Float32Array(starCount);
 
     const tempPos = new THREE.Vector3();
     const tempCol = new THREE.Color();
@@ -254,6 +264,25 @@ export class DistantStarField {
       depths[slot] = 1.0;
 
       const clampedMag = Math.max(-1.5, Math.min(8.5, vMag));
+      vMags[slot] = clampedMag;
+      bvColors[slot] = bvIndex;
+      // Convert published or galactic-dispersion proper motion (mas/yr) into subtle century tangent vector
+      const anchorMeta = slot < NAMED_ANCHOR_STAR_META.length ? NAMED_ANCHOR_STAR_META[slot] : null;
+      const pmScale = catalogRadius * 0.00048; // amplified subtly so multi-century scrubbing reveals true motion vectors
+      const pmRa = anchorMeta ? anchorMeta.pmRa : (((slot * 2654435761) >>> 0) / 4294967295 - 0.5) * 45;
+      const pmDec = anchorMeta ? anchorMeta.pmDec : (((slot * 1013904223) >>> 0) / 4294967295 - 0.5) * 45;
+      const raRad = (raHours / 24) * Math.PI * 2;
+      const eastX = -Math.sin(raRad);
+      const eastY = Math.cos(raRad);
+      const vxEq = (pmRa / 1000) * eastX * pmScale;
+      const vyEq = (pmRa / 1000) * eastY * pmScale;
+      const vzEq = (pmDec / 1000) * pmScale;
+      const vyEcl = vyEq * COS_OBL + vzEq * SIN_OBL;
+      const vzEcl = -vyEq * SIN_OBL + vzEq * COS_OBL;
+      properMotions[slot * 3] = vxEq;
+      properMotions[slot * 3 + 1] = vzEcl;
+      properMotions[slot * 3 + 2] = -vyEcl;
+
       // True wide-dynamic-range astronomical flux feel: anchor stars pop crisply over fine faint background
       const starSize = THREE.MathUtils.clamp(16.0 - clampedMag * 2.15, 1.85, 18.5);
       sizes[slot] = starSize;
@@ -472,6 +501,11 @@ export class DistantStarField {
         twinkleSpeeds[i] = starKinds[i] === 2.0 ? 0.35 + nextRand() * 0.65 : 0.75 + nextRand() * 1.45;
         seeds[i] = isGalacticBand ? 1.0 : 0.0;
         scintAmps[i] = starKinds[i] === 2.0 ? 0.22 : 0.11;
+        vMags[i] = 6.4 + nextRand() * 4.8;
+        bvColors[i] = bv;
+        properMotions[i * 3] = (nextRand() - 0.5) * 0.08;
+        properMotions[i * 3 + 1] = (nextRand() - 0.5) * 0.06;
+        properMotions[i * 3 + 2] = (nextRand() - 0.5) * 0.08;
       }
     };
 
@@ -497,6 +531,7 @@ export class DistantStarField {
     const seedAttr = new THREE.BufferAttribute(seeds, 1);
     const scintAttr = new THREE.BufferAttribute(scintAmps, 1);
     const kindAttr = new THREE.BufferAttribute(starKinds, 1);
+    const pmAttr = new THREE.BufferAttribute(properMotions, 3);
 
     this.geometry.setAttribute('position', posAttr);
     this.geometry.setAttribute('aColor', colAttr);
@@ -508,8 +543,19 @@ export class DistantStarField {
     this.geometry.setAttribute('aSeed', seedAttr);
     this.geometry.setAttribute('aScintAmp', scintAttr);
     this.geometry.setAttribute('aStarKind', kindAttr);
+    this.geometry.setAttribute('aProperMotion', pmAttr);
     const geom = this.geometry;
     geom.setDrawRange(0, starCount);
+
+    const spatialIndex = new StarSpatialIndex(
+      positions,
+      properMotions,
+      vMags,
+      bvColors,
+      starCount,
+      initialCatalogCount
+    );
+    this.spatialIndex = spatialIndex;
 
     // Load real J2000 Hipparcos / HYG star catalog (~13,144 stars) via shared singleton cache
     void (async () => {
@@ -546,6 +592,8 @@ export class DistantStarField {
         seedAttr.needsUpdate = true;
         scintAttr.needsUpdate = true;
         kindAttr.needsUpdate = true;
+        pmAttr.needsUpdate = true;
+        spatialIndex.rebuild(maxCatalog);
       } catch {
         // Keep built-in J2000 anchor stars + galactic background cleanly
       }
@@ -563,6 +611,7 @@ export class DistantStarField {
         uDensityBoost: { value: 0.45 },
         uRelBeta: { value: 0.0 },
         uTravelDir: { value: new THREE.Vector3(0, 0, -1) },
+        uEpochDeltaCenturies: { value: 0.0 },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aColor;
@@ -574,6 +623,7 @@ export class DistantStarField {
         attribute float aSeed;
         attribute float aScintAmp;
         attribute float aStarKind;
+        attribute vec3 aProperMotion;
 
         uniform float uTime;
         uniform float uPixelRatio;
@@ -584,6 +634,7 @@ export class DistantStarField {
         uniform float uDensityBoost;
         uniform float uRelBeta;
         uniform vec3 uTravelDir;
+        uniform float uEpochDeltaCenturies;
 
         varying vec3 vColor;
         varying float vFlare;
@@ -591,6 +642,8 @@ export class DistantStarField {
         varying float vMag;
         varying float vKind;
         varying float vPhase;
+        varying vec2 vStretchDir;
+        varying float vStretchAmt;
 
         vec3 applyDopplerShift(vec3 baseCol, float doppler) {
           // Physically motivated blackbody chromatic shift for D = gamma * (1 + beta * cos(theta))
@@ -635,36 +688,39 @@ export class DistantStarField {
           vec3 boundedDelta = rawShiftMag > 1e-4
             ? uParallaxDelta * (260.0 / (rawShiftMag + 260.0))
             : vec3(0.0);
-          vec3 shiftedPos = position - boundedDelta * (1.0 - aDepth) * uParallaxScale;
+          vec3 shiftedPos =
+            position + aProperMotion * uEpochDeltaCenturies - boundedDelta * (1.0 - aDepth) * uParallaxScale;
 
-          // Special-Relativistic Stellar Aberration & Doppler Shift on each real star
+          // Special-Relativistic Stellar Aberration, Doppler Shift & Per-Star Optical Elongation
           // cos(theta') = (cos(theta) + beta) / (1 + beta * cos(theta))
           // D = gamma * (1 + beta * cos(theta))
           float doppler = 1.0;
           float relSizeBoost = 1.0;
-          float beta = clamp(uRelBeta, 0.0, 0.88);
+          float sinTpOut = 0.0;
+          vec3 vHatWorld = normalize(uTravelDir);
+          float beta = clamp(uRelBeta, 0.0, 0.90);
           if (beta > 0.002) {
             float distR = length(shiftedPos);
             if (distR > 1e-3) {
               vec3 dHat = shiftedPos / distR;
-              vec3 vHat = normalize(uTravelDir);
-              float cosT = clamp(dot(dHat, vHat), -1.0, 1.0);
+              float cosT = clamp(dot(dHat, vHatWorld), -1.0, 1.0);
               float denom = max(0.08, 1.0 + beta * cosT);
               float cosTp = clamp((cosT + beta) / denom, -1.0, 1.0);
               float sinTp = sqrt(max(0.0, 1.0 - cosTp * cosTp));
-              vec3 perp = dHat - vHat * cosT;
+              sinTpOut = sinTp;
+              vec3 perp = dHat - vHatWorld * cosT;
               float perpLen = length(perp);
               vec3 warpedDir = perpLen > 1e-5
-                ? (vHat * cosTp + (perp / perpLen) * sinTp)
+                ? (vHatWorld * cosTp + (perp / perpLen) * sinTp)
                 : dHat;
               shiftedPos = warpedDir * distR;
 
               float gamma = inversesqrt(max(0.04, 1.0 - beta * beta));
               doppler = gamma * denom;
-              // Softly tonemapped relativistic headlight beaming
-              float beam = clamp(pow(doppler, 0.62), 0.32, 2.35);
+              // Softly tonemapped relativistic headlight beaming + subtle peripheral fade behind
+              float beam = clamp(pow(doppler, 0.72), 0.24, 2.55);
               scaledMag *= beam;
-              relSizeBoost = clamp(0.86 + 0.24 * doppler, 0.72, 1.48);
+              relSizeBoost = clamp(0.84 + 0.26 * doppler, 0.68, 1.55);
             }
           }
 
@@ -676,15 +732,41 @@ export class DistantStarField {
 
           vec4 mvPosition = modelViewMatrix * vec4(shiftedPos, 1.0);
           float viewDist = max(140.0, -mvPosition.z);
+          vec4 clipPos = projectionMatrix * mvPosition;
+
+          // Compute exact screen-space radial direction away from the relativistic velocity apex
+          vStretchDir = vec2(1.0, 0.0);
+          vStretchAmt = 0.0;
+          if (beta > 0.05 && mvPosition.z < -1.0) {
+            vec3 apexPos = vHatWorld * length(shiftedPos);
+            vec4 apexClip = projectionMatrix * (modelViewMatrix * vec4(apexPos, 1.0));
+            vec2 starNdc = clipPos.xy / max(0.001, abs(clipPos.w));
+            vec2 apexNdc = apexClip.xy / max(0.001, abs(apexClip.w));
+            // If apex is behind the camera, flip radial sign so stars converge toward the anti-apex
+            float signFlip = apexClip.w >= 0.0 ? 1.0 : -1.0;
+            vec2 radial = (starNdc - apexNdc) * signFlip;
+            // gl_PointCoord.y runs top-to-bottom whereas NDC.y runs bottom-to-top
+            vec2 pcRadial = vec2(radial.x, -radial.y);
+            float rLen = length(pcRadial);
+            if (rLen > 1e-4) {
+              vStretchDir = pcRadial / rLen;
+              float betaRamp = smoothstep(0.05, 0.85, beta);
+              // Transverse angular rate peaks around sin(theta') near 1 and vanishes directly at apex
+              float depthWeight = mix(0.65, 1.35, 1.0 - aDepth);
+              vStretchAmt = clamp(betaRamp * sinTpOut * depthWeight * 4.8, 0.0, 4.6);
+            }
+          }
+
           float kindSizeMult = aStarKind > 2.5 ? 1.25 : (aStarKind > 0.5 ? 1.14 : 0.94);
           float sizeExtraScale = mix(1.0, 0.74, uExtragalacticMix);
           float sizeShimmer = 0.95 + 0.05 * vTwinkle;
+          float basePt = aSize * 0.72 * kindSizeMult * sizeExtraScale * sizeShimmer * relSizeBoost * uPixelRatio * (1180.0 / viewDist);
+          float maxPt = mix(11.4, 4.2, uExtragalacticMix) * (1.0 + vStretchAmt * 0.62);
           gl_PointSize = clamp(
-            aSize * 0.72 * kindSizeMult * sizeExtraScale * sizeShimmer * relSizeBoost * uPixelRatio * (1180.0 / viewDist),
+            basePt * (1.0 + vStretchAmt * 0.72),
             0.85,
-            mix(11.4, 4.2, uExtragalacticMix)
+            min(44.0 * uPixelRatio, maxPt)
           );
-          vec4 clipPos = projectionMatrix * mvPosition;
           if (mvPosition.z < 0.0) {
             clipPos.z = clipPos.w * 0.9998;
           }
@@ -699,11 +781,20 @@ export class DistantStarField {
         varying float vMag;
         varying float vKind;
         varying float vPhase;
+        varying vec2 vStretchDir;
+        varying float vStretchAmt;
 
         void main() {
           if (vMag <= 0.003) discard;
           vec2 uv = gl_PointCoord - vec2(0.5);
-          float d = length(uv) * 2.0;
+          // Anisotropically stretch each individual real star along its exact relativistic aberration vector
+          float along = dot(uv, vStretchDir);
+          float across = dot(uv, vec2(-vStretchDir.y, vStretchDir.x));
+          float stretchScale = 1.0 + vStretchAmt * 1.65;
+          vec2 warpedUv = vStretchAmt > 0.02
+            ? vec2(along / stretchScale, across * (1.0 + vStretchAmt * 0.62))
+            : uv;
+          float d = length(warpedUv) * 2.0;
           if (d > 1.0) discard;
 
           float edgeFade = smoothstep(1.0, 0.45, d);
@@ -756,7 +847,9 @@ export class DistantStarField {
             shapeLum += (spikeH + spikeV) * 0.34 * vFlare * edgeFade;
           }
 
-          float lum = shapeLum * vMag * vTwinkle * 0.96;
+          // Energy-conserving brightness balance when elongated so individual stretched stars stay crisp
+          float stretchEnergy = 1.0 / (1.0 + vStretchAmt * 0.14);
+          float lum = shapeLum * vMag * vTwinkle * 0.96 * stretchEnergy;
           gl_FragColor = vec4(col * uThemeIntensity * lum, clamp(lum, 0.0, 1.0));
         }
       `,
@@ -788,10 +881,12 @@ export class DistantStarField {
     globalOpacity = 1.0,
     densityBoost = 0.45,
     relBeta = 0.0,
-    travelDir?: THREE.Vector3
+    travelDir?: THREE.Vector3,
+    epochDeltaCenturies = 0.0
   ): void {
     this.points.position.copy(cameraWorldPos);
     this._parallaxDelta.subVectors(cameraWorldPos, anchorInfinityPos);
+    this.lastEpochCenturies = epochDeltaCenturies;
 
     this.material.uniforms.uParallaxDelta.value.copy(this._parallaxDelta);
     this.material.uniforms.uParallaxScale.value = 0.30 * parallaxGain;
@@ -801,10 +896,22 @@ export class DistantStarField {
     this.material.uniforms.uExtragalacticMix.value = extragalacticMix;
     this.material.uniforms.uGlobalOpacity.value = globalOpacity;
     this.material.uniforms.uDensityBoost.value = densityBoost;
-    this.material.uniforms.uRelBeta.value = THREE.MathUtils.clamp(relBeta, 0, 0.88);
+    this.material.uniforms.uRelBeta.value = THREE.MathUtils.clamp(relBeta, 0, 0.90);
+    this.material.uniforms.uEpochDeltaCenturies.value = epochDeltaCenturies;
     if (travelDir && travelDir.lengthSq() > 1e-6) {
       this.material.uniforms.uTravelDir.value.copy(travelDir).normalize();
     }
+  }
+
+  public pickStarByDirection(rayDir: THREE.Vector3, maxAngleRad = 0.018): PickedSkyStar | null {
+    if (this.disposed) return null;
+    return this.spatialIndex.pickByDirection(
+      rayDir.x,
+      rayDir.y,
+      rayDir.z,
+      this.lastEpochCenturies,
+      maxAngleRad
+    );
   }
 
   public dispose(): void {

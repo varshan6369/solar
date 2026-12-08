@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   Compass,
+  Crosshair,
   Eye,
   Flame,
   Map as MapIcon,
@@ -50,6 +51,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
 }) => {
   const [warpMenuOpen, setWarpMenuOpen] = useState(false);
   const [fleetMenuOpen, setFleetMenuOpen] = useState(false);
+  const [pointerLocked, setPointerLocked] = useState(false);
   const isCockpit = state.view === 'cockpit';
   const roll = Number.isFinite(telemetry.rollDeg) ? telemetry.rollDeg : 0;
   const throttlePct = Math.round(state.throttle * 100);
@@ -57,6 +59,133 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
     SHIP_HULL_CATALOG.find((h) => h.id === state.hull) ?? SHIP_HULL_CATALOG[0];
 
   const relBeta = telemetry.relBeta ?? 0;
+
+  // Lightweight zero-rerender DOM refs for the live game-style mouse-pointer direction indicator
+  const steerLineRef = useRef<SVGLineElement | null>(null);
+  const steerRingRef = useRef<SVGCircleElement | null>(null);
+  const steerArrowRef = useRef<SVGPathElement | null>(null);
+  const steerSvgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    const hideIndicator = () => {
+      if (steerSvgRef.current) steerSvgRef.current.style.opacity = '0';
+    };
+    const onMove = (e: PointerEvent) => {
+      const svg = steerSvgRef.current;
+      const line = steerLineRef.current;
+      const ring = steerRingRef.current;
+      const arrow = steerArrowRef.current;
+      if (!svg || !line || !ring || !arrow) return;
+      const isCanvas = e.target instanceof HTMLCanvasElement;
+      if (!isCanvas || e.pointerType === 'touch' || e.altKey || document.pointerLockElement) {
+        svg.style.opacity = '0';
+        return;
+      }
+      const w = window.innerWidth || 1;
+      const h = window.innerHeight || 1;
+      const cx = w * 0.5;
+      const cy = h * 0.44; // matches -6vh reticle offset (+0.12 NDC)
+      const dx = e.clientX - cx;
+      const dy = e.clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      const deadzonePx = Math.min(w, h) * 0.042;
+      if (dist <= deadzonePx) {
+        svg.style.opacity = '0';
+        return;
+      }
+      const angle = Math.atan2(dy, dx);
+      const startX = cx + Math.cos(angle) * 24;
+      const startY = cy + Math.sin(angle) * 24;
+      const endX = e.clientX - Math.cos(angle) * 10;
+      const endY = e.clientY - Math.sin(angle) * 10;
+
+      line.setAttribute('x1', startX.toFixed(1));
+      line.setAttribute('y1', startY.toFixed(1));
+      line.setAttribute('x2', (dist > 36 ? endX : startX).toFixed(1));
+      line.setAttribute('y2', (dist > 36 ? endY : startY).toFixed(1));
+
+      ring.setAttribute('cx', e.clientX.toFixed(1));
+      ring.setAttribute('cy', e.clientY.toFixed(1));
+
+      const tipX = e.clientX + Math.cos(angle) * 14;
+      const tipY = e.clientY + Math.sin(angle) * 14;
+      const leftX = e.clientX + Math.cos(angle + 2.45) * 6;
+      const leftY = e.clientY + Math.sin(angle + 2.45) * 6;
+      const rightX = e.clientX + Math.cos(angle - 2.45) * 6;
+      const rightY = e.clientY + Math.sin(angle - 2.45) * 6;
+      arrow.setAttribute(
+        'd',
+        `M${tipX.toFixed(1)},${tipY.toFixed(1)} L${leftX.toFixed(1)},${leftY.toFixed(1)} L${rightX.toFixed(1)},${rightY.toFixed(1)} Z`
+      );
+
+      const alpha = Math.min(0.82, 0.25 + (dist - deadzonePx) / 260);
+      svg.style.opacity = alpha.toFixed(2);
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('blur', hideIndicator);
+    document.addEventListener('mouseleave', hideIndicator);
+
+    const toggleLock = () => {
+      try {
+        if (document.pointerLockElement) {
+          document.exitPointerLock?.();
+        } else {
+          const canvas = document.querySelector('canvas');
+          if (canvas && typeof canvas.requestPointerLock === 'function') {
+            void Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+          }
+        }
+      } catch {
+        // Pointer lock may be restricted in sandboxed frames
+      }
+    };
+    const onLockChange = () => {
+      const locked = Boolean(document.pointerLockElement);
+      setPointerLocked(locked);
+      if (locked) hideIndicator();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tgt = e.target;
+      if (tgt instanceof HTMLInputElement || tgt instanceof HTMLTextAreaElement) return;
+      if (e.code === 'KeyM') {
+        e.preventDefault();
+        toggleLock();
+      }
+    };
+    document.addEventListener('pointerlockchange', onLockChange);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('blur', hideIndicator);
+      document.removeEventListener('mouseleave', hideIndicator);
+      document.removeEventListener('pointerlockchange', onLockChange);
+      window.removeEventListener('keydown', onKey);
+      if (document.pointerLockElement) {
+        try {
+          document.exitPointerLock?.();
+        } catch {
+          // Ignore unlock failure on unmount
+        }
+      }
+    };
+  }, []);
+
+  const handleTogglePointerLock = () => {
+    try {
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      } else {
+        const canvas = document.querySelector('canvas');
+        if (canvas && typeof canvas.requestPointerLock === 'function') {
+          void Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore if pointer lock is blocked
+    }
+  };
 
   return (
     <div
@@ -80,6 +209,31 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
           </svg>
         </div>
       )}
+
+      {/* Dynamic Mouse-Pointer Steering Tether (zero-click game flight aim) */}
+      <svg
+        ref={steerSvgRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 w-full h-full transition-opacity duration-100"
+        style={{ opacity: 0 }}
+      >
+        <line
+          ref={steerLineRef}
+          stroke="#7dd3fc"
+          strokeOpacity="0.45"
+          strokeWidth="1.25"
+          strokeDasharray="4 6"
+        />
+        <circle
+          ref={steerRingRef}
+          r="8"
+          fill="none"
+          stroke="#bae6fd"
+          strokeOpacity="0.7"
+          strokeWidth="1.2"
+        />
+        <path ref={steerArrowRef} fill="#bae6fd" fillOpacity="0.85" />
+      </svg>
 
       {/* Center Minimal Direction-Pointer Reticle & Artificial Horizon */}
       <div
@@ -208,6 +362,24 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
           >
             <Eye className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
             <span>{isCockpit ? 'Cockpit' : 'Chase'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              handleTogglePointerLock();
+            }}
+            aria-pressed={pointerLocked}
+            title="Toggle FPS Pointer Lock (M) · Esc releases cursor"
+            className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer ${
+              pointerLocked
+                ? 'bg-sky-400/25 border-sky-400/55 text-sky-100'
+                : 'bg-[#070b14]/80 border-white/12 text-slate-300 hover:text-white hover:bg-white/[0.1]'
+            }`}
+          >
+            <Crosshair className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+            <span>{pointerLocked ? 'Locked' : 'FPS Lock'}</span>
           </button>
         </div>
       </div>
@@ -389,7 +561,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
           </span>
         </div>
         <div className="font-mono text-[10px] text-slate-400/90 drop-shadow">
-          ↑↓←→ steer · W/S fly · A/D strafe · E/Q climb · Shift/Space boost · Z stop · 1–8 jump
+          Mouse / ↑↓←→ steer · W/S fly · A/D strafe · E/Q climb · Shift/Space boost · Z stop · 1–8 jump
         </div>
       </div>
     </div>

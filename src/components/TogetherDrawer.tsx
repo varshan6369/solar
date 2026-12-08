@@ -19,6 +19,9 @@ import {
   RoomSnapshot,
   RoomWaypoint,
 } from '../realtime/roomClient';
+import { SHIP_HULL_CATALOG } from '../three/playerSpaceship';
+
+const HULL_LABEL_MAP = new Map(SHIP_HULL_CATALOG.map((h) => [h.id, h.label]));
 
 interface TogetherDrawerProps {
   open: boolean;
@@ -368,16 +371,24 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
                       </div>
                       <div className="text-[11px] text-slate-400 truncate mt-0.5 pl-4.5">
                         {loc}
+                        {peer.shipHull && (
+                          <span className="text-sky-300/85">
+                            {' · '}
+                            {HULL_LABEL_MAP.get(peer.shipHull as never) ?? peer.shipHull}
+                            {peer.shipBoosting ? ' ⚡' : ''}
+                          </span>
+                        )}
                       </div>
                     </div>
                     {!isSelf && (
                       <button
                         type="button"
                         onClick={() => onJumpToPeer(peer)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+                        title={`Warp to ${peer.callsign}'s spacecraft`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-400/12 hover:bg-sky-400/22 border border-sky-400/30 text-[11px] text-sky-100 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                       >
-                        <Compass className="w-3 h-3" aria-hidden="true" />
-                        <span>Jump</span>
+                        <Compass className="w-3 h-3 text-sky-300" aria-hidden="true" />
+                        <span>Warp</span>
                       </button>
                     )}
                   </div>

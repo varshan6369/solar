@@ -25,7 +25,9 @@ import { createInputController } from './inputController';
 import { createLabelProjector } from './labelProjector';
 import { createSolarScene } from './sceneSetup';
 import { startSimulationLoop } from './simulationTick';
-import { createRemotePeerShipMesh } from './playerSpaceship';
+import { createRemotePeerShipMesh, SHIP_HULL_CATALOG } from './playerSpaceship';
+
+const PEER_HULL_LABELS = new Map(SHIP_HULL_CATALOG.map((h) => [h.id, h.label]));
 import { EXTRAGALACTIC_BY_ID, EXTRAGALACTIC_CATALOG } from '../astronomy/extragalacticCatalog';
 import {
   CameraPresetKind,
@@ -60,6 +62,7 @@ export type {
   SpacetimeMatrixProbe,
   ViewMode,
 } from './solarTypes';
+export type { PickedSkyStar } from '../astronomy/starSpatialIndex';
 
 const ALL_LABEL_ITEMS: ReadonlyArray<{ id: CelestialBodyId; name: string; accent: string }> = [
   ...BODY_ORDER.map((id) => ({
@@ -150,6 +153,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   onSelectStellarId,
   onSelectLocalBody,
   onSelectExtragalacticId,
+  onPickSkyStar,
   onAutoCaptureStellar,
   onSolarBridgeHandoff,
   onCosmicTierHandoff,
@@ -159,6 +163,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   onWarpProgress,
   roomPeers,
   selfPeerId,
+  peerWarpRequest,
   remoteCameraPose,
   followLeader,
   onUserBreakFollow,
@@ -210,6 +215,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   } | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
+  const [sceneReady, setSceneReady] = useState(false);
 
   const propsRef = useRef<CanvasRuntimeProps>({
     viewMode,
@@ -241,6 +247,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
     onSelectStellarId,
     onSelectLocalBody,
     onSelectExtragalacticId,
+    onPickSkyStar,
     onAutoCaptureStellar,
     onSolarBridgeHandoff,
     onCosmicTierHandoff,
@@ -289,6 +296,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       onSelectStellarId,
       onSelectLocalBody,
       onSelectExtragalacticId,
+      onPickSkyStar,
       onAutoCaptureStellar,
       onSolarBridgeHandoff,
       onCosmicTierHandoff,
@@ -694,7 +702,11 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
         waypointRequestRef,
         scratch,
       });
+      requestAnimationFrame(() => {
+        setSceneReady(true);
+      });
     } catch (err) {
+      setSceneReady(true);
       console.error('[SolarSystemCanvas] Failed to initialize 3D scene:', err);
       setInitError(err instanceof Error ? err.message : 'Unable to initialize WebGL viewport.');
       try {
@@ -737,6 +749,38 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       activeHandlesRef.current = null;
     };
   }, []);
+
+  // One-shot smooth warp beside a multiplayer teammate's spacecraft
+  useEffect(() => {
+    if (!peerWarpRequest) return;
+    const handles = activeHandlesRef.current;
+    if (!handles) return;
+    const [px, py, pz] = peerWarpRequest.pos;
+    const [tx, ty, tz] = peerWarpRequest.target;
+    const dir = new THREE.Vector3(tx - px, ty - py, tz - pz);
+    if (dir.lengthSq() < 1e-4) dir.set(0, 0, -1);
+    dir.normalize();
+    const side = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0));
+    if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
+    else side.normalize();
+    // Place camera/ship comfortably in formation behind and slightly beside teammate
+    const formationPos = new THREE.Vector3(px, py, pz)
+      .addScaledVector(dir, -7.5)
+      .addScaledVector(side, 4.5)
+      .add(new THREE.Vector3(0, 2.2, 0));
+    const lookTarget = new THREE.Vector3(px, py, pz);
+    transitionRef.current = {
+      active: true,
+      targetId: null,
+      stellarTargetId: null,
+      localBodyTargetId: null,
+      extragalacticTargetId: null,
+      toOverview: false,
+      customPos: formationPos,
+      customTarget: lookTarget,
+      protectUntil: performance.now() + 450,
+    };
+  }, [peerWarpRequest]);
 
   // Real-time multiplayer beacon projection, pose telemetry, & damped leader follow
   const isInMultiplayerRoom = Boolean(selfPeerId);
@@ -860,6 +904,19 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
           const camDist = Math.max(1.5, handles.camera.position.distanceTo(shipEntry.mesh.position));
           const dynamicScale = THREE.MathUtils.clamp(camDist * 0.042, 0.35, 18.0);
           shipEntry.mesh.scale.setScalar(dynamicScale);
+          const plume = shipEntry.mesh.userData.boostPlume as THREE.Mesh | undefined;
+          const engineOrb = shipEntry.mesh.userData.engineOrb as THREE.Mesh | undefined;
+          if (plume) {
+            const boosting = Boolean(peer.shipBoosting);
+            plume.visible = boosting;
+            if (boosting) {
+              const flicker = 0.88 + 0.24 * Math.sin(now * 0.028);
+              plume.scale.set(1, flicker * 1.15, 1);
+            }
+          }
+          if (engineOrb) {
+            engineOrb.scale.setScalar(peer.shipBoosting ? 1.45 : 1.0);
+          }
         } else {
           shipEntry.mesh.visible = false;
         }
@@ -1012,8 +1069,18 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
     return null;
   })();
 
+  const sceneSummary = `Interactive 3D universe viewport. Current scale: ${viewMode}. Camera mode: ${
+    spaceship?.active ? `piloting ${PEER_HULL_LABELS.get(spaceship.hull) ?? spaceship.hull}` : cameraMode
+  }.${selectedId ? ` Selected object: ${selectedId}.` : selectedStellarId ? ` Selected star: ${selectedStellarId}.` : ''}`;
+
   return (
-    <div ref={viewportRef} className="relative w-full h-full overflow-hidden bg-black">
+    <div
+      ref={viewportRef}
+      role="region"
+      aria-label="Helios 3D Observatory viewport"
+      aria-description={sceneSummary}
+      className="relative w-full h-full overflow-hidden bg-black"
+    >
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Projected semantic DOM markers */}
@@ -1261,28 +1328,38 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
         {/* Live Multiplayer Explorer 3D Beacons */}
         {roomPeers
           ?.filter((p) => p.id !== selfPeerId && !p.exoplanetName && p.tier === viewMode)
-          .map((peer) => (
-            <div
-              key={`peer:${peer.id}`}
-              ref={(el) => {
-                peerMarkerRefs.current[peer.id] = el;
-              }}
-              style={{ opacity: 0 }}
-              className="pointer-events-none absolute top-0 left-0 flex flex-col items-center gap-0.5 whitespace-nowrap"
-            >
-              <span
-                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold text-slate-950 shadow-md"
-                style={{ backgroundColor: peer.color }}
-              >
-                {peer.callsign}
-              </span>
-              <span
+          .map((peer) => {
+            const hullLabel = peer.shipHull
+              ? PEER_HULL_LABELS.get(peer.shipHull as never) ?? peer.shipHull
+              : null;
+            return (
+              <div
+                key={`peer:${peer.id}`}
+                ref={(el) => {
+                  peerMarkerRefs.current[peer.id] = el;
+                }}
                 aria-hidden="true"
-                className="w-2 h-2 rotate-45 border border-white/60"
-                style={{ backgroundColor: peer.color }}
-              />
-            </div>
-          ))}
+                style={{ opacity: 0 }}
+                className="pointer-events-none absolute top-0 left-0 flex flex-col items-center gap-0.5 whitespace-nowrap"
+              >
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold text-slate-950 shadow-md"
+                  style={{ backgroundColor: peer.color }}
+                >
+                  <span>{peer.callsign}</span>
+                  {hullLabel && (
+                    <span className="opacity-75 font-normal">· {hullLabel}</span>
+                  )}
+                  {peer.shipBoosting && <span title="Boosting">⚡</span>}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rotate-45 border border-white/60"
+                  style={{ backgroundColor: peer.color }}
+                />
+              </div>
+            );
+          })}
       </div>
 
       {/* Hover telemetry readout */}
@@ -1302,6 +1379,24 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
           />
           <span className="font-display font-semibold text-white">{hoverInfo.name}</span>
           <span className="text-slate-400">· {hoverInfo.sub}</span>
+        </div>
+      )}
+
+      {!sceneReady && !initError && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#02050b] transition-opacity duration-300"
+        >
+          <div className="w-8 h-8 rounded-full border-2 border-sky-400/25 border-t-sky-300 animate-spin" />
+          <div className="text-center space-y-0.5">
+            <div className="font-display text-sm font-semibold tracking-wide text-slate-100">
+              Helios 3D Observatory
+            </div>
+            <div className="font-mono text-[11px] text-slate-400">
+              Initializing J2000 star catalog &amp; orbital engine…
+            </div>
+          </div>
         </div>
       )}
 

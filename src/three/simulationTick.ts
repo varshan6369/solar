@@ -25,6 +25,11 @@ import {
   getExoticHeroStageSpec,
 } from '../astronomy/galactic';
 import { eclipticToIcrsVec3 } from '../astronomy/coords';
+import {
+  ensureMissionEphemerisHydrated,
+  propagateMissionState,
+} from '../astronomy/missionEphemeris';
+import { computeEclipseShadowFactor } from '../astronomy/eclipseMath';
 import { computeDynamicCameraFrustum, shouldUpdateCameraFrustum } from './cameraFrustum';
 import {
   accumulateLogZoomImpulse,
@@ -187,6 +192,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   let prevShipPitch = 0;
   let shipYawInit = false;
   let shipFrameYawDelta = 0;
+  let wasShipActiveForSteer = false;
+  const relTravelDir = new THREE.Vector3(0, 0, -1);
+  let warpFovActive = false;
   let shipFramePitchDelta = 0;
   let shipFrameStrafe = 0;
   let shipFrameClimb = 0;
@@ -245,6 +253,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   const egFocusTargetScratch = new THREE.Vector3();
 
   let simJd = initialJd;
+  ensureMissionEphemerisHydrated();
+  const eclipseSunScratch = new THREE.Vector3();
+  const eclipseEarthScratch = new THREE.Vector3();
+  const eclipseMoonScratch = new THREE.Vector3();
   let latestBarycenter = sceneHandles.latestBarycenter;
   let galacticPhaseRad = 0.68;
   let galacticTimeMyr = 0;
@@ -1964,16 +1976,47 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         spacecraft.cassini.modelGroup.lookAt(junoFocusScratch);
       }
 
-      // Voyager 1 spin-stabilized roll & epoch-driven interstellar escape (~3.57 AU/yr, 166.4 AU at 2025.0)
+      // Voyager 1 spin-stabilized roll & live JPL Horizons propagated interstellar escape
       spacecraft.voyager1.modelGroup.rotation.z = elapsedVisual * 0.14;
-      const v1YearsFrom2025 = (simJd - 2460676.5) / 365.25;
-      const v1DistAU = Math.max(1.0, 166.4 + v1YearsFrom2025 * 3.57);
-      const v1Scale = THREE.MathUtils.clamp(v1DistAU / 166.4, 0.22, 3.2);
+      const v1Prop = propagateMissionState('voyager1', simJd);
+      const v1Scale = THREE.MathUtils.clamp(v1Prop.distanceAU / 166.4, 0.22, 3.2);
       spacecraft.voyager1.root.position.set(
-        145 * v1Scale,
-        58 * v1Scale + Math.sin(elapsedVisual * 0.35) * 0.22,
-        -92 * v1Scale
+        v1Prop.sceneDir[0] * 181 * v1Scale,
+        v1Prop.sceneDir[1] * 181 * v1Scale + Math.sin(elapsedVisual * 0.35) * 0.22,
+        v1Prop.sceneDir[2] * 181 * v1Scale
       );
+
+      // Analytical dual-cone Earth-Moon lunar eclipse tint (copper-red umbra & penumbral dimming)
+      const lunaAsm = sceneHandles.moonMap.get('moon');
+      if (lunaAsm && planets.earth?.root) {
+        const sunPosW = solarGroup.getWorldPosition(eclipseSunScratch);
+        const earthPosW = planets.earth.root.getWorldPosition(eclipseEarthScratch);
+        const moonPosW = lunaAsm.mesh.getWorldPosition(eclipseMoonScratch);
+        const lunarEclipse = computeEclipseShadowFactor(
+          [sunPosW.x, sunPosW.y, sunPosW.z],
+          CELESTIAL_BODIES.sun.sceneRadius * 0.45,
+          [earthPosW.x, earthPosW.y, earthPosW.z],
+          CELESTIAL_BODIES.earth.sceneRadius * 1.15,
+          [moonPosW.x, moonPosW.y, moonPosW.z]
+        );
+        const lunaMat = lunaAsm.mesh.material;
+        if (lunaMat instanceof THREE.MeshStandardMaterial) {
+          const illum = lunarEclipse.illumination;
+          const copper = lunarEclipse.obscuration;
+          lunaMat.color.setRGB(
+            THREE.MathUtils.lerp(0.92, 1.0, illum) * (1 - copper * 0.38),
+            THREE.MathUtils.lerp(0.32, 1.0, illum),
+            THREE.MathUtils.lerp(0.22, 1.0, illum)
+          );
+          if (lunarEclipse.inUmbra) {
+            lunaMat.emissive.setRGB(0.18, 0.04, 0.02);
+          } else if (lunarEclipse.inPenumbra) {
+            lunaMat.emissive.setRGB(0.06 * copper, 0.015 * copper, 0.008 * copper);
+          } else {
+            lunaMat.emissive.setRGB(0, 0, 0);
+          }
+        }
+      }
 
       for (const sId of SPACECRAFT_ORDER) {
         const craft = spacecraft[sId];
@@ -2279,7 +2322,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
     if (warpState.active) {
       warpState.progress = Math.min(1, warpState.progress + rawDt / warpState.duration);
       const u = warpState.progress;
-      const s = u * u * (3 - 2 * u);
+      // 5th-order quintic smootherstep for zero-jerk departure acceleration and silky arrival braking
+      const s = u * u * u * (u * (u * 6 - 15) + 10);
       const omt = 1 - s;
 
       resolveStageAnchorAndCam(warpState.toStage, scratch.warpEndTarget, scratch.warpEndCam);
@@ -2296,14 +2340,39 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         .addScaledVector(ctrl2, 3 * omt * s * s)
         .addScaledVector(p3, s * s * s);
 
-      const tRaw = Math.max(0, Math.min(1, (u - 0.18) / 0.56));
-      const tLook = tRaw * tRaw * (3 - 2 * tRaw);
+      // Compute exact cubic Bezier tangent vector for true velocity-aligned relativistic aberration
+      relTravelDir
+        .set(0, 0, 0)
+        .addScaledVector(p0, -3 * omt * omt)
+        .addScaledVector(ctrl1, 3 * omt * omt - 6 * omt * s)
+        .addScaledVector(ctrl2, 6 * omt * s - 3 * s * s)
+        .addScaledVector(p3, 3 * s * s);
+      if (relTravelDir.lengthSq() > 1e-6) {
+        relTravelDir.normalize();
+      } else {
+        camera.getWorldDirection(relTravelDir);
+      }
+
+      const tRaw = Math.max(0, Math.min(1, (u - 0.16) / 0.58));
+      const tLook = tRaw * tRaw * tRaw * (tRaw * (tRaw * 6 - 15) + 10);
       scratch.target.copy(warpState.startTarget).lerp(scratch.warpEndTarget, tLook);
 
       camera.position.copy(scratch.camPos);
       camera.lookAt(scratch.target);
       controls.target.copy(scratch.target);
       inputController.syncLookAnglesFromCamera();
+
+      // Relativistic optical FOV breathing peaking at mid-transit (skipped under reduced motion)
+      if (!prefersReducedMotion) {
+        const warpBell = Math.pow(Math.sin(Math.PI * u), 1.45);
+        const baseFov = curViewMode === 'solar' ? 46 : 48;
+        const targetFov = baseFov + warpBell * 19;
+        if (Math.abs(camera.fov - targetFov) > 0.05) {
+          camera.fov = targetFov;
+          camera.updateProjectionMatrix();
+        }
+        warpFovActive = true;
+      }
 
       camera.getWorldDirection(scratch.forward);
       warpStreaksAssembly.warpStreaks.visible = false;
@@ -2320,6 +2389,14 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
       if (u >= 1) {
         warpState.active = false;
+        if (warpFovActive) {
+          warpFovActive = false;
+          const restFov = curViewMode === 'solar' ? 46 : 48;
+          if (Math.abs(camera.fov - restFov) > 0.05) {
+            camera.fov = restFov;
+            camera.updateProjectionMatrix();
+          }
+        }
         if (!transitionRef.current.stellarTargetId && !transitionRef.current.customPos) {
           transitionRef.current.active = false;
           transitionRef.current.protectUntil = undefined;
@@ -2372,8 +2449,36 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         keysDown.has('ShiftRight') ||
         (isShipActive && keysDown.has('Space'));
 
-      // Arrow-key direction pointer steering when piloting (↑↓ pitch, ←→ yaw; R/T pitch alias)
+      // Reset pointer steer once upon entering ship mode so clicking the corner launch button doesn't spin the ship
+      if (isShipActive && !wasShipActiveForSteer) {
+        inputController.resetPointerSteer();
+      }
+      wasShipActiveForSteer = isShipActive;
+
+      // Mouse-pointer + Arrow-key direction steering when piloting (no right-click required)
       if (isShipActive && curCamMode === 'free' && !transitionRef.current.active) {
+        let dYaw = 0;
+        let dPitch = 0;
+
+        // 1. Free mouse-pointer virtual-joystick steering relative to the HUD reticle center (0, +0.12 NDC)
+        if (!inputController.getIsLookDragging()) {
+          const steer = inputController.getPointerSteer();
+          if (steer.active) {
+            const ox = steer.x;
+            const oy = steer.y - 0.12;
+            const radial = Math.hypot(ox, oy);
+            const deadzone = 0.085;
+            if (radial > deadzone) {
+              const norm = Math.min(1, (radial - deadzone) / (0.95 - deadzone));
+              const curved = Math.pow(norm, 1.45);
+              const invR = 1 / radial;
+              dYaw -= ox * invR * curved * 2.05 * rawDt;
+              dPitch += oy * invR * curved * 1.45 * rawDt;
+            }
+          }
+        }
+
+        // 2. Arrow-key direction pointer steering (↑↓ pitch, ←→ yaw; R/T pitch alias)
         const yawTurnRate = 1.85;
         const pitchTurnRate = 1.35;
         const arrowYaw = (keysDown.has('ArrowRight') ? 1 : 0) - (keysDown.has('ArrowLeft') ? 1 : 0);
@@ -2381,10 +2486,12 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           (keysDown.has('ArrowUp') || keysDown.has('KeyR') ? 1 : 0) -
           (keysDown.has('ArrowDown') || keysDown.has('KeyT') ? 1 : 0);
         if (arrowYaw !== 0 || arrowPitch !== 0) {
-          inputController.nudgeLookAngles(
-            -arrowYaw * yawTurnRate * rawDt,
-            arrowPitch * pitchTurnRate * rawDt
-          );
+          dYaw -= arrowYaw * yawTurnRate * rawDt;
+          dPitch += arrowPitch * pitchTurnRate * rawDt;
+        }
+
+        if (dYaw !== 0 || dPitch !== 0) {
+          inputController.nudgeLookAngles(dYaw, dPitch);
         }
       }
 
@@ -3289,12 +3396,25 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           propsRef.current.onSpaceshipTelemetry(shipStep.telemetry);
         }
       }
+      camera.getWorldDirection(scratch.forward);
       if (!prefersReducedMotion && warpState.active) {
         const wu = Math.min(1, Math.max(0, warpState.progress));
-        starRelBeta = Math.max(starRelBeta, Math.sin(Math.PI * wu) * 0.72);
+        starRelBeta = Math.max(starRelBeta, Math.pow(Math.sin(Math.PI * wu), 0.85) * 0.86);
+      } else {
+        // Align relativistic apex with actual ship velocity vector when moving fast (fallback to camera forward)
+        const vLenSq = inputController.freeVelocity.lengthSq();
+        if (curCamMode === 'free' && vLenSq > 0.25) {
+          relTravelDir.copy(inputController.freeVelocity).normalize();
+        } else {
+          relTravelDir.copy(scratch.forward);
+        }
+        // Subtle relativistic aberration during interstellar star-to-star neighborhood flights
+        if (!prefersReducedMotion && isNeighborhood && nbFlyActive) {
+          starRelBeta = Math.max(starRelBeta, 0.34);
+        }
       }
       warpStreaksAssembly.warpStreaks.visible = false;
-      camera.getWorldDirection(scratch.forward);
+      const epochDeltaCenturies = (simJd - 2451545.0) / 36525.0;
       starfield.update(
         camera.position,
         scratch.starAnchorPos,
@@ -3306,7 +3426,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         starGlobalOpacity,
         starDensityBoost,
         starRelBeta,
-        scratch.forward
+        relTravelDir,
+        epochDeltaCenturies
       );
     }
 

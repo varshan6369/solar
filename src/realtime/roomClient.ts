@@ -10,6 +10,7 @@ export interface RoomPeer {
   cameraTarget: [number, number, number] | null;
   shipActive?: boolean;
   shipHull?: string;
+  shipBoosting?: boolean;
   joinedAt: number;
 }
 
@@ -45,6 +46,7 @@ export interface RoomPosePayload {
   cameraTarget: [number, number, number] | null;
   shipActive?: boolean;
   shipHull?: string;
+  shipBoosting?: boolean;
 }
 
 export function generateRoomCode(): string {

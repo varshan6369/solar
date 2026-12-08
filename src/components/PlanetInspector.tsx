@@ -1,5 +1,16 @@
-import React from 'react';
-import { ArrowLeft, Compass, Navigation, Satellite, Sparkles, X, Zap } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Compass,
+  Moon,
+  Mountain,
+  Navigation,
+  RefreshCw,
+  Satellite,
+  Sparkles,
+  X,
+  Zap,
+} from 'lucide-react';
 import { TelescopeMediaStrip } from './TelescopeMediaStrip';
 import {
   CELESTIAL_BODIES,
@@ -29,9 +40,26 @@ import {
 } from '../astronomy/ephemeris';
 import { ExoticOrbitalTelemetry, GalacticState } from '../astronomy/galactic';
 import { DeepSpaceStage } from '../three/SolarSystemCanvas';
+import {
+  getMissionProvenanceLabel,
+  propagateMissionState,
+  refreshMissionEphemeris,
+  subscribeMissionEphemeris,
+} from '../astronomy/missionEphemeris';
+import { ECLIPSE_PRESETS, EclipsePreset } from '../astronomy/eclipseMath';
+import { getSolarSurfacePreset } from '../astronomy/solarSurfacePresets';
+import type { ExoplanetRecord } from '../astronomy/exoplanets';
+
+function formatLightTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '—';
+  if (sec < 90) return `${sec.toFixed(1)} s`;
+  if (sec < 5400) return `${(sec / 60).toFixed(1)} min`;
+  return `${(sec / 3600).toFixed(2)} hr`;
+}
 
 interface PlanetInspectorProps {
   bodyId: CelestialBodyId;
+  simJd?: number;
   liveState?: HeliocentricState;
   bodyPhysics?: BodyAstrophysicsTelemetry;
   barycenterOffset?: SolarBarycenterTelemetry;
@@ -40,11 +68,14 @@ interface PlanetInspectorProps {
   onSelectBody: (id: CelestialBodyId) => void;
   onFlyToBody: (id: CelestialBodyId) => void;
   onTriggerDestinationWarp?: (stage: DeepSpaceStage) => void;
+  onLandSolarBody?: (preset: ExoplanetRecord) => void;
+  onJumpToEclipse?: (preset: EclipsePreset) => void;
   onClose: () => void;
 }
 
 const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
   bodyId,
+  simJd = 2460676.5,
   liveState,
   bodyPhysics,
   barycenterOffset,
@@ -53,8 +84,19 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
   onSelectBody,
   onFlyToBody,
   onTriggerDestinationWarp,
+  onLandSolarBody,
+  onJumpToEclipse,
   onClose,
 }) => {
+  const [, setEphemRev] = useState(0);
+  const [refreshingCraft, setRefreshingCraft] = useState(false);
+
+  useEffect(() => {
+    return subscribeMissionEphemeris(() => setEphemRev((r) => r + 1));
+  }, []);
+
+  const surfacePreset = getSolarSurfacePreset(bodyId);
+
   // 1. MOON INSPECTOR
   if (isMoonId(bodyId)) {
     const moon = MOONS_BY_ID[bodyId];
@@ -144,6 +186,44 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             ))}
           </ul>
 
+          {moon.id === 'moon' && onJumpToEclipse && (
+            <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
+                <Moon className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                <span>Eclipse Epochs (NASA/JPL)</span>
+              </div>
+              <div className="grid grid-cols-1 gap-1">
+                {ECLIPSE_PRESETS.slice(0, 2).map((ep) => (
+                  <button
+                    key={ep.id}
+                    type="button"
+                    onClick={() => onJumpToEclipse(ep)}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-amber-400/40 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-slate-200">{ep.label}</span>
+                      <span className="font-mono text-[10px] text-amber-300 tabular-nums">
+                        {ep.dateLabel.slice(0, 10)}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {surfacePreset && onLandSolarBody && (
+            <button
+              type="button"
+              data-testid={`land-surface-${moon.id}`}
+              onClick={() => onLandSolarBody(surfacePreset)}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-teal-500/18 text-teal-200 hover:bg-teal-500/28 border border-teal-400/40 transition-colors cursor-pointer"
+            >
+              <Mountain className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Land on {moon.name} Surface</span>
+            </button>
+          )}
+
           <div className="pt-1 flex items-center gap-2">
             <button
               type="button"
@@ -227,6 +307,64 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </div>
           </div>
         </div>
+
+        {(() => {
+          const liveEphem = propagateMissionState(bodyId, simJd);
+          const provenance = getMissionProvenanceLabel(liveEphem);
+          return (
+            <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/40 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10.5px] text-sky-300 tracking-wide">
+                  {provenance}
+                </span>
+                <button
+                  type="button"
+                  disabled={refreshingCraft}
+                  onClick={() => {
+                    setRefreshingCraft(true);
+                    void refreshMissionEphemeris(bodyId, true).finally(() => {
+                      setRefreshingCraft(false);
+                    });
+                  }}
+                  aria-label={`Refresh ${craft.name} JPL Horizons vector`}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-mono text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${refreshingCraft ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>{refreshingCraft ? 'Syncing' : 'Refresh'}</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums">
+                <div>
+                  <div className="text-[10px] text-slate-500">{liveEphem.reference === 'Geocentric' ? 'Range' : 'Solar Dist'}</div>
+                  <div className="text-slate-100">
+                    {liveEphem.reference === 'Geocentric'
+                      ? `${Math.round(liveEphem.distanceKm).toLocaleString('en-US')} km`
+                      : `${liveEphem.distanceAU.toFixed(liveEphem.distanceAU >= 10 ? 1 : 3)} AU`}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-500">Speed</div>
+                  <div className="text-slate-100">{liveEphem.speedKmS.toFixed(2)} km/s</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-500">Light-Time</div>
+                  <div className="text-slate-100">{formatLightTime(liveEphem.lightTimeSec)}</div>
+                </div>
+              </div>
+              {liveEphem.validityNote && (
+                <div className="text-[10.5px] text-amber-300/90 leading-snug">
+                  {liveEphem.validityNote}
+                </div>
+              )}
+              <div className="text-[10px] font-mono text-slate-500 truncate">
+                Epoch: {liveEphem.epochUtc}
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="px-4 py-3.5 space-y-2.5">
           <p className="text-xs leading-relaxed text-slate-300">{craft.summary}</p>
@@ -1038,6 +1176,45 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </div>
           );
         })()}
+
+        {body.id === 'earth' && onJumpToEclipse && (
+          <div className="pt-2.5 border-t border-slate-800/80 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
+              <Moon className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+              <span>Eclipse Presets (Umbra / Penumbra)</span>
+            </div>
+            <div className="grid grid-cols-1 gap-1">
+              {ECLIPSE_PRESETS.map((ep) => (
+                <button
+                  key={ep.id}
+                  type="button"
+                  onClick={() => onJumpToEclipse(ep)}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-amber-400/40 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-slate-200">{ep.label}</span>
+                    <span className="font-mono text-[10px] text-amber-300 tabular-nums">
+                      {ep.dateLabel.slice(0, 10)}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate mt-0.5">{ep.summary}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {surfacePreset && onLandSolarBody && (
+          <button
+            type="button"
+            data-testid={`land-surface-${body.id}`}
+            onClick={() => onLandSolarBody(surfacePreset)}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-teal-500/18 text-teal-200 hover:bg-teal-500/28 border border-teal-400/40 transition-colors cursor-pointer"
+          >
+            <Mountain className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Land on {body.name} Surface</span>
+          </button>
+        )}
 
         <div className="pt-1 flex items-center gap-2">
           <button

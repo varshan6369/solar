@@ -174,6 +174,8 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     const prev = labelStyleCache.get(el);
     if (prev && !prev.visible) return;
     el.style.opacity = '0';
+    el.setAttribute('aria-hidden', 'true');
+    if (el instanceof HTMLButtonElement) el.tabIndex = -1;
     if (clearPointer) el.style.pointerEvents = 'none';
     if (prev) {
       prev.visible = false;
@@ -206,6 +208,10 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       el.style.transform = centered
         ? `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -50%)`
         : `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
+    }
+    if (!prev || !prev.visible) {
+      el.removeAttribute('aria-hidden');
+      if (el instanceof HTMLButtonElement) el.tabIndex = 0;
     }
     if (!prev || prev.opacity !== opacity) {
       el.style.opacity = opacity;

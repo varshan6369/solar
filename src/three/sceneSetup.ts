@@ -574,7 +574,13 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   });
 
   if (!isSoftwareGl) {
-    renderer.compile(scene, camera);
+    requestAnimationFrame(() => {
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // Ignore if context disposed before deferred compile
+      }
+    });
   }
 
   const setHdrMsaaSamplesZero = () => {

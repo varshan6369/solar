@@ -91,6 +91,7 @@ function ensureDracoLoaderReady(): Promise<boolean> {
 const assetExistsCache = new Map<string, Promise<boolean>>();
 const texturePromiseCache = new Map<string, Promise<THREE.Texture | null>>();
 const gltfGeometryCache = new Map<string, Promise<NormalizedGltfAsset | null>>();
+const gltfSceneTemplateCache = new Map<string, Promise<THREE.Group | null>>();
 
 export interface NormalizedGltfPart {
   geometry: THREE.BufferGeometry;
@@ -363,18 +364,35 @@ export function loadNormalizedGltfParts(url: string): Promise<NormalizedGltfAsse
   return promise;
 }
 
+function cloneNormalizedScene(template: THREE.Group): THREE.Group {
+  const cloned = template.clone(true);
+  cloned.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    mesh.material = Array.isArray(mesh.material)
+      ? mesh.material.map((m) => m.clone())
+      : mesh.material.clone();
+  });
+  return cloned;
+}
+
 /**
  * Loads a raw GLTF scene (preserving multi-part sub-assembly hierarchy), normalized to unit max half-extent,
- * centered at origin. Ideal for multi-part NASA spacecraft GLBs (`iss.glb`, `jwst.glb`, `juno.glb`, `voyager1.glb`).
+ * centered at origin. Cached per URL and cloned per caller so multi-part NASA spacecraft GLBs
+ * (`iss.glb`, `jwst.glb`, `juno.glb`, `voyager1.glb`, `parker.glb`, `cassini.glb`, `hubble.glb`)
+ * are fetched and Draco-decoded only once.
  */
 export async function loadNormalizedGltfScene(url: string): Promise<THREE.Group | null> {
-  if (!(await checkRepoAssetExists(url))) {
-    return null;
-  }
-  await ensureDracoLoaderReady();
+  let pending = gltfSceneTemplateCache.get(url);
+  if (!pending) {
+    pending = (async (): Promise<THREE.Group | null> => {
+      if (!(await checkRepoAssetExists(url))) {
+        return null;
+      }
+      await ensureDracoLoaderReady();
 
-  return new Promise<THREE.Group | null>((resolve) => {
-    gltfLoader.load(
+      return new Promise<THREE.Group | null>((resolve) => {
+        gltfLoader.load(
       url,
       (gltf) => {
         const root = new THREE.Group();
@@ -440,5 +458,11 @@ export async function loadNormalizedGltfScene(url: string): Promise<THREE.Group 
       undefined,
       () => resolve(null)
     );
-  });
+      });
+    })();
+    gltfSceneTemplateCache.set(url, pending);
+  }
+
+  const template = await pending;
+  return template ? cloneNormalizedScene(template) : null;
 }

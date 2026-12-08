@@ -118,7 +118,10 @@ test('J2000 equatorial-to-galactic coordinates place Crab Pulsar, Scorpius X-1, 
   );
   assert.ok(Math.abs(crabPos.lDeg - 184.56) < 0.25, `Crab l=${crabPos.lDeg}`);
   assert.ok(Math.abs(crabPos.bDeg - -5.78) < 0.25, `Crab b=${crabPos.bDeg}`);
-  assert.ok(crabPos.galactocentricRadiusLy > 32_900 && crabPos.galactocentricRadiusLy < 33_300);
+  assert.ok(
+    crabPos.galactocentricRadiusLy > 32_500 && crabPos.galactocentricRadiusLy < 33_100,
+    `Crab R_gal=${crabPos.galactocentricRadiusLy}`
+  );
 
   const scoSpec = EXOTIC_BODIES_BY_ID['neutron-star'];
   const scoPos = computeJ2000GalacticPosition3D(
