@@ -52,7 +52,7 @@ import {
 import { CelestialBodyId } from '../astronomy/planetsData';
 import { STELLAR_CATALOG } from '../astronomy/stellarCatalog';
 import { refreshMissionEphemeris } from '../astronomy/missionEphemeris';
-import { resolveRoomWsOrigin } from '../realtime/roomClient';
+import { getConfiguredWsOrigin, resolveRoomWsOrigin } from '../realtime/roomClient';
 
 export type ObservatoryToolTab = 'mission' | 'terrain' | 'gaia' | 'profiles' | 'sync';
 
@@ -377,11 +377,9 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
   );
 
   const wsOriginInfo = useMemo(() => {
-    const resolved = resolveRoomWsOrigin();
-    const configured = Boolean(
-      (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_ORIGIN
-    );
-    return { resolved, configured };
+    const configuredOrigin = getConfiguredWsOrigin();
+    const resolved = resolveRoomWsOrigin(configuredOrigin);
+    return { resolved, configured: Boolean(configuredOrigin) };
   }, []);
 
   if (!open) return null;
@@ -1154,12 +1152,12 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
             </button>
 
             <div className="rounded-xl bg-black/25 border border-white/10 p-3 space-y-1.5 text-[10px]">
-              <div className="font-semibold text-slate-200">WebSocket Endpoint</div>
+              <div className="font-semibold text-slate-200">Multiplayer Transport</div>
               <div className="font-mono text-sky-300 break-all">{wsOriginInfo.resolved}/ws/rooms</div>
               <p className="text-slate-400 leading-relaxed">
                 {wsOriginInfo.configured
-                  ? 'Configured via VITE_WS_ORIGIN.'
-                  : 'Using same-origin Express WebSocket hub. On static/serverless hosts (like Vercel), deploy the Node WebSocket server separately and set VITE_WS_ORIGIN.'}
+                  ? 'Configured via VITE_WS_ORIGIN WebSocket hub.'
+                  : 'Uses the Express WebSocket hub when available, and automatically switches to Firebase Firestore real-time rooms on serverless deployments (such as Vercel).'}
               </p>
             </div>
 

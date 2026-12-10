@@ -4,25 +4,19 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index?__path=$1" },
-    { "source": "/((?!assets|models|textures|data|warp-speed\\.html|api).*)", "destination": "/index.html" }
+    { "source": "/((?!assets|models|textures|data|basis|draco|warp-speed\\.html|favicon\\.ico|api).*)", "destination": "/index.html" }
   ],
   "headers": [
     {
-      "source": "/api/(.*)",
-      "headers": [
-        { "key": "Cache-Control", "value": "public, s-maxage=900, stale-while-revalidate=3600" }
-      ]
-    },
-    {
       "source": "/models/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        { "key": "Cache-Control", "value": "public, max-age=86400, stale-while-revalidate=604800" }
       ]
     },
     {
       "source": "/textures/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        { "key": "Cache-Control", "value": "public, max-age=86400, stale-while-revalidate=604800" }
       ]
     }
   ]

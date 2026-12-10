@@ -2,6 +2,11 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     function isSignedIn() {
       return request.auth != null && request.auth.uid != null;
     }
@@ -12,6 +17,23 @@ service cloud.firestore {
 
     function validString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.matches('^[A-Z0-9]{4,10}$');
+    }
+
+    function isRoomMember(roomCode) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/rooms/$(roomCode)/peers/$(request.auth.uid));
+    }
+
+    function getRoomHost(roomCode) {
+      return get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid;
     }
 
     function isValidBookmark(data, userId) {
@@ -58,6 +80,159 @@ service cloud.firestore {
         && data.updatedAt is number;
     }
 
+    function isValidRoom(data, roomCode) {
+      return data.keys().hasOnly([
+          'roomCode',
+          'hostUid',
+          'leaderPeerId',
+          'presenterLocked',
+          'simJd',
+          'speedDaysPerSec',
+          'isPlaying',
+          'viewMode',
+          'selectedId',
+          'laserActive',
+          'laserLabel',
+          'laserColor',
+          'laserTargetX',
+          'laserTargetY',
+          'laserTargetZ',
+          'laserOriginX',
+          'laserOriginY',
+          'laserOriginZ',
+          'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'roomCode',
+          'hostUid',
+          'leaderPeerId',
+          'presenterLocked',
+          'laserActive',
+          'updatedAt'
+        ])
+        && data.roomCode == roomCode
+        && isValidRoomCode(data.roomCode)
+        && validString(data.hostUid, 1, 128)
+        && validString(data.leaderPeerId, 1, 128)
+        && data.presenterLocked is bool
+        && (!('simJd' in data) || (data.simJd is number && data.simJd > 0 && data.simJd < 5000000))
+        && (!('speedDaysPerSec' in data) || (data.speedDaysPerSec is number && data.speedDaysPerSec >= -10000 && data.speedDaysPerSec <= 10000))
+        && (!('isPlaying' in data) || data.isPlaying is bool)
+        && (!('viewMode' in data) || validString(data.viewMode, 1, 32))
+        && (!('selectedId' in data) || validString(data.selectedId, 1, 64))
+        && data.laserActive is bool
+        && (!('laserLabel' in data) || (data.laserLabel is string && data.laserLabel.size() <= 64))
+        && (!('laserColor' in data) || validString(data.laserColor, 4, 16))
+        && (!('laserTargetX' in data) || data.laserTargetX is number)
+        && (!('laserTargetY' in data) || data.laserTargetY is number)
+        && (!('laserTargetZ' in data) || data.laserTargetZ is number)
+        && (!('laserOriginX' in data) || data.laserOriginX is number)
+        && (!('laserOriginY' in data) || data.laserOriginY is number)
+        && (!('laserOriginZ' in data) || data.laserOriginZ is number)
+        && data.updatedAt is number
+        && data.updatedAt > 0;
+    }
+
+    function isValidPeer(data, peerUid) {
+      return data.keys().hasOnly([
+          'uid',
+          'callsign',
+          'color',
+          'tier',
+          'targetLabel',
+          'exoplanetName',
+          'exoplanetMode',
+          'camX',
+          'camY',
+          'camZ',
+          'targetX',
+          'targetY',
+          'targetZ',
+          'shipActive',
+          'shipHull',
+          'shipBoosting',
+          'joinedAt',
+          'lastSeenAt'
+        ])
+        && data.keys().hasAll([
+          'uid',
+          'callsign',
+          'color',
+          'tier',
+          'targetLabel',
+          'shipActive',
+          'shipHull',
+          'shipBoosting',
+          'joinedAt',
+          'lastSeenAt'
+        ])
+        && data.uid == peerUid
+        && validString(data.uid, 1, 128)
+        && validString(data.callsign, 1, 24)
+        && validString(data.color, 4, 16)
+        && validString(data.tier, 1, 32)
+        && validString(data.targetLabel, 1, 64)
+        && (!('exoplanetName' in data) || validString(data.exoplanetName, 1, 64))
+        && (!('exoplanetMode' in data) || data.exoplanetMode in ['orbit', 'surface'])
+        && (!('camX' in data) || data.camX is number)
+        && (!('camY' in data) || data.camY is number)
+        && (!('camZ' in data) || data.camZ is number)
+        && (!('targetX' in data) || data.targetX is number)
+        && (!('targetY' in data) || data.targetY is number)
+        && (!('targetZ' in data) || data.targetZ is number)
+        && data.shipActive is bool
+        && data.shipHull in ['interceptor', 'iss', 'jwst', 'juno', 'voyager1']
+        && data.shipBoosting is bool
+        && data.joinedAt is number
+        && data.joinedAt > 0
+        && data.lastSeenAt is number
+        && data.lastSeenAt >= data.joinedAt;
+    }
+
+    function isValidWaypoint(data) {
+      return data.keys().hasOnly([
+          'authorUid',
+          'authorName',
+          'title',
+          'note',
+          'tier',
+          'targetId',
+          'exoplanetName',
+          'exoplanetMode',
+          'createdAt'
+        ])
+        && data.keys().hasAll(['authorUid', 'authorName', 'title', 'tier', 'createdAt'])
+        && data.authorUid == request.auth.uid
+        && validString(data.authorUid, 1, 128)
+        && validString(data.authorName, 1, 24)
+        && validString(data.title, 1, 64)
+        && (!('note' in data) || (data.note is string && data.note.size() <= 140))
+        && validString(data.tier, 1, 32)
+        && (!('targetId' in data) || validString(data.targetId, 1, 64))
+        && (!('exoplanetName' in data) || validString(data.exoplanetName, 1, 64))
+        && (!('exoplanetMode' in data) || data.exoplanetMode in ['orbit', 'surface'])
+        && data.createdAt is number
+        && data.createdAt > 0;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasOnly([
+          'authorUid',
+          'authorName',
+          'color',
+          'text',
+          'createdAt'
+        ])
+        && data.keys().hasAll(['authorUid', 'authorName', 'color', 'text', 'createdAt'])
+        && data.authorUid == request.auth.uid
+        && validString(data.authorUid, 1, 128)
+        && validString(data.authorName, 1, 24)
+        && validString(data.color, 4, 16)
+        && validString(data.text, 1, 280)
+        && data.createdAt is number
+        && data.createdAt > 0;
+    }
+
     // Owner-scoped private bookmarks
     match /users/{userId}/bookmarks/{bookmarkId} {
       allow read: if isOwner(userId);
@@ -94,9 +269,137 @@ service cloud.firestore {
       allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
     }
 
-    // Default deny everything else
-    match /{document=**} {
-      allow read, write: if false;
+    // Serverless collaborative exploration rooms keyed by uppercase 4-10 char code
+    match /rooms/{roomCode} {
+      allow get: if isSignedIn() && isValidRoomCode(roomCode);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(request.resource.data, roomCode)
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.leaderPeerId in [request.auth.uid, 'none'];
+      allow update: if isSignedIn()
+        && isValidRoomCode(roomCode)
+        && isValidRoom(request.resource.data, roomCode)
+        && request.resource.data.roomCode == resource.data.roomCode
+        && (
+          (
+            resource.data.hostUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'hostUid',
+              'leaderPeerId',
+              'presenterLocked',
+              'simJd',
+              'speedDaysPerSec',
+              'isPlaying',
+              'viewMode',
+              'selectedId',
+              'laserActive',
+              'laserLabel',
+              'laserColor',
+              'laserTargetX',
+              'laserTargetY',
+              'laserTargetZ',
+              'laserOriginX',
+              'laserOriginY',
+              'laserOriginZ',
+              'updatedAt'
+            ])
+          )
+          || (
+            isRoomMember(roomCode)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'hostUid',
+              'leaderPeerId',
+              'presenterLocked',
+              'updatedAt'
+            ])
+            && request.resource.data.hostUid == request.auth.uid
+            && request.resource.data.leaderPeerId in [request.auth.uid, 'none']
+          )
+          || (
+            isRoomMember(roomCode)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'laserActive',
+              'laserLabel',
+              'laserColor',
+              'laserTargetX',
+              'laserTargetY',
+              'laserTargetZ',
+              'laserOriginX',
+              'laserOriginY',
+              'laserOriginZ',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn()
+        && isValidRoomCode(roomCode)
+        && resource.data.hostUid == request.auth.uid;
+
+      match /peers/{peerUid} {
+        allow get: if isValidRoomCode(roomCode) && isValidId(peerUid) && isRoomMember(roomCode);
+        allow list: if isValidRoomCode(roomCode) && isRoomMember(roomCode);
+        allow create: if isOwner(peerUid)
+          && isValidRoomCode(roomCode)
+          && isValidId(peerUid)
+          && isValidPeer(request.resource.data, peerUid)
+          && exists(/databases/$(database)/documents/rooms/$(roomCode));
+        allow update: if isOwner(peerUid)
+          && isValidRoomCode(roomCode)
+          && isValidId(peerUid)
+          && isValidPeer(request.resource.data, peerUid)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.joinedAt == resource.data.joinedAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'callsign',
+            'tier',
+            'targetLabel',
+            'exoplanetName',
+            'exoplanetMode',
+            'camX',
+            'camY',
+            'camZ',
+            'targetX',
+            'targetY',
+            'targetZ',
+            'shipActive',
+            'shipHull',
+            'shipBoosting',
+            'lastSeenAt'
+          ]);
+        allow delete: if isOwner(peerUid) && isValidRoomCode(roomCode) && isValidId(peerUid);
+      }
+
+      match /waypoints/{wpId} {
+        allow get: if isValidRoomCode(roomCode) && isValidId(wpId) && isRoomMember(roomCode);
+        allow list: if isValidRoomCode(roomCode) && isRoomMember(roomCode);
+        allow create: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && isValidId(wpId)
+          && isValidWaypoint(request.resource.data)
+          && isRoomMember(roomCode);
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && isValidId(wpId)
+          && isRoomMember(roomCode)
+          && (
+            resource.data.authorUid == request.auth.uid
+            || getRoomHost(roomCode) == request.auth.uid
+          );
+      }
+
+      match /messages/{msgId} {
+        allow get: if isValidRoomCode(roomCode) && isValidId(msgId) && isRoomMember(roomCode);
+        allow list: if isValidRoomCode(roomCode) && isRoomMember(roomCode);
+        allow create: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && isValidId(msgId)
+          && isValidMessage(request.resource.data)
+          && isRoomMember(roomCode);
+        allow update, delete: if false;
+      }
     }
   }
 }

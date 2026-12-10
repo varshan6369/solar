@@ -116,8 +116,20 @@ export const BookmarksDrawer: React.FC<BookmarksDrawerProps> = ({
     setErrorMsg(null);
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch {
-      setErrorMsg('Sign-in was canceled or blocked. Guest local saving still works.');
+    } catch (err) {
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setErrorMsg(
+          `Google Sign-In requires "${host}" to be listed under Firebase Authentication -> Authorized domains. Local browser bookmarks and tours continue working below.`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setErrorMsg(
+          'Sign-in popup was blocked by your browser. Allow popups for this site to enable cloud sync, or keep using local browser saves.'
+        );
+      } else {
+        setErrorMsg('Sign-in was canceled or unavailable. Local browser bookmarks and tours remain active.');
+      }
     }
   };
 

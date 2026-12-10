@@ -77,12 +77,23 @@ export const ExoplanetDrawer: React.FC<ExoplanetDrawerProps> = ({
           <h2 className="font-display text-base font-semibold tracking-tight text-white">
             Exoplanet Archive
           </h2>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            {source === 'live'
-              ? 'NASA Caltech TAP · Live catalog'
-              : source === 'fallback'
-                ? 'Verified NASA catalog · Offline cache'
-                : 'NASA confirmed planetary systems'}
+          <p className="text-[11px] font-mono mt-0.5 flex items-center gap-2">
+            {source === 'live' ? (
+              <span className="text-emerald-300">● Live · NASA Caltech TAP</span>
+            ) : source === 'fallback' ? (
+              <>
+                <span className="text-amber-300">▲ Reference Archive · Offline</span>
+                <button
+                  type="button"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="text-sky-300 hover:text-sky-200 underline cursor-pointer"
+                >
+                  Retry
+                </button>
+              </>
+            ) : (
+              <span className="text-slate-400">NASA confirmed planetary systems</span>
+            )}
           </p>
         </div>
         <button

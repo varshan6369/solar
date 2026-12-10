@@ -90,6 +90,217 @@
         }
       },
       "required": ["ownerUid", "title", "isPublic", "stopsJson", "updatedAt"]
+    },
+    "MultiplayerRoom": {
+      "title": "MultiplayerRoom",
+      "description": "Serverless-compatible shared exploration room metadata, presenter lock state, and sky laser pointer.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "4 to 10 character uppercase alphanumeric room code.",
+          "minLength": 4,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]{4,10}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the current room host.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "leaderPeerId": {
+          "type": "string",
+          "description": "Peer identifier of the current room leader.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "presenterLocked": {
+          "type": "boolean",
+          "description": "Whether peers follow the host planetarium clock and view."
+        },
+        "simJd": {
+          "type": "number",
+          "description": "Synchronized Julian Date simulation epoch."
+        },
+        "speedDaysPerSec": {
+          "type": "number",
+          "description": "Synchronized simulation playback speed."
+        },
+        "isPlaying": {
+          "type": "boolean",
+          "description": "Whether simulation time is advancing."
+        },
+        "viewMode": {
+          "type": "string",
+          "description": "Synchronized universe view mode.",
+          "maxLength": 32
+        },
+        "selectedId": {
+          "type": "string",
+          "description": "Synchronized target object identifier.",
+          "maxLength": 64
+        },
+        "laserActive": {
+          "type": "boolean",
+          "description": "Whether the shared 3D sky laser pointer is active."
+        },
+        "laserLabel": {
+          "type": "string",
+          "description": "Short label for the laser pointer target.",
+          "maxLength": 64
+        },
+        "laserColor": {
+          "type": "string",
+          "description": "Hex color of the laser beam.",
+          "maxLength": 16
+        },
+        "laserTargetX": { "type": "number" },
+        "laserTargetY": { "type": "number" },
+        "laserTargetZ": { "type": "number" },
+        "laserOriginX": { "type": "number" },
+        "laserOriginY": { "type": "number" },
+        "laserOriginZ": { "type": "number" },
+        "updatedAt": {
+          "type": "number",
+          "description": "Epoch milliseconds of last room state update."
+        }
+      },
+      "required": ["roomCode", "hostUid", "leaderPeerId", "presenterLocked", "laserActive", "updatedAt"]
+    },
+    "MultiplayerPeer": {
+      "title": "MultiplayerPeer",
+      "description": "Active explorer presence and 3D spacecraft telemetry inside a shared room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the explorer.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "callsign": {
+          "type": "string",
+          "description": "Display callsign inside the room.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "color": {
+          "type": "string",
+          "description": "Assigned ship accent hex color.",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "tier": {
+          "type": "string",
+          "description": "Current cosmic scale tier.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "targetLabel": {
+          "type": "string",
+          "description": "Readable label of current target.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "exoplanetName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "exoplanetMode": {
+          "type": "string",
+          "enum": ["orbit", "surface"]
+        },
+        "camX": { "type": "number" },
+        "camY": { "type": "number" },
+        "camZ": { "type": "number" },
+        "targetX": { "type": "number" },
+        "targetY": { "type": "number" },
+        "targetZ": { "type": "number" },
+        "shipActive": { "type": "boolean" },
+        "shipHull": {
+          "type": "string",
+          "enum": ["interceptor", "iss", "jwst", "juno", "voyager1"]
+        },
+        "shipBoosting": { "type": "boolean" },
+        "joinedAt": { "type": "number" },
+        "lastSeenAt": { "type": "number" }
+      },
+      "required": ["uid", "callsign", "color", "tier", "targetLabel", "shipActive", "shipHull", "shipBoosting", "joinedAt", "lastSeenAt"]
+    },
+    "MultiplayerWaypoint": {
+      "title": "MultiplayerWaypoint",
+      "description": "Pinned observatory coordinate shared by room participants.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "tier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "exoplanetName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "exoplanetMode": {
+          "type": "string",
+          "enum": ["orbit", "surface"]
+        },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["authorUid", "authorName", "title", "tier", "createdAt"]
+    },
+    "MultiplayerMessage": {
+      "title": "MultiplayerMessage",
+      "description": "Bounded chat message posted inside a shared exploration room.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "color": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280
+        },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["authorUid", "authorName", "color", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -104,6 +315,22 @@
     "/publicTours/{shareId}": {
       "schema": { "$ref": "#/entities/CustomTour" },
       "description": "Opt-in read-only shareable custom tours published by their owners."
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/MultiplayerRoom" },
+      "description": "Serverless collaborative exploration rooms keyed by uppercase alphanumeric room code."
+    },
+    "/rooms/{roomCode}/peers/{peerUid}": {
+      "schema": { "$ref": "#/entities/MultiplayerPeer" },
+      "description": "Signed-in explorer presence and ship telemetry within a room."
+    },
+    "/rooms/{roomCode}/waypoints/{wpId}": {
+      "schema": { "$ref": "#/entities/MultiplayerWaypoint" },
+      "description": "Shared room waypoints pinned across tiers."
+    },
+    "/rooms/{roomCode}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/MultiplayerMessage" },
+      "description": "Room text messages posted by signed-in explorers."
     }
   }
 }

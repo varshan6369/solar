@@ -182,14 +182,25 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
 
   if (!open) return null;
 
-  const activeStatusLabel =
+  const activeTabSource =
+    tab === 'neos'
+      ? neosSource
+      : tab === 'missions'
+        ? missionsSource
+        : tab === 'apod'
+          ? apodSource
+          : epicSource;
+
+  const activeStatus =
     tab === 'eclipses'
-      ? 'Local · astronomy-engine'
-      : (tab === 'neos' ? neosSource : tab === 'missions' ? missionsSource : tab === 'apod' ? apodSource : epicSource) === 'live'
-        ? 'Live · NASA / JPL Proxy'
+      ? { label: '● Local Ephemeris · astronomy-engine', cls: 'text-sky-300' }
+      : tab === 'telescope'
+        ? { label: '● Live · NASA Image & Video Library', cls: 'text-emerald-300' }
         : loading
-          ? 'Syncing…'
-          : 'Offline · Local Fallback';
+          ? { label: '◌ Syncing Telemetry…', cls: 'text-slate-300' }
+          : activeTabSource === 'live'
+            ? { label: '● Live Telemetry · NASA / JPL', cls: 'text-emerald-300' }
+            : { label: '▲ Reference Catalog · Upstream Fallback', cls: 'text-amber-300' };
 
   return (
     <aside
@@ -203,8 +214,8 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
           <h2 className="font-display text-base font-semibold tracking-tight text-white">
             Live Observatory Feeds
           </h2>
-          <p className="mt-0.5 text-[11px] font-mono text-slate-400">
-            {activeStatusLabel}
+          <p className={`mt-0.5 text-[11px] font-mono ${activeStatus.cls}`}>
+            {activeStatus.label}
           </p>
         </div>
         <div className="flex items-center gap-1">

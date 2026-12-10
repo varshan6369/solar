@@ -18,25 +18,26 @@ An interactive Three.js / WebGL2 astrophysical observatory spanning **8 cosmic s
 
 - **UI**: React 19, TypeScript, Tailwind CSS 4, Lucide icons, Firebase Firestore & Auth
 - **3D Engine**: Three.js (`0.187+`) with `GLTFLoader`, `DRACOLoader`, `KTX2Loader`, `OrbitControls`, and custom GLSL shaders
-- **Server & Serverless**: Express + `ws` (`server.ts`, port 3000) and Vercel catch-all (`api/[...path].ts`)
-- **Build & Test**: Bun (`bun.lock`), Vite 8, `tsx`, Node `node:test` astronomy suite
+- **Server & Serverless**: Unified proxy core (`server/apiCore.ts`), hardened Express + `ws` room server (`server.ts`, `server/wsRooms.ts`), and Vercel catch-all (`api/[...path].ts`)
+- **Build & Test**: npm (`package-lock.json`), Vite 8, `tsx`, Node `node:test` full-stack suite
 
 ## Getting Started
 
 ```bash
-# Install dependencies (uses committed bun.lock)
-bun install --frozen-lockfile
+# Install dependencies (uses committed package-lock.json)
+npm ci
 
 # Start development server on port 3000
 npm run dev
 
-# Build production bundle
+# Build and run production Node server (serves dist/ + /api + /ws/rooms)
 npm run build
+npm start
 
 # Type-check
 npm run lint
 
-# Run orbital mechanics, ephemeris & observatory tests
+# Run astronomy, API core, and multiplayer WebSocket tests
 npm test
 ```
 

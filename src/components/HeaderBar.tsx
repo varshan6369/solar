@@ -21,7 +21,6 @@ import {
 import { CameraMode, GraphicsTheme, ViewMode } from '../three/SolarSystemCanvas';
 
 interface HeaderBarProps {
-  utcDate: Date;
   isLiveMode: boolean;
   viewMode: ViewMode;
   cameraMode: CameraMode;
@@ -67,14 +66,7 @@ interface HeaderBarProps {
   onOpenCredits: () => void;
 }
 
-function formatUtcCompact(date: Date): string {
-  const y = date.getUTCFullYear();
-  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(date.getUTCDate()).padStart(2, '0');
-  const hh = String(date.getUTCHours()).padStart(2, '0');
-  const mm = String(date.getUTCMinutes()).padStart(2, '0');
-  return `${y}-${m}-${d} ${hh}:${mm} UTC`;
-}
+
 
 const DEEP_SPACE_ITEMS: ReadonlyArray<{
   id: ViewMode;
@@ -121,7 +113,6 @@ const COSMIC_LADDER_ITEMS: ReadonlyArray<{
 ];
 
 const HeaderBarInner: React.FC<HeaderBarProps> = ({
-  utcDate,
   isLiveMode,
   viewMode,
   cameraMode,
@@ -212,13 +203,13 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
     COSMIC_LADDER_ITEMS.find((i) => i.id === viewMode);
 
   return (
-    <header className="pointer-events-none fixed top-0 inset-x-0 z-30 px-3 sm:px-5 pt-2.5 sm:pt-3">
-      <div className="pointer-events-auto max-w-[1440px] mx-auto glass-panel rounded-2xl px-3.5 sm:px-5 h-12 flex items-center justify-between gap-3 sm:gap-5">
+    <header className="pointer-events-none fixed top-0 inset-x-0 z-30 px-2 sm:px-5 pt-2.5 sm:pt-3">
+      <div className="pointer-events-auto max-w-[1440px] mx-auto glass-panel rounded-2xl px-2 sm:px-5 h-12 flex items-center justify-between gap-1.5 sm:gap-5">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
           onClick={onReturnOverview}
-          className="font-display text-[17px] font-semibold tracking-tight text-white hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-4 rounded"
+          className="font-display text-[15px] sm:text-[17px] font-semibold tracking-tight text-white hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-4 rounded"
         >
           Helios
         </button>
@@ -226,20 +217,21 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
         {/* Zone 2: Clean Single-Line Typographic Stage Navigation */}
         <nav
           aria-label="Cosmic scale stages"
-          className="flex items-center gap-3 sm:gap-5 text-xs font-medium min-w-0"
+          className="flex items-center gap-1.5 sm:gap-3 lg:gap-4 text-[11px] lg:text-xs font-medium min-w-0 py-1"
         >
           <button
             type="button"
             data-testid="view-solar-btn"
             onClick={() => onChangeViewMode('solar')}
             aria-pressed={viewMode === 'solar'}
-            className={`relative py-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm ${
+            className={`relative py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm ${
               viewMode === 'solar'
                 ? 'text-white'
                 : 'text-slate-400 hover:text-slate-100'
             }`}
           >
-            <span>Solar System</span>
+            <span className="sm:hidden">Solar</span>
+            <span className="hidden sm:inline">Solar System</span>
             {viewMode === 'solar' && (
               <span className="absolute inset-x-0 -bottom-[1px] h-[2px] rounded-full bg-sky-400" />
             )}
@@ -250,7 +242,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             data-testid="view-neighborhood-btn"
             onClick={() => onChangeViewMode('neighborhood')}
             aria-pressed={viewMode === 'neighborhood'}
-            className={`relative py-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm ${
+            className={`relative py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm hidden md:inline-block ${
               viewMode === 'neighborhood'
                 ? 'text-white'
                 : 'text-slate-400 hover:text-slate-100'
@@ -267,7 +259,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             data-testid="view-milkyway-btn"
             onClick={() => onChangeViewMode('milkyway')}
             aria-pressed={viewMode === 'milkyway'}
-            className={`relative py-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm ${
+            className={`relative py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm hidden lg:inline-block ${
               viewMode === 'milkyway'
                 ? 'text-white'
                 : 'text-slate-400 hover:text-slate-100'
@@ -295,7 +287,10 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
-              <span>{activeDeepItem ? activeDeepItem.label : 'Deep Space'}</span>
+              <span>
+                <span className="sm:hidden">{activeDeepItem ? activeDeepItem.label : 'Explore'}</span>
+                <span className="hidden sm:inline">{activeDeepItem ? activeDeepItem.label : 'Deep Space'}</span>
+              </span>
               <ChevronDown
                 className={`w-3.5 h-3.5 transition-transform duration-150 ${
                   deepMenuOpen ? 'rotate-180' : ''
@@ -308,7 +303,46 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             </button>
 
             {deepMenuOpen && (
-              <div className="absolute left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 top-full mt-3 w-64 rounded-2xl glass-panel-elevated p-1.5 z-40">
+              <div className="absolute left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 top-full mt-3 w-64 max-h-[75vh] overflow-y-auto rounded-2xl glass-panel-elevated p-1.5 z-40">
+                <div className="sm:hidden">
+                  <div className="px-3 pt-1.5 pb-1 text-[11px] font-medium text-slate-400">
+                    Primary Scales &amp; Worlds
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeViewMode('neighborhood');
+                      setDeepMenuOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-1.5 rounded-[10px] text-slate-200 hover:bg-white/[0.07] transition-colors cursor-pointer"
+                  >
+                    <div className="text-xs font-medium">Nearby Stars</div>
+                    <div className="text-[11px] text-slate-400">Gaia DR3 &amp; local neighborhood</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeViewMode('milkyway');
+                      setDeepMenuOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-1.5 rounded-[10px] text-slate-200 hover:bg-white/[0.07] transition-colors cursor-pointer"
+                  >
+                    <div className="text-xs font-medium">Milky Way</div>
+                    <div className="text-[11px] text-slate-400">Barred spiral &amp; constellations</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleExoplanets();
+                      setDeepMenuOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-1.5 rounded-[10px] text-slate-200 hover:bg-white/[0.07] transition-colors cursor-pointer"
+                  >
+                    <div className="text-xs font-medium">Exoplanets</div>
+                    <div className="text-[11px] text-slate-400">NASA archive &amp; surface landings</div>
+                  </button>
+                  <div className="my-1.5 mx-2 h-px glass-divider" />
+                </div>
                 <div className="px-3 pt-1.5 pb-1 text-[11px] font-medium text-slate-400">
                   Featured Objects
                 </div>
@@ -365,7 +399,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             data-testid="exoplanets-nav-btn"
             onClick={onToggleExoplanets}
             aria-pressed={exoplanetsOpen || exoplanetActive}
-            className={`relative inline-flex items-center gap-1 py-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm ${
+            className={`relative hidden sm:inline-flex items-center gap-1 py-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm ${
               exoplanetsOpen || exoplanetActive
                 ? 'text-white'
                 : 'text-slate-400 hover:text-slate-100'
@@ -390,14 +424,8 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
           )}
         </nav>
 
-        {/* Zone 3: Unboxed UTC Readout + Clean Glass Utilities */}
-        <div className="flex items-center gap-2 shrink-0">
-          <span
-            data-testid="sim-utc-clock"
-            className="hidden xl:inline font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap pr-1.5"
-          >
-            {formatUtcCompact(utcDate)}
-          </span>
+        {/* Zone 3: Clean Glass Utilities */}
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
 
           <button
             type="button"
@@ -425,7 +453,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             onClick={onToggleSpaceship}
             aria-pressed={spaceshipActive}
             title="Pilot a 3D spaceship across the 8-tier universe (P)"
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
               spaceshipActive
                 ? 'glass-control-active text-white'
                 : 'glass-control text-slate-200 hover:text-white'
@@ -446,7 +474,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
               }}
               aria-expanded={layersMenuOpen}
               title="Display layers, color profile, audio & credits"
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
                 layersMenuOpen
                   ? 'glass-control-active'
                   : 'glass-control text-slate-200 hover:text-white'
@@ -587,7 +615,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             onClick={onToggleTools}
             aria-pressed={toolsOpen}
             title="Observatory Tools: Mission Planner, NASA Trek Tiles, Gaia DR3, Profiles & Sync"
-            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
               toolsOpen
                 ? 'glass-control-active text-white'
                 : 'glass-control text-slate-200 hover:text-white'
@@ -603,7 +631,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             onClick={onToggleBookmarks}
             aria-pressed={bookmarksOpen}
             title="Saved bookmarks and custom multi-stop tours"
-            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
               bookmarksOpen
                 ? 'glass-control-active'
                 : 'glass-control text-slate-200 hover:text-white'
@@ -619,7 +647,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             onClick={onToggleTogether}
             aria-pressed={togetherOpen}
             title="Explore together in a shared real-time room"
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
               togetherOpen
                 ? 'glass-control-active'
                 : roomPeerCount > 0
@@ -638,7 +666,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
             data-testid="live-feeds-btn"
             onClick={onToggleLiveFeeds}
             aria-pressed={liveFeedsOpen}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
               liveFeedsOpen
                 ? 'bg-sky-400 text-slate-950 border border-sky-300'
                 : 'glass-control-active hover:bg-sky-400/28'

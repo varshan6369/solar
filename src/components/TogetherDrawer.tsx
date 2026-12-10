@@ -4,6 +4,7 @@ import {
   Compass,
   Copy,
   Crown,
+  LogIn,
   LogOut,
   MapPin,
   MessageSquare,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  explorationRoomClient,
   generateRoomCode,
   RoomPeer,
   RoomSnapshot,
@@ -78,6 +80,7 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
   const [wpTitle, setWpTitle] = useState('');
   const [wpNote, setWpNote] = useState('');
   const [chatText, setChatText] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -85,6 +88,12 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [room.messages.length, tab, open]);
+
+  useEffect(() => {
+    if (open && room.status === 'disconnected' && room.diagnostic === null) {
+      void explorationRoomClient.probeAvailability();
+    }
+  }, [open, room.status, room.diagnostic]);
 
   if (!open) return null;
 
@@ -110,6 +119,15 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
     e.preventDefault();
     if (!codeInput.trim()) return;
     onJoinRoom(codeInput, callsignInput);
+  };
+
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    try {
+      await explorationRoomClient.signInForServerlessRooms();
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   const handleCopyInvite = async () => {
@@ -153,7 +171,7 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
           </h2>
           <p className="text-[11px] text-slate-400 mt-0.5">
             {room.status === 'connected'
-              ? `Connected · ${room.peers.length} ${room.peers.length === 1 ? 'explorer' : 'explorers'}`
+              ? `${room.transport === 'firestore' ? 'Connected (Serverless Sync)' : 'Connected'} · ${room.peers.length} ${room.peers.length === 1 ? 'explorer' : 'explorers'}`
               : room.status === 'reconnecting'
                 ? 'Reconnecting to room…'
                 : room.status === 'connecting'
@@ -198,7 +216,11 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
               <span>Create Shared Room</span>
             </button>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Generates a 6-character invite link. Anyone with the link joins directly—no account required.
+              {room.diagnostic === 'serverless_firestore'
+                ? 'Generates a 6-character invite link synced live across serverless hosts via Firebase Firestore.'
+                : room.diagnostic === 'auth_required'
+                  ? 'Sign in with Google once on this serverless host to create or join live synced multiplayer rooms.'
+                  : 'Generates a 6-character invite link. Anyone with the link joins directly.'}
             </p>
           </div>
 
@@ -226,9 +248,55 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
             </button>
           </form>
 
+          {room.diagnostic === 'auth_required' && (
+            <div className="px-3.5 py-3 rounded-xl bg-sky-500/10 border border-sky-400/30 text-[11px] text-sky-100 space-y-2.5">
+              <div className="font-semibold text-sky-200">
+                {room.roomCode
+                  ? `Sign in to Join Room ${room.roomCode}`
+                  : 'Serverless Multiplayer Ready'}
+              </div>
+              <p className="text-sky-100/80 leading-relaxed">
+                This deployment runs multiplayer sync over Firebase Firestore instead of a persistent WebSocket server. Sign in with Google to fly, pin waypoints, and chat together.
+              </p>
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={() => void handleGoogleSignIn()}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {authBusy
+                    ? 'Signing in…'
+                    : room.roomCode
+                      ? `Sign in with Google & Join ${room.roomCode}`
+                      : 'Sign in with Google'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {room.diagnostic === 'serverless_no_ws' && !room.error && (
+            <div className="px-3 py-2.5 rounded-lg bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-200 space-y-1">
+              <div className="font-semibold">Dedicated WebSocket Hub Unavailable</div>
+              <p className="text-amber-200/85 leading-relaxed">
+                Configure <span className="font-mono">VITE_WS_ORIGIN</span> for raw WebSockets or sign in with Google for Firebase Firestore room sync.
+              </p>
+            </div>
+          )}
+
           {room.error && (
-            <div className="px-3 py-2 rounded-lg bg-rose-500/12 border border-rose-400/30 text-xs text-rose-200">
-              {room.error}
+            <div className="px-3 py-2.5 rounded-lg bg-rose-500/12 border border-rose-400/30 text-xs text-rose-200 space-y-2">
+              <p className="leading-relaxed">{room.error}</p>
+              {room.diagnostic !== 'serverless_no_ws' && room.diagnostic !== 'auth_required' && (
+                <button
+                  type="button"
+                  onClick={() => explorationRoomClient.retry()}
+                  className="px-2.5 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-300/35 text-[11px] font-medium text-rose-100 cursor-pointer"
+                >
+                  Retry Connection
+                </button>
+              )}
             </div>
           )}
         </div>

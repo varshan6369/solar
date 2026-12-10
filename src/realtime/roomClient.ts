@@ -1,3 +1,5 @@
+import type { FirestoreRoomSession } from './firestoreRooms';
+
 export interface RoomPeer {
   id: string;
   callsign: string;
@@ -36,6 +38,15 @@ export interface RoomChatMessage {
 }
 
 export type RoomConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+export type RoomDiagnosticState =
+  | 'ok'
+  | 'checking'
+  | 'serverless_firestore'
+  | 'auth_required'
+  | 'serverless_no_ws'
+  | 'unreachable'
+  | null;
+export type RoomTransportKind = 'websocket' | 'firestore' | null;
 
 export interface RoomPosePayload {
   tier: string;
@@ -131,13 +142,32 @@ export function extrapolateSyncedJd(
   return state.simJd + state.speedDaysPerSec * elapsedSec;
 }
 
+function isValidOriginInput(raw: string): boolean {
+  if (!raw || /\s|@/.test(raw)) return false;
+  const candidate = /^(ws|wss|http|https):\/\//i.test(raw) ? raw : `wss://${raw}`;
+  try {
+    const parsed = new URL(candidate);
+    return Boolean(parsed.hostname) && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+export function getConfiguredWsOrigin(): string | undefined {
+  if (typeof import.meta !== 'undefined' && import.meta.env) {
+    const val = import.meta.env.VITE_WS_ORIGIN?.trim();
+    return val && isValidOriginInput(val) ? val : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Resolves the WebSocket origin from optional VITE_WS_ORIGIN (normalizing http->ws, https->wss)
  * or falls back to the current window.location.host.
  */
 export function resolveRoomWsOrigin(configuredOrigin?: string): string {
   const raw = (configuredOrigin ?? '').trim().replace(/\/+$/, '');
-  if (raw) {
+  if (raw && isValidOriginInput(raw)) {
     if (raw.startsWith('ws://') || raw.startsWith('wss://')) return raw;
     if (raw.startsWith('https://')) return `wss://${raw.slice('https://'.length)}`;
     if (raw.startsWith('http://')) return `ws://${raw.slice('http://'.length)}`;
@@ -152,6 +182,8 @@ export function resolveRoomWsOrigin(configuredOrigin?: string): string {
 
 export interface RoomSnapshot {
   status: RoomConnectionStatus;
+  transport: RoomTransportKind;
+  diagnostic: RoomDiagnosticState;
   error: string | null;
   roomCode: string | null;
   selfId: string | null;
@@ -165,8 +197,11 @@ export interface RoomSnapshot {
 
 type Listener = (snap: RoomSnapshot) => void;
 
+type FirebaseModule = typeof import('../firebase');
+
 export class ExplorationRoomClient {
   private ws: WebSocket | null = null;
+  private firestoreSession: FirestoreRoomSession | null = null;
   private listeners = new Set<Listener>();
   private reconnectTimer: number | null = null;
   private reconnectAttempt = 0;
@@ -177,9 +212,14 @@ export class ExplorationRoomClient {
   private lastLaserSentAt = 0;
   private pendingPose: RoomPosePayload | null = null;
   private poseFlushTimer: number | null = null;
+  private pendingJoinAfterAuth: { code: string; callsign: string } | null = null;
+  private authUnsub: (() => void) | null = null;
+  private joinSeq = 0;
 
   private state: RoomSnapshot = {
     status: 'disconnected',
+    transport: null,
+    diagnostic: null,
     error: null,
     roomCode: null,
     selfId: null,
@@ -210,6 +250,169 @@ export class ExplorationRoomClient {
     }
   }
 
+  private async getFirebaseModule(): Promise<FirebaseModule> {
+    return import('../firebase');
+  }
+
+  private async waitForAuthUser(fb: FirebaseModule): Promise<FirebaseModule['auth']['currentUser']> {
+    if (fb.auth.currentUser) return fb.auth.currentUser;
+    if (typeof fb.auth.authStateReady === 'function') {
+      try {
+        await Promise.race([
+          fb.auth.authStateReady(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+        ]);
+        return fb.auth.currentUser;
+      } catch {
+        return fb.auth.currentUser;
+      }
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          unsub();
+          resolve(fb.auth.currentUser);
+        }
+      }, 1500);
+      const unsub = fb.onAuthStateChanged(fb.auth, (user) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          unsub();
+          resolve(user);
+        }
+      });
+    });
+  }
+
+  private async ensureAuthListener(fb?: FirebaseModule): Promise<void> {
+    if (this.authUnsub || typeof window === 'undefined') return;
+    const mod = fb ?? (await this.getFirebaseModule());
+    this.authUnsub = mod.onAuthStateChanged(mod.auth, (user) => {
+      if (user) {
+        if (this.pendingJoinAfterAuth) {
+          const pending = this.pendingJoinAfterAuth;
+          this.pendingJoinAfterAuth = null;
+          this.join(pending.code, pending.callsign);
+        } else if (this.state.diagnostic === 'auth_required') {
+          this.emit({ diagnostic: 'serverless_firestore', error: null });
+        }
+      } else {
+        if (this.firestoreSession) {
+          this.firestoreSession.close();
+          this.firestoreSession = null;
+          this.emit({
+            status: 'disconnected',
+            transport: null,
+            diagnostic: 'auth_required',
+            roomCode: null,
+            selfId: null,
+            leaderId: null,
+            peers: [],
+            waypoints: [],
+            messages: [],
+            planetarium: { ...DEFAULT_PLANETARIUM_STATE },
+            laser: { ...DEFAULT_LASER_STATE },
+          });
+        } else if (this.state.diagnostic === 'serverless_firestore') {
+          this.emit({ diagnostic: 'auth_required' });
+        }
+      }
+    });
+  }
+
+  /**
+   * Signs in with Google for serverless (Vercel) Firestore room sync and
+   * automatically continues joining any pending room code.
+   */
+  async signInForServerlessRooms(): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    try {
+      const fb = await this.getFirebaseModule();
+      await this.ensureAuthListener(fb);
+      this.emit({ error: null });
+      const cred = await fb.signInWithPopup(fb.auth, fb.googleProvider);
+      if (cred.user) {
+        if (this.pendingJoinAfterAuth) {
+          const pending = this.pendingJoinAfterAuth;
+          this.pendingJoinAfterAuth = null;
+          this.join(pending.code, pending.callsign);
+        } else {
+          this.emit({ diagnostic: 'serverless_firestore', error: null });
+        }
+        return true;
+      }
+      return false;
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return false;
+      }
+      if (code === 'auth/unauthorized-domain') {
+        const host = window.location?.hostname || 'this domain';
+        this.emit({
+          error: `Google sign-in is not yet authorized for "${host}". Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`,
+        });
+        return false;
+      }
+      if (code === 'auth/popup-blocked') {
+        this.emit({
+          error: 'Sign-in popup was blocked by your browser. Allow popups for this site and try again.',
+        });
+        return false;
+      }
+      this.emit({
+        error: err instanceof Error ? err.message : 'Unable to sign in with Google.',
+      });
+      return false;
+    }
+  }
+
+  /**
+   * Probes whether the active host exposes a live WebSocket room hub.
+   * When deployed to serverless hosts (e.g. Vercel) without VITE_WS_ORIGIN,
+   * `/api/health` reports `wsAvailable: false` and Helios routes multiplayer
+   * through Firebase Firestore real-time rooms.
+   */
+  async probeAvailability(): Promise<RoomDiagnosticState> {
+    if (getConfiguredWsOrigin()) {
+      this.emit({ diagnostic: 'ok' });
+      return 'ok';
+    }
+    if (typeof window === 'undefined') return null;
+    this.emit({ diagnostic: 'checking' });
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { wsAvailable?: boolean };
+        if (data.wsAvailable === false) {
+          try {
+            const fb = await this.getFirebaseModule();
+            await this.ensureAuthListener(fb);
+            const user = await this.waitForAuthUser(fb);
+            const diag: RoomDiagnosticState = user ? 'serverless_firestore' : 'auth_required';
+            this.emit({ diagnostic: diag });
+            return diag;
+          } catch {
+            this.emit({ diagnostic: 'serverless_no_ws' });
+            return 'serverless_no_ws';
+          }
+        }
+        this.emit({ diagnostic: 'ok' });
+        return 'ok';
+      }
+    } catch {
+      // Ignore network errors during passive probe
+    }
+    this.emit({ diagnostic: null });
+    return null;
+  }
+
   join(rawCode: string, callsign: string): void {
     const cleaned = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (cleaned.length < 4 || cleaned.length > 10) {
@@ -217,19 +420,113 @@ export class ExplorationRoomClient {
       return;
     }
     this.leave(true);
+    this.joinSeq += 1;
     this.desiredCode = cleaned;
     this.desiredCallsign = callsign.trim().slice(0, 24);
     this.shouldReconnect = true;
     this.reconnectAttempt = 0;
+    void this.openSocketPreflight(this.joinSeq);
+  }
+
+  retry(): void {
+    if (!this.desiredCode) return;
+    this.shouldReconnect = true;
+    this.reconnectAttempt = 0;
+    this.joinSeq += 1;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    void this.openSocketPreflight(this.joinSeq);
+  }
+
+  private async openSocketPreflight(seq: number): Promise<void> {
+    if (!this.desiredCode || seq !== this.joinSeq) return;
+    const configured = getConfiguredWsOrigin();
+    if (!configured && typeof window !== 'undefined') {
+      try {
+        const res = await fetch('/api/health', { cache: 'no-store' });
+        if (seq !== this.joinSeq || !this.desiredCode) return;
+        if (res.ok) {
+          const info = (await res.json()) as { wsAvailable?: boolean };
+          if (info.wsAvailable === false) {
+            this.shouldReconnect = false;
+            await this.startFirestoreSession(seq);
+            return;
+          }
+        }
+      } catch {
+        // Proceed to direct WebSocket connection attempt
+      }
+    }
+    if (seq !== this.joinSeq || !this.desiredCode) return;
     this.openSocket(false);
+  }
+
+  private async startFirestoreSession(seq: number): Promise<void> {
+    const code = this.desiredCode;
+    if (!code || seq !== this.joinSeq) return;
+    this.emit({
+      status: 'connecting',
+      transport: 'firestore',
+      error: null,
+      roomCode: code,
+    });
+    try {
+      const fb = await this.getFirebaseModule();
+      await this.ensureAuthListener(fb);
+      const user = await this.waitForAuthUser(fb);
+      if (seq !== this.joinSeq || this.desiredCode !== code) return;
+
+      if (!user) {
+        this.pendingJoinAfterAuth = { code, callsign: this.desiredCallsign };
+        this.emit({
+          status: 'disconnected',
+          transport: 'firestore',
+          diagnostic: 'auth_required',
+          roomCode: code,
+          error: null,
+        });
+        return;
+      }
+
+      this.pendingJoinAfterAuth = null;
+      const effectiveCallsign =
+        this.desiredCallsign || user.displayName?.trim().slice(0, 24) || 'Explorer';
+      this.desiredCallsign = effectiveCallsign;
+
+      const { FirestoreRoomSession } = await import('./firestoreRooms');
+      if (seq !== this.joinSeq || this.desiredCode !== code) return;
+
+      const session = new FirestoreRoomSession(code, user.uid, effectiveCallsign, {
+        onPatch: (patch) => {
+          if (this.firestoreSession === session) {
+            this.emit(patch);
+          }
+        },
+        getCallsign: () => this.desiredCallsign || 'Explorer',
+      });
+      this.firestoreSession = session;
+      const initialPose = this.pendingPose;
+      this.pendingPose = null;
+      await session.start(initialPose);
+    } catch (err) {
+      if (seq !== this.joinSeq) return;
+      this.emit({
+        status: 'error',
+        diagnostic: 'serverless_no_ws',
+        roomCode: null,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to initialize serverless multiplayer room.',
+      });
+    }
   }
 
   private openSocket(isRetry: boolean): void {
     if (!this.desiredCode) return;
-    const configured =
-      typeof import.meta !== 'undefined' && (import.meta as { env?: Record<string, string | undefined> }).env
-        ? (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_WS_ORIGIN
-        : undefined;
+    const configured = getConfiguredWsOrigin();
     const wsOrigin = resolveRoomWsOrigin(configured);
     const params = new URLSearchParams({ room: this.desiredCode });
     if (this.desiredCallsign) params.set('name', this.desiredCallsign);
@@ -237,6 +534,7 @@ export class ExplorationRoomClient {
 
     this.emit({
       status: isRetry ? 'reconnecting' : 'connecting',
+      transport: 'websocket',
       error: null,
       roomCode: this.desiredCode,
     });
@@ -247,6 +545,7 @@ export class ExplorationRoomClient {
 
       ws.onopen = () => {
         this.reconnectAttempt = 0;
+        this.emit({ diagnostic: 'ok', transport: 'websocket' });
         if (this.pendingPose) {
           this.sendRaw({ type: 'peer:pose', ...this.pendingPose });
           this.pendingPose = null;
@@ -265,7 +564,10 @@ export class ExplorationRoomClient {
 
       ws.onerror = () => {
         if (this.state.status === 'connecting') {
-          this.emit({ error: 'Unable to reach room server.' });
+          this.emit({
+            diagnostic: 'unreachable',
+            error: 'Unable to reach room server. Verify the WebSocket host is awake and reachable.',
+          });
         }
       };
 
@@ -274,6 +576,7 @@ export class ExplorationRoomClient {
         if (!this.shouldReconnect) {
           this.emit({
             status: 'disconnected',
+            transport: null,
             roomCode: null,
             selfId: null,
             leaderId: null,
@@ -293,13 +596,28 @@ export class ExplorationRoomClient {
           });
           return;
         }
-        const delay = Math.min(8000, 700 * Math.pow(1.6, this.reconnectAttempt));
+        if (this.reconnectAttempt >= 4) {
+          this.shouldReconnect = false;
+          this.emit({
+            status: 'error',
+            diagnostic: 'unreachable',
+            roomCode: null,
+            error:
+              'Room server unreachable after multiple attempts. Free hosts may take 30–60s to wake up—click Retry.',
+          });
+          return;
+        }
+        const delay = Math.min(8000, 900 * Math.pow(1.7, this.reconnectAttempt));
         this.reconnectAttempt += 1;
         this.emit({ status: 'reconnecting' });
         this.reconnectTimer = window.setTimeout(() => this.openSocket(true), delay);
       };
     } catch {
-      this.emit({ status: 'error', error: 'WebSocket connection failed.' });
+      this.emit({
+        status: 'error',
+        diagnostic: 'unreachable',
+        error: 'WebSocket connection failed.',
+      });
     }
   }
 
@@ -308,6 +626,8 @@ export class ExplorationRoomClient {
     if (type === 'room:init') {
       this.emit({
         status: 'connected',
+        transport: 'websocket',
+        diagnostic: 'ok',
         error: null,
         roomCode: String(msg.roomCode || this.desiredCode || ''),
         selfId: String(msg.selfId || ''),
@@ -345,7 +665,7 @@ export class ExplorationRoomClient {
     } else if (type === 'waypoint:added') {
       const wp = msg.waypoint as RoomWaypoint | undefined;
       if (!wp?.id) return;
-      if (this.state.waypoints.some((w) => w.id === wp.id)) return; // Idempotent
+      if (this.state.waypoints.some((w) => w.id === wp.id)) return;
       this.emit({ waypoints: [wp, ...this.state.waypoints].slice(0, 40) });
     } else if (type === 'waypoint:removed') {
       const id = String(msg.id || '');
@@ -353,7 +673,7 @@ export class ExplorationRoomClient {
     } else if (type === 'chat:message') {
       const cm = msg.message as RoomChatMessage | undefined;
       if (!cm?.id) return;
-      if (this.state.messages.some((m) => m.id === cm.id)) return; // Idempotent
+      if (this.state.messages.some((m) => m.id === cm.id)) return;
       this.emit({ messages: [...this.state.messages, cm].slice(-80) });
     } else if (type === 'planetarium:state') {
       const ps = msg.planetarium as PlanetariumSyncState | undefined;
@@ -373,10 +693,14 @@ export class ExplorationRoomClient {
   }
 
   /**
-   * Throttled pose broadcast (~12 Hz max) to prevent flooding the room.
+   * Throttled pose broadcast (~12 Hz WebSocket / ~1 Hz Firestore) to prevent flooding the room.
    */
   sendPose(pose: RoomPosePayload, force = false): void {
     if (!this.desiredCode) return;
+    if (this.firestoreSession) {
+      this.firestoreSession.sendPose(pose, force);
+      return;
+    }
     const now = performance.now();
     const minInterval = 80;
     if (!force && now - this.lastPoseSentAt < minInterval) {
@@ -407,10 +731,18 @@ export class ExplorationRoomClient {
     const clean = callsign.trim().slice(0, 24);
     if (!clean) return;
     this.desiredCallsign = clean;
+    if (this.firestoreSession) {
+      this.firestoreSession.rename(clean);
+      return;
+    }
     this.sendRaw({ type: 'peer:rename', callsign: clean });
   }
 
   claimTour(active: boolean): void {
+    if (this.firestoreSession) {
+      this.firestoreSession.claimTour(active);
+      return;
+    }
     this.sendRaw({ type: 'tour:claim', active });
   }
 
@@ -422,33 +754,51 @@ export class ExplorationRoomClient {
     exoplanetName: string | null;
     exoplanetMode: 'orbit' | 'surface' | null;
   }): void {
+    if (this.firestoreSession) {
+      this.firestoreSession.addWaypoint(input);
+      return;
+    }
     const id = makeEventId();
     this.sendRaw({ type: 'waypoint:add', id, ...input });
   }
 
   removeWaypoint(id: string): void {
+    if (this.firestoreSession) {
+      this.firestoreSession.removeWaypoint(id);
+      return;
+    }
     this.sendRaw({ type: 'waypoint:remove', id });
   }
 
   sendChat(text: string): void {
     const clean = text.trim().slice(0, 280);
     if (!clean) return;
+    if (this.firestoreSession) {
+      this.firestoreSession.sendChat(clean);
+      return;
+    }
     const id = makeEventId();
     this.sendRaw({ type: 'chat:send', id, text: clean });
   }
 
-  /** Broadcasts authoritative planetarium timeline/focus state (honored for room leader). */
   sendPlanetariumState(patch: Partial<Omit<PlanetariumSyncState, 'updatedAt' | 'updatedBy'>>): void {
+    if (this.firestoreSession) {
+      this.firestoreSession.sendPlanetariumState(patch);
+      return;
+    }
     this.sendRaw({ type: 'planetarium:sync', ...patch });
   }
 
-  /** Broadcasts a shared 3D sky laser pointer ray (throttled ~16 Hz). */
   sendLaserPointer(input: {
     active: boolean;
     origin?: [number, number, number] | null;
     target?: [number, number, number] | null;
     label?: string;
   }): void {
+    if (this.firestoreSession) {
+      this.firestoreSession.sendLaserPointer(input);
+      return;
+    }
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (input.active && now - this.lastLaserSentAt < 60) return;
     this.lastLaserSentAt = now;
@@ -462,8 +812,10 @@ export class ExplorationRoomClient {
   }
 
   leave(silent = false): void {
+    this.joinSeq += 1;
     this.shouldReconnect = false;
     this.desiredCode = null;
+    this.pendingJoinAfterAuth = null;
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -471,6 +823,10 @@ export class ExplorationRoomClient {
     if (this.poseFlushTimer !== null) {
       clearTimeout(this.poseFlushTimer);
       this.poseFlushTimer = null;
+    }
+    if (this.firestoreSession) {
+      this.firestoreSession.close();
+      this.firestoreSession = null;
     }
     if (this.ws) {
       try {
@@ -483,6 +839,7 @@ export class ExplorationRoomClient {
     if (!silent) {
       this.emit({
         status: 'disconnected',
+        transport: null,
         error: null,
         roomCode: null,
         selfId: null,

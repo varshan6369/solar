@@ -30,16 +30,12 @@ import {
   DEFAULT_SPACESHIP_STATE,
   SpaceshipControlState,
   SpaceshipTelemetry,
-  UNIVERSE_TIERS,
 } from './three/playerSpaceship';
 import type { SurfaceCameraMode } from './three/ExoplanetViewport';
 import { ExoplanetRecord, fetchExoplanets } from './astronomy/exoplanets';
-import {
-  explorationRoomClient,
-  RoomPeer,
-  RoomSnapshot,
-  RoomWaypoint,
-} from './realtime/roomClient';
+import { explorationRoomClient } from './realtime/roomClient';
+import { useRoomSync } from './hooks/useRoomSync';
+import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { CosmicCheckpoint, ExtragalacticTier } from './astronomy/extragalacticCatalog';
 import {
   CosmicWebSettings,
@@ -235,9 +231,6 @@ export default function App() {
     warpActive: false,
     speedNorm: 0,
   });
-  const [roomSnap, setRoomSnap] = useState<RoomSnapshot>(() => explorationRoomClient.getSnapshot());
-  const [followLeader, setFollowLeader] = useState<boolean>(true);
-  const isRemoteSyncRef = useRef<boolean>(false);
   const exoCacheRef = useRef<Map<string, ExoplanetRecord>>(new Map());
   const showLiveFeeds = activeDrawer === 'livefeeds';
   const showExoplanets = activeDrawer === 'exoplanets';
@@ -525,25 +518,6 @@ export default function App() {
     }
   }, [handlePlayCustomTour]);
 
-  // Subscribe to real-time WebSocket exploration room client & auto-join ?room=CODE
-  useEffect(() => {
-    const unsub = explorationRoomClient.subscribe(setRoomSnap);
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const urlRoom = params.get('room');
-      if (urlRoom && urlRoom.trim().length >= 4) {
-        const savedName = window.localStorage.getItem('helios_callsign') || '';
-        explorationRoomClient.join(urlRoom, savedName);
-      }
-    } catch {
-      // Ignore URL parsing issues
-    }
-    return () => {
-      unsub();
-      explorationRoomClient.leave(true);
-    };
-  }, []);
-
   const currentLocationLabel = useMemo(() => {
     if (activeExoplanet) {
       return `${activeExoplanet.name} · ${exoplanetMode === 'surface' ? 'Surface' : 'Orbit'}`;
@@ -557,225 +531,38 @@ export default function App() {
     return STAGE_LABELS[viewMode]?.short ?? viewMode;
   }, [activeExoplanet, exoplanetMode, viewMode, selectedStellarId, selectedId]);
 
-  // Push discrete tier/exoplanet/spaceship hull transitions to room immediately
-  useEffect(() => {
-    if (roomSnap.status !== 'connected' || isRemoteSyncRef.current) return;
-    explorationRoomClient.sendPose(
-      {
-        tier: viewMode,
-        targetLabel: currentLocationLabel,
-        exoplanetName: activeExoplanet?.name ?? null,
-        exoplanetMode: activeExoplanet ? exoplanetMode : null,
-        cameraPos: null,
-        cameraTarget: null,
-        shipActive: spaceship.active,
-        shipHull: spaceship.hull,
-        shipBoosting: spaceship.boosting,
-      },
-      true
-    );
-  }, [roomSnap.status, viewMode, currentLocationLabel, activeExoplanet, exoplanetMode, spaceship.active, spaceship.hull, spaceship.boosting]);
-
-  const [peerWarpRequest, setPeerWarpRequest] = useState<{
-    pos: [number, number, number];
-    target: [number, number, number];
-    nonce: number;
-  } | null>(null);
-  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
-
-  useEffect(() => {
-    const onGlobalSearchKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setQuickSearchOpen((v) => !v);
-        return;
-      }
-      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const tgt = e.target;
-        const isEditable =
-          tgt instanceof HTMLInputElement ||
-          tgt instanceof HTMLTextAreaElement ||
-          tgt instanceof HTMLSelectElement ||
-          (tgt instanceof HTMLElement && tgt.isContentEditable);
-        if (!isEditable) {
-          e.preventDefault();
-          setQuickSearchOpen(true);
-        }
-      }
-    };
-    window.addEventListener('keydown', onGlobalSearchKey);
-    return () => window.removeEventListener('keydown', onGlobalSearchKey);
-  }, []);
-
-  // Follow active tour leader across tiers & exoplanet landings
-  const activeLeaderPeer = useMemo(() => {
-    if (!roomSnap.leaderId || roomSnap.leaderId === roomSnap.selfId) return null;
-    return roomSnap.peers.find((p) => p.id === roomSnap.leaderId) ?? null;
-  }, [roomSnap.leaderId, roomSnap.selfId, roomSnap.peers]);
-
-  const shouldFollowLeader = Boolean(followLeader && activeLeaderPeer);
-
-  useEffect(() => {
-    if (!shouldFollowLeader || !activeLeaderPeer) return;
-    isRemoteSyncRef.current = true;
-    if (activeLeaderPeer.exoplanetName) {
-      const targetMode = activeLeaderPeer.exoplanetMode === 'surface' ? 'surface' : 'orbit';
-      if (
-        !activeExoplanet ||
-        activeExoplanet.name.toLowerCase() !== activeLeaderPeer.exoplanetName.toLowerCase()
-      ) {
-        void openExoplanetByName(activeLeaderPeer.exoplanetName, targetMode);
-      } else if (exoplanetMode !== targetMode) {
-        setExoplanetMode(targetMode);
-      }
-    } else {
-      if (activeExoplanet) setActiveExoplanet(null);
-      if (VALID_VIEW_MODES.has(activeLeaderPeer.tier) && activeLeaderPeer.tier !== viewMode) {
-        setViewMode(activeLeaderPeer.tier as ViewMode);
-      }
-    }
-    const t = window.setTimeout(() => {
-      isRemoteSyncRef.current = false;
-    }, 180);
-    return () => window.clearTimeout(t);
-  }, [
+  const {
+    roomSnap,
+    followLeader,
     shouldFollowLeader,
-    activeLeaderPeer?.tier,
-    activeLeaderPeer?.exoplanetName,
-    activeLeaderPeer?.exoplanetMode,
+    setFollowLeader,
+    peerWarpRequest,
+    remoteLeaderCameraPose,
+    handleBroadcastCameraPose,
+    handleJoinRoom,
+    handleLeaveRoom,
+    handleJumpToPeer,
+    handlePinWaypoint,
+    handleJumpToWaypoint,
+    handleBreakFollow,
+  } = useRoomSync({
+    viewMode,
+    validViewModes: VALID_VIEW_MODES,
+    selectedId,
+    selectedStellarId,
+    selectedExtragalacticId,
     activeExoplanet,
     exoplanetMode,
-    viewMode,
+    currentLocationLabel,
+    spaceship,
+    setViewMode,
+    setActiveExoplanet,
+    setExoplanetMode,
+    onChangeViewMode: handleChangeViewMode,
     openExoplanetByName,
-  ]);
+  });
 
-  const remoteLeaderCameraPose = useMemo(() => {
-    if (!shouldFollowLeader || !activeLeaderPeer?.cameraPos || !activeLeaderPeer?.cameraTarget) {
-      return null;
-    }
-    if (activeExoplanet) {
-      if (
-        activeLeaderPeer.exoplanetName?.toLowerCase() !== activeExoplanet.name.toLowerCase() ||
-        activeLeaderPeer.exoplanetMode !== exoplanetMode
-      ) {
-        return null;
-      }
-    } else if (activeLeaderPeer.exoplanetName || activeLeaderPeer.tier !== viewMode) {
-      return null;
-    }
-    return {
-      pos: activeLeaderPeer.cameraPos,
-      target: activeLeaderPeer.cameraTarget,
-    };
-  }, [shouldFollowLeader, activeLeaderPeer, activeExoplanet, exoplanetMode, viewMode]);
-
-  const handleBroadcastCameraPose = useCallback(
-    (pos: [number, number, number], target: [number, number, number]) => {
-      if (roomSnap.status !== 'connected' || shouldFollowLeader || isRemoteSyncRef.current) return;
-      explorationRoomClient.sendPose({
-        tier: viewMode,
-        targetLabel: currentLocationLabel,
-        exoplanetName: activeExoplanet?.name ?? null,
-        exoplanetMode: activeExoplanet ? exoplanetMode : null,
-        cameraPos: pos,
-        cameraTarget: target,
-        shipActive: spaceship.active,
-        shipHull: spaceship.hull,
-        shipBoosting: spaceship.boosting,
-      });
-    },
-    [roomSnap.status, shouldFollowLeader, viewMode, currentLocationLabel, activeExoplanet, exoplanetMode, spaceship.active, spaceship.hull, spaceship.boosting]
-  );
-
-  const handleJoinRoom = useCallback((code: string, callsign: string) => {
-    const clean = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    explorationRoomClient.join(clean, callsign);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set('room', clean);
-      window.history.replaceState({}, '', url.toString());
-    } catch {
-      // Ignore history failures
-    }
-  }, []);
-
-  const handleLeaveRoom = useCallback(() => {
-    explorationRoomClient.leave();
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('room');
-      window.history.replaceState({}, '', url.toString());
-    } catch {
-      // Ignore history failures
-    }
-  }, []);
-
-  const handleJumpToPeer = useCallback(
-    (peer: RoomPeer) => {
-      setFollowLeader(false);
-      if (peer.exoplanetName) {
-        void openExoplanetByName(
-          peer.exoplanetName,
-          peer.exoplanetMode === 'surface' ? 'surface' : 'orbit'
-        );
-        return;
-      }
-      setActiveExoplanet(null);
-      if (VALID_VIEW_MODES.has(peer.tier) && peer.tier !== viewMode) {
-        handleChangeViewMode(peer.tier as ViewMode);
-      }
-      if (peer.cameraPos) {
-        const target = peer.cameraTarget ?? [
-          peer.cameraPos[0],
-          peer.cameraPos[1],
-          peer.cameraPos[2] - 10,
-        ];
-        const delayMs = peer.tier !== viewMode ? 240 : 0;
-        window.setTimeout(() => {
-          setPeerWarpRequest({
-            pos: peer.cameraPos as [number, number, number],
-            target: target as [number, number, number],
-            nonce: Date.now(),
-          });
-        }, delayMs);
-      }
-    },
-    [handleChangeViewMode, openExoplanetByName, viewMode]
-  );
-
-  const handlePinWaypoint = useCallback(
-    (title: string, note: string) => {
-      explorationRoomClient.addWaypoint({
-        title,
-        note,
-        tier: viewMode,
-        targetId: selectedId ?? selectedStellarId ?? selectedExtragalacticId ?? null,
-        exoplanetName: activeExoplanet?.name ?? null,
-        exoplanetMode: activeExoplanet ? exoplanetMode : null,
-      });
-    },
-    [viewMode, selectedId, selectedStellarId, selectedExtragalacticId, activeExoplanet, exoplanetMode]
-  );
-
-  const handleJumpToWaypoint = useCallback(
-    (wp: RoomWaypoint) => {
-      setFollowLeader(false);
-      if (wp.exoplanetName) {
-        void openExoplanetByName(
-          wp.exoplanetName,
-          wp.exoplanetMode === 'surface' ? 'surface' : 'orbit'
-        );
-        return;
-      }
-      setActiveExoplanet(null);
-      if (VALID_VIEW_MODES.has(wp.tier)) {
-        handleChangeViewMode(wp.tier as ViewMode);
-      }
-    },
-    [handleChangeViewMode, openExoplanetByName]
-  );
-
-  const handleBreakFollow = useCallback(() => setFollowLeader(false), []);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
 
   const handleCosmicTierHandoff = useCallback(
     (
@@ -1140,90 +927,30 @@ export default function App() {
     [handleSelectLocalBody, selectedStellarId]
   );
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-        return;
-      }
-      if (e.code === 'Space') {
-        if (spaceship.active) {
-          e.preventDefault();
-          return;
-        }
-        e.preventDefault();
-        setIsPlaying((p) => !p);
-      } else if (e.key === 'f' || e.key === 'F') {
-        handleToggleCameraMode();
-      } else if (e.key === 'p' || e.key === 'P') {
-        handleToggleSpaceship();
-      } else if (e.key === 'm' || e.key === 'M') {
-        handleChangeViewMode(viewMode === 'solar' ? 'milkyway' : 'solar');
-      } else if (e.key === 'n' || e.key === 'N') {
-        handleChangeViewMode(viewMode === 'neighborhood' ? 'solar' : 'neighborhood');
-      } else if (e.key === 'g' || e.key === 'G') {
-        setShowGravityWell((v) => !v);
-      } else if (e.key === 'x' || e.key === 'X') {
-        setShowSpacetimeMatrix((v) => !v);
-      } else if (e.key === 'v' || e.key === 'V') {
-        setShowVectors((v) => !v);
-      } else if (e.key === 'c' || e.key === 'C') {
-        setShowConstellations((v) => !v);
-      } else if (spaceship.active && e.key >= '1' && e.key <= '8') {
-        const idx = Number(e.key) - 1;
-        const targetTier = UNIVERSE_TIERS[idx];
-        if (targetTier) {
-          e.preventDefault();
-          handleShipWarpToTier(targetTier.id);
-        }
-      } else if (e.key === 'h' || e.key === 'H') {
-        setDockCollapsed((c) => !c);
-      } else if (e.key === 'Escape') {
-        // Centralized priority stack:
-        // 1. Pointer lock -> 2. Credits / active drawer (Tools, LiveFeeds, Exoplanets, Together, Bookmarks)
-        // -> 3. Spaceship -> 4. Exoplanet surface/orbit -> 5. Return overview
-        if (document.pointerLockElement) {
-          try {
-            document.exitPointerLock?.();
-          } catch {
-            // Ignore unlock error
-          }
-          return;
-        }
-        if (activeDrawer !== 'none') {
-          setActiveDrawer('none');
-          return;
-        }
-        if (spaceship.active) {
-          setSpaceship((s) => ({ ...s, active: false, cruise: false, boosting: false }));
-          setCameraMode('orbit');
-          return;
-        }
-        if (activeExoplanet) {
-          if (exoplanetMode === 'surface') {
-            setExoplanetMode('orbit');
-          } else {
-            setActiveExoplanet(null);
-          }
-          return;
-        }
-        handleReturnOverview();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
+  useGlobalShortcuts({
+    viewMode,
     activeDrawer,
+    spaceshipActive: spaceship.active,
     activeExoplanet,
     exoplanetMode,
-    handleChangeViewMode,
-    handleReturnOverview,
-    handleShipWarpToTier,
-    handleToggleCameraMode,
-    handleToggleSpaceship,
-    spaceship.active,
-    viewMode,
-  ]);
+    setQuickSearchOpen,
+    setIsPlaying,
+    setShowGravityWell,
+    setShowSpacetimeMatrix,
+    setShowVectors,
+    setShowConstellations,
+    setDockCollapsed,
+    setActiveDrawer,
+    setSpaceship,
+    setCameraMode,
+    setExoplanetMode,
+    setActiveExoplanet,
+    onToggleCameraMode: handleToggleCameraMode,
+    onToggleSpaceship: handleToggleSpaceship,
+    onChangeViewMode: handleChangeViewMode,
+    onShipWarpToTier: handleShipWarpToTier,
+    onReturnOverview: handleReturnOverview,
+  });
 
   useEffect(() => {
     document.body.dataset.playing = String(isPlaying);
@@ -1388,7 +1115,6 @@ export default function App() {
 
       {!spaceship.active && (
         <HeaderBar
-        utcDate={snapshot.utcDate}
         isLiveMode={isLiveMode}
         viewMode={viewMode}
         cameraMode={cameraMode}
