@@ -100,6 +100,8 @@ service cloud.firestore {
           'laserOriginX',
           'laserOriginY',
           'laserOriginZ',
+          'passcodeProtected',
+          'passcodeSalt',
           'updatedAt'
         ])
         && data.keys().hasAll([
@@ -130,6 +132,18 @@ service cloud.firestore {
         && (!('laserOriginY' in data) || data.laserOriginY is number)
         && (!('laserOriginZ' in data) || data.laserOriginZ is number)
         && data.updatedAt is number
+        && data.updatedAt > 0
+        && (!('passcodeProtected' in data) || data.passcodeProtected is bool)
+        && (!('passcodeSalt' in data) || validString(data.passcodeSalt, 8, 64))
+        && (!('passcodeProtected' in data) || !data.passcodeProtected || ('passcodeSalt' in data && validString(data.passcodeSalt, 8, 64)));
+    }
+
+    function isValidLock(data) {
+      return data.keys().hasOnly(['passcodeHash', 'updatedAt'])
+        && data.keys().hasAll(['passcodeHash', 'updatedAt'])
+        && validString(data.passcodeHash, 64, 64)
+        && data.passcodeHash.matches('^[a-f0-9]{64}$')
+        && data.updatedAt is number
         && data.updatedAt > 0;
     }
 
@@ -151,6 +165,7 @@ service cloud.firestore {
           'shipActive',
           'shipHull',
           'shipBoosting',
+          'joinHash',
           'joinedAt',
           'lastSeenAt'
         ])
@@ -183,6 +198,7 @@ service cloud.firestore {
         && data.shipActive is bool
         && data.shipHull in ['interceptor', 'iss', 'jwst', 'juno', 'voyager1']
         && data.shipBoosting is bool
+        && (!('joinHash' in data) || (validString(data.joinHash, 64, 64) && data.joinHash.matches('^[a-f0-9]{64}$')))
         && data.joinedAt is number
         && data.joinedAt > 0
         && data.lastSeenAt is number
@@ -284,7 +300,8 @@ service cloud.firestore {
         && request.resource.data.roomCode == resource.data.roomCode
         && (
           (
-            resource.data.hostUid == request.auth.uid
+            isRoomMember(roomCode)
+            && resource.data.hostUid == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'hostUid',
               'leaderPeerId',
@@ -335,17 +352,46 @@ service cloud.firestore {
         );
       allow delete: if isSignedIn()
         && isValidRoomCode(roomCode)
+        && isRoomMember(roomCode)
         && resource.data.hostUid == request.auth.uid;
 
+      match /lock/{lockId} {
+        allow read: if false;
+        allow create: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && lockId == 'config'
+          && isValidLock(request.resource.data)
+          && getRoomHost(roomCode) == request.auth.uid
+          && get(/databases/$(database)/documents/rooms/$(roomCode)).data.get('passcodeProtected', false) == true;
+        allow update: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && lockId == 'config'
+          && isValidLock(request.resource.data)
+          && getRoomHost(roomCode) == request.auth.uid
+          && isRoomMember(roomCode);
+        allow delete: if false;
+      }
+
       match /peers/{peerUid} {
-        allow get: if isValidRoomCode(roomCode) && isValidId(peerUid) && isRoomMember(roomCode);
+        allow get: if isValidRoomCode(roomCode)
+          && isValidId(peerUid)
+          && isRoomMember(roomCode);
         allow list: if isValidRoomCode(roomCode) && isRoomMember(roomCode);
         allow create: if isOwner(peerUid)
           && isValidRoomCode(roomCode)
           && isValidId(peerUid)
           && isValidPeer(request.resource.data, peerUid)
-          && exists(/databases/$(database)/documents/rooms/$(roomCode));
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && (
+            get(/databases/$(database)/documents/rooms/$(roomCode)).data.get('passcodeProtected', false) != true
+            || (
+              'joinHash' in request.resource.data
+              && exists(/databases/$(database)/documents/rooms/$(roomCode)/lock/config)
+              && request.resource.data.joinHash == get(/databases/$(database)/documents/rooms/$(roomCode)/lock/config).data.passcodeHash
+            )
+          );
         allow update: if isOwner(peerUid)
+          && isRoomMember(roomCode)
           && isValidRoomCode(roomCode)
           && isValidId(peerUid)
           && isValidPeer(request.resource.data, peerUid)
@@ -368,7 +414,10 @@ service cloud.firestore {
             'shipBoosting',
             'lastSeenAt'
           ]);
-        allow delete: if isOwner(peerUid) && isValidRoomCode(roomCode) && isValidId(peerUid);
+        allow delete: if isOwner(peerUid)
+          && isRoomMember(roomCode)
+          && isValidRoomCode(roomCode)
+          && isValidId(peerUid);
       }
 
       match /waypoints/{wpId} {

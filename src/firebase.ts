@@ -3,6 +3,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInAnonymously,
   signInWithPopup,
   signOut,
   type User,
@@ -77,7 +78,9 @@ async function testConnection(): Promise<void> {
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined') {
+  void testConnection();
+}
 
-export { onAuthStateChanged, signInWithPopup, signOut };
+export { onAuthStateChanged, signInAnonymously, signInWithPopup, signOut };
 export type { User };

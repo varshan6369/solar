@@ -11,15 +11,26 @@ An interactive Three.js / WebGL2 astrophysical observatory spanning **8 cosmic s
   - **ESA Gaia DR3 & NASA Trek WMTS Proxies**: Parameter-validated Gaia cone queries (with 64-bit string `source_id` preservation and `parallax_over_error > 10` quality cut) and allowlisted NASA Trek visual/shaded-relief WMTS tile proxying.
 - **56,000+ Clickable Sky Stars**: Spatial picking with astrometry cards and epoch proper-motion propagation, alongside verified local catalog stars (`HYG` / `Gaia` / `Hipparcos`).
 - **Real NASA 3D Models & Direct 1:1 Flight Sim**: Cached NASA `.glb` models for player fleet, Solar System probes, and multiplayer teammate ships; direct 1:1 PC-game cursor steering with click/`L` 360° Pointer Lock and outer-edge pan fallback.
-- **Collaborative Rooms & Cloud Bookmarks**: WebSocket multiplayer exploration rooms (`/ws/rooms`, configurable via `VITE_WS_ORIGIN`) with host presenter sync, laser sky-pointer, and Firebase-persisted custom tours & shareable `?tour=` links.
+- **Collaborative Rooms & Cloud Bookmarks**: Dual-transport multiplayer rooms—using **Firebase Firestore** automatically on serverless hosts like Vercel (or Node WebSockets via `/ws/rooms` / `VITE_WS_ORIGIN`)—with anonymous Guest or Google sign-in, 1-second buffered 3D ship interpolation, idle quota protection, optional casual room passcodes, host presenter sync, laser sky-pointer, and Firebase-persisted custom tours & shareable `?tour=` links.
 - **Deep-Space & Relativistic Stages**: Milky Way barred spiral, Crab Pulsar (ATNF `33.3924123 ms` spin, 2023 VLBI `~6,200 ly`, `~30°` tilt), Scorpius X-1, Stephenson 2-18 (`~1,840 R☉` revised SED with disputed cluster membership noted), TON 618 raymarched Kerr black hole, and 3D Spacetime Metric Matrix viewer.
 
 ## Tech Stack
 
 - **UI**: React 19, TypeScript, Tailwind CSS 4, Lucide icons, Firebase Firestore & Auth
 - **3D Engine**: Three.js (`0.187+`) with `GLTFLoader`, `DRACOLoader`, `KTX2Loader`, `OrbitControls`, and custom GLSL shaders
-- **Server & Serverless**: Unified proxy core (`server/apiCore.ts`), hardened Express + `ws` room server (`server.ts`, `server/wsRooms.ts`), and Vercel catch-all (`api/[...path].ts`)
+- **Server & Serverless**: Unified proxy core (`server/apiCore.ts`), hardened Express + `ws` room server (`server.ts`, `server/wsRooms.ts`), Vercel catch-all (`api/[...path].ts`), and serverless Firestore room transport (`src/realtime/firestoreRooms.ts`)
 - **Build & Test**: npm (`package-lock.json`), Vite 8, `tsx`, Node `node:test` full-stack suite
+
+## Serverless Multiplayer (Vercel + Firebase Firestore)
+
+When deployed to Vercel (where `/api/health` reports `wsAvailable: false` and `VITE_WS_ORIGIN` is unset), **Shared Session** routes multiplayer automatically through Firebase Firestore:
+
+- **Sign-In Options**: **Join as Guest** (Firebase Anonymous Auth) is the primary frictionless path on serverless hosts, with **Sign in with Google** always available as a fallback.
+- **Presence & Quota Protection**: Explorer presence uses a `10 s` heartbeat, a `30 s` stale peer cutoff, tab visibility recovery (`visibilitychange`), and best-effort `pagehide` cleanup. Idle ships skip redundant position/orientation writes (`0.05` world units / `0.015 rad` thresholds) and send only heartbeats to conserve Spark-tier write quotas.
+- **Smooth Remote Ships**: Remote peer spacecraft buffer incoming pose snapshots and interpolate `1 s` behind (`lerp` position + `slerp` forward heading), snapping on cosmic-tier or exoplanet changes and capping extrapolation at `1.5 s`.
+- **Visible Error Alerts**: Sync failures (`permission-denied`, `resource-exhausted`, `unavailable`) surface at most one alert banner per `10 s` with a **Retry** action.
+- **Optional Casual Passcodes**: Hosts may enter an optional room passcode at creation time. The salted SHA-256 hash is stored in a write-only `/rooms/{roomCode}/lock/config` subdocument checked by `firestore.rules` (casual privacy only—not strong cryptographic security).
+- **Rules & Console Requirements**: Enable **Anonymous** (and optionally **Google**) under Firebase Authentication → Sign-in method, add your Vercel domain under Authorized domains, and deploy `firestore.rules` to your Firestore database (`ai-studio-helios3dsolarsys-ea7fe6f3-3cd3-49ac-bfa1-6688ef4a3b90`).
 
 ## Getting Started
 
@@ -34,10 +45,11 @@ npm run dev
 npm run build
 npm start
 
-# Type-check
+# Type-check & lint Firestore rules
 npm run lint
+npx eslint firestore.rules
 
-# Run astronomy, API core, and multiplayer WebSocket tests
+# Run astronomy, API core, and multiplayer unit tests
 npm test
 ```
 

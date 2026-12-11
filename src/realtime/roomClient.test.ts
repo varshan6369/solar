@@ -81,4 +81,98 @@ describe('ExplorationRoomClient & Utilities', () => {
     assert.equal(snap.error, null);
     assert.equal(snap.roomCode, null);
   });
+
+  it('signs in anonymously as guest on serverless hosts (success)', async () => {
+    let authCb: ((u: { uid: string; isAnonymous?: boolean } | null) => void) | null = null;
+    const authObj: { currentUser: { uid: string; isAnonymous?: boolean } | null } = {
+      currentUser: null,
+    };
+    const client = new ExplorationRoomClient({
+      firebaseLoader: async () => ({
+        auth: authObj,
+        googleProvider: {},
+        onAuthStateChanged: (_auth, cb) => {
+          authCb = cb;
+          return () => {
+            authCb = null;
+          };
+        },
+        signInAnonymously: async () => {
+          const user = { uid: 'guest-uid-1', isAnonymous: true };
+          authObj.currentUser = user;
+          authCb?.(user);
+          return { user };
+        },
+        signInWithPopup: async () => {
+          throw new Error('should not call Google popup during guest sign-in');
+        },
+      }),
+    });
+
+    const ok = await client.signInAsGuestForServerlessRooms();
+    assert.equal(ok, true);
+    const snap = client.getSnapshot();
+    assert.equal(snap.error, null);
+    assert.equal(snap.guestAuthDisabled, false);
+  });
+
+  it('surfaces disabled anonymous provider explanation on auth/operation-not-allowed while keeping Google sign-in working', async () => {
+    let authCb: ((u: { uid: string; displayName?: string | null } | null) => void) | null = null;
+    const authObj: { currentUser: { uid: string; displayName?: string | null } | null } = {
+      currentUser: null,
+    };
+    const client = new ExplorationRoomClient({
+      firebaseLoader: async () => ({
+        auth: authObj,
+        googleProvider: {},
+        onAuthStateChanged: (_auth, cb) => {
+          authCb = cb;
+          return () => {
+            authCb = null;
+          };
+        },
+        signInAnonymously: async () => {
+          throw Object.assign(new Error('Firebase: Error (auth/operation-not-allowed).'), {
+            code: 'auth/operation-not-allowed',
+          });
+        },
+        signInWithPopup: async () => {
+          const user = { uid: 'google-uid-1', displayName: 'Cassini' };
+          authObj.currentUser = user;
+          authCb?.(user);
+          return { user };
+        },
+      }),
+    });
+
+    const guestOk = await client.signInAsGuestForServerlessRooms();
+    assert.equal(guestOk, false);
+    const afterDisabled = client.getSnapshot();
+    assert.equal(afterDisabled.guestAuthDisabled, true);
+    assert.match(afterDisabled.error ?? '', /Anonymous/i);
+    assert.match(afterDisabled.error ?? '', /Google/i);
+
+    const googleOk = await client.signInForServerlessRooms();
+    assert.equal(googleOk, true);
+    assert.equal(client.getSnapshot().guestAuthDisabled, false);
+    assert.equal(client.getSnapshot().error, null);
+  });
+
+  it('surfaces popup-blocked guidance cleanly when Google popup is blocked', async () => {
+    const client = new ExplorationRoomClient({
+      firebaseLoader: async () => ({
+        auth: { currentUser: null },
+        googleProvider: {},
+        onAuthStateChanged: () => () => {},
+        signInAnonymously: async () => ({ user: { uid: 'guest-2' } }),
+        signInWithPopup: async () => {
+          throw Object.assign(new Error('Popup blocked'), { code: 'auth/popup-blocked' });
+        },
+      }),
+    });
+
+    const ok = await client.signInForServerlessRooms();
+    assert.equal(ok, false);
+    assert.match(client.getSnapshot().error ?? '', /popup/i);
+  });
 });

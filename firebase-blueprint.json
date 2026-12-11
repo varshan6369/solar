@@ -164,9 +164,37 @@
         "updatedAt": {
           "type": "number",
           "description": "Epoch milliseconds of last room state update."
+        },
+        "passcodeProtected": {
+          "type": "boolean",
+          "description": "Whether joining the room requires a casual passcode lock verification."
+        },
+        "passcodeSalt": {
+          "type": "string",
+          "description": "Random per-room hex salt used to hash the casual room passcode client-side.",
+          "minLength": 8,
+          "maxLength": 64
         }
       },
       "required": ["roomCode", "hostUid", "leaderPeerId", "presenterLocked", "laserActive", "updatedAt"]
+    },
+    "MultiplayerRoomLock": {
+      "title": "MultiplayerRoomLock",
+      "description": "Write-only salted SHA-256 hash lock document verified inside Firestore Security Rules on peer join.",
+      "type": "object",
+      "properties": {
+        "passcodeHash": {
+          "type": "string",
+          "description": "64-character lowercase SHA-256 hex digest of passcodeSalt:passcode.",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when the lock was created or rotated."
+        }
+      },
+      "required": ["passcodeHash", "updatedAt"]
     },
     "MultiplayerPeer": {
       "title": "MultiplayerPeer",
@@ -223,6 +251,12 @@
           "enum": ["interceptor", "iss", "jwst", "juno", "voyager1"]
         },
         "shipBoosting": { "type": "boolean" },
+        "joinHash": {
+          "type": "string",
+          "description": "Salted SHA-256 digest presented at join time for passcode-protected rooms.",
+          "minLength": 64,
+          "maxLength": 64
+        },
         "joinedAt": { "type": "number" },
         "lastSeenAt": { "type": "number" }
       },
@@ -319,6 +353,10 @@
     "/rooms/{roomCode}": {
       "schema": { "$ref": "#/entities/MultiplayerRoom" },
       "description": "Serverless collaborative exploration rooms keyed by uppercase alphanumeric room code."
+    },
+    "/rooms/{roomCode}/lock/{lockId}": {
+      "schema": { "$ref": "#/entities/MultiplayerRoomLock" },
+      "description": "Write-only salted passcode hash config read only by Firestore Security Rules."
     },
     "/rooms/{roomCode}/peers/{peerUid}": {
       "schema": { "$ref": "#/entities/MultiplayerPeer" },

@@ -3,9 +3,11 @@ dist
 build
 coverage
 .aistudio
+.firebase
+.github
 .env
 .env.local
 .env.*.local
 *.log
-bun.lock
+*.tsbuildinfo
 .DS_Store

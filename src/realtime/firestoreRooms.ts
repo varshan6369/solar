@@ -25,6 +25,41 @@ import {
   type RoomSnapshot,
   type RoomWaypoint,
 } from './roomClient';
+import {
+  createPasscodeSalt,
+  createPoseQuotaScheduler,
+  createThrottledErrorReporter,
+  ensurePeerDocOnVisibilityReturn,
+  FIRESTORE_ERROR_THROTTLE_MS,
+  FIRESTORE_HEARTBEAT_MS,
+  FIRESTORE_PEER_STALE_MS,
+  hashRoomPasscode,
+  hasSignificantPoseChange,
+  isPeerStale,
+  mapFirestoreErrorMessage,
+  POSE_ORIENTATION_THRESHOLD_RAD,
+  POSE_POSITION_THRESHOLD_UNITS,
+  sanitizePasscode,
+  verifyPasscodeLock,
+} from './firestoreSyncUtils';
+
+export {
+  createPasscodeSalt,
+  createPoseQuotaScheduler,
+  createThrottledErrorReporter,
+  ensurePeerDocOnVisibilityReturn,
+  FIRESTORE_ERROR_THROTTLE_MS,
+  FIRESTORE_HEARTBEAT_MS,
+  FIRESTORE_PEER_STALE_MS,
+  hashRoomPasscode,
+  hasSignificantPoseChange,
+  isPeerStale,
+  mapFirestoreErrorMessage,
+  POSE_ORIENTATION_THRESHOLD_RAD,
+  POSE_POSITION_THRESHOLD_UNITS,
+  sanitizePasscode,
+  verifyPasscodeLock,
+};
 
 const PEER_COLORS = [
   '#38bdf8',
@@ -40,8 +75,6 @@ const PEER_COLORS = [
 const VALID_HULLS = new Set(['interceptor', 'iss', 'jwst', 'juno', 'voyager1']);
 export const FIRESTORE_POSE_THROTTLE_MS = 1000;
 export const FIRESTORE_LASER_THROTTLE_MS = 250;
-export const FIRESTORE_PEER_STALE_MS = 45_000;
-export const FIRESTORE_HEARTBEAT_MS = 18_000;
 
 export function pickPeerColor(uid: string): string {
   let hash = 0;
@@ -69,32 +102,8 @@ function sanitizeVec3(raw: [number, number, number] | null | undefined): [number
   ];
 }
 
-function vec3Equal(
-  a: [number, number, number] | null | undefined,
-  b: [number, number, number] | null | undefined
-): boolean {
-  if (!a && !b) return true;
-  if (!a || !b) return false;
-  return (
-    Math.abs(a[0] - b[0]) < 0.01 &&
-    Math.abs(a[1] - b[1]) < 0.01 &&
-    Math.abs(a[2] - b[2]) < 0.01
-  );
-}
-
 export function posesEquivalent(a: RoomPosePayload | null, b: RoomPosePayload): boolean {
-  if (!a) return false;
-  return (
-    a.tier === b.tier &&
-    a.targetLabel === b.targetLabel &&
-    a.exoplanetName === b.exoplanetName &&
-    a.exoplanetMode === b.exoplanetMode &&
-    Boolean(a.shipActive) === Boolean(b.shipActive) &&
-    (a.shipHull ?? 'interceptor') === (b.shipHull ?? 'interceptor') &&
-    Boolean(a.shipBoosting) === Boolean(b.shipBoosting) &&
-    vec3Equal(sanitizeVec3(a.cameraPos), sanitizeVec3(b.cameraPos)) &&
-    vec3Equal(sanitizeVec3(a.cameraTarget), sanitizeVec3(b.cameraTarget))
-  );
+  return !hasSignificantPoseChange(a, b);
 }
 
 function sanitizeHull(raw: unknown): string {
@@ -112,7 +121,7 @@ export function mapFirestorePeerDoc(
   nowMs = Date.now()
 ): (RoomPeer & { lastSeenAt: number }) | null {
   const lastSeenAt = toFiniteNumber(data.lastSeenAt) ?? toFiniteNumber(data.joinedAt) ?? 0;
-  if (nowMs - lastSeenAt > FIRESTORE_PEER_STALE_MS) {
+  if (isPeerStale(lastSeenAt, nowMs)) {
     return null;
   }
   const cx = toFiniteNumber(data.camX);
@@ -146,14 +155,7 @@ export function mapFirestorePeerDoc(
 }
 
 function formatFriendlyFirestoreError(err: unknown, contextLabel: string): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (msg.toLowerCase().includes('quota exceeded')) {
-    return 'Firestore daily quota reached. Quota resets daily at midnight Pacific.';
-  }
-  if (msg.toLowerCase().includes('permission') || msg.includes('PERMISSION_DENIED')) {
-    return `${contextLabel}: permission denied. Please verify you are signed in with Google.`;
-  }
-  return `${contextLabel}: ${msg}`;
+  return mapFirestoreErrorMessage(err, contextLabel);
 }
 
 export interface FirestoreRoomCallbacks {
@@ -166,6 +168,9 @@ export class FirestoreRoomSession {
   private uid: string;
   private callsign: string;
   private color: string;
+  private passcode: string;
+  private joinHash: string | null = null;
+  private isPasscodeProtected = false;
   private callbacks: FirestoreRoomCallbacks;
 
   private unsubs: Unsubscribe[] = [];
@@ -185,12 +190,25 @@ export class FirestoreRoomSession {
   private pendingPose: RoomPosePayload | null = null;
   private lastLaserSentAt = 0;
   private pageHideHandler: (() => void) | null = null;
+  private visibilityChangeHandler: (() => void) | null = null;
+  private hasSurfacedError = false;
+  private errorReporter = createThrottledErrorReporter((message) => {
+    this.hasSurfacedError = true;
+    this.callbacks.onPatch({ error: message });
+  });
 
-  constructor(roomCode: string, uid: string, callsign: string, callbacks: FirestoreRoomCallbacks) {
+  constructor(
+    roomCode: string,
+    uid: string,
+    callsign: string,
+    callbacks: FirestoreRoomCallbacks,
+    passcode?: string
+  ) {
     this.roomCode = roomCode;
     this.uid = uid;
     this.color = pickPeerColor(uid);
     this.callsign = sanitizeText(callsign, 24) || 'Explorer';
+    this.passcode = sanitizePasscode(passcode);
     this.callbacks = callbacks;
   }
 
@@ -199,6 +217,25 @@ export class FirestoreRoomSession {
       handleFirestoreError(error, operationType, path);
     } catch {
       // Structured JSON already emitted to console by handleFirestoreError
+    }
+  }
+
+  private reportSyncError(
+    error: unknown,
+    operationType: OperationType,
+    path: string,
+    contextLabel: string
+  ): void {
+    this.logFirestoreFailure(error, operationType, path);
+    if (!this.closed) {
+      this.errorReporter.report(error, contextLabel);
+    }
+  }
+
+  private clearSurfaceError(): void {
+    if (this.hasSurfacedError && !this.closed) {
+      this.hasSurfacedError = false;
+      this.callbacks.onPatch({ error: null });
     }
   }
 
@@ -214,6 +251,7 @@ export class FirestoreRoomSession {
       transport: 'firestore',
       diagnostic: 'serverless_firestore',
       error: null,
+      passcodeRequired: false,
       roomCode: this.roomCode,
       selfId: this.uid,
     });
@@ -223,18 +261,62 @@ export class FirestoreRoomSession {
       const now = Date.now();
 
       if (!existingRoom.exists()) {
-        await setDoc(roomRef, {
+        const roomPayload: Record<string, unknown> = {
           roomCode: this.roomCode,
           hostUid: this.uid,
           leaderPeerId: 'none',
           presenterLocked: false,
           laserActive: false,
           updatedAt: now,
-        });
+        };
+        if (this.passcode) {
+          const salt = createPasscodeSalt();
+          const hash = await hashRoomPasscode(salt, this.passcode);
+          this.isPasscodeProtected = true;
+          this.joinHash = hash;
+          roomPayload.passcodeProtected = true;
+          roomPayload.passcodeSalt = salt;
+          await setDoc(roomRef, roomPayload);
+          const lockRef = doc(db, 'rooms', this.roomCode, 'lock', 'config');
+          await setDoc(lockRef, { passcodeHash: hash, updatedAt: now });
+        } else {
+          this.isPasscodeProtected = false;
+          this.joinHash = null;
+          roomPayload.passcodeProtected = false;
+          await setDoc(roomRef, roomPayload);
+        }
         this.hostUid = this.uid;
       } else {
         const d = existingRoom.data() as Record<string, unknown>;
         this.hostUid = typeof d.hostUid === 'string' ? d.hostUid : this.uid;
+        this.isPasscodeProtected = Boolean(d.passcodeProtected);
+        const salt = typeof d.passcodeSalt === 'string' ? d.passcodeSalt : '';
+
+        if (this.isPasscodeProtected) {
+          if (!this.passcode) {
+            this.callbacks.onPatch({
+              status: 'disconnected',
+              passcodeProtected: true,
+              passcodeRequired: true,
+              roomCode: this.roomCode,
+              error: 'This room requires a casual passcode to join.',
+            });
+            return;
+          }
+          if (!salt) {
+            this.callbacks.onPatch({
+              status: 'error',
+              passcodeProtected: true,
+              passcodeRequired: true,
+              roomCode: this.roomCode,
+              error: 'Room passcode metadata is incomplete. Ask the host for a fresh room link.',
+            });
+            return;
+          }
+          this.joinHash = await hashRoomPasscode(salt, this.passcode);
+        } else {
+          this.joinHash = null;
+        }
       }
 
       if (this.closed) return;
@@ -253,40 +335,14 @@ export class FirestoreRoomSession {
       };
       this.lastCommittedPose = startPose;
 
-      const peerDoc: Record<string, unknown> = {
-        uid: this.uid,
-        callsign: this.callsign,
-        color: this.color,
-        tier: sanitizeText(startPose.tier, 32) || 'solar',
-        targetLabel: sanitizeText(startPose.targetLabel, 64) || 'Solar System',
-        shipActive: Boolean(startPose.shipActive),
-        shipHull: sanitizeHull(startPose.shipHull),
-        shipBoosting: Boolean(startPose.shipBoosting),
-        joinedAt: this.joinedAt,
-        lastSeenAt: now,
-      };
-      const exo = sanitizeText(startPose.exoplanetName, 64);
-      if (exo) {
-        peerDoc.exoplanetName = exo;
-        peerDoc.exoplanetMode = startPose.exoplanetMode === 'surface' ? 'surface' : 'orbit';
-      }
-      const camPos = sanitizeVec3(startPose.cameraPos);
-      if (camPos) {
-        peerDoc.camX = camPos[0];
-        peerDoc.camY = camPos[1];
-        peerDoc.camZ = camPos[2];
-      }
-      const camTarget = sanitizeVec3(startPose.cameraTarget);
-      if (camTarget) {
-        peerDoc.targetX = camTarget[0];
-        peerDoc.targetY = camTarget[1];
-        peerDoc.targetZ = camTarget[2];
-      }
+      const peerDoc = this.buildPeerDoc(startPose, now);
 
       await setDoc(peerRef, peerDoc);
       this.hasJoinedMemberDoc = true;
       if (this.closed) {
-        void deleteDoc(peerRef).catch(() => {});
+        void deleteDoc(peerRef).catch((err) => {
+          this.logFirestoreFailure(err, OperationType.DELETE, peerPath);
+        });
         return;
       }
 
@@ -300,12 +356,28 @@ export class FirestoreRoomSession {
         transport: 'firestore',
         diagnostic: 'serverless_firestore',
         error: null,
+        passcodeProtected: this.isPasscodeProtected,
+        passcodeRequired: false,
         roomCode: this.roomCode,
         selfId: this.uid,
       });
     } catch (err) {
       this.logFirestoreFailure(err, OperationType.WRITE, `${roomPath} / ${peerPath}`);
       if (!this.closed) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code).toLowerCase()
+            : '';
+        if (this.isPasscodeProtected && (code.includes('permission-denied') || String(err).toLowerCase().includes('permission'))) {
+          this.callbacks.onPatch({
+            status: 'error',
+            passcodeProtected: true,
+            passcodeRequired: true,
+            roomCode: this.roomCode,
+            error: 'Incorrect room passcode. Casual lock rejected access—check the passcode and try again.',
+          });
+          return;
+        }
         this.callbacks.onPatch({
           status: 'error',
           error: formatFriendlyFirestoreError(err, 'Unable to join shared room'),
@@ -361,18 +433,13 @@ export class FirestoreRoomSession {
 
         this.callbacks.onPatch({
           leaderId: this.rawLeaderId,
+          passcodeProtected: Boolean(d.passcodeProtected),
           planetarium,
           laser,
         });
       },
       (err) => {
-        this.logFirestoreFailure(err, OperationType.GET, roomPath);
-        if (!this.closed) {
-          this.callbacks.onPatch({
-            status: 'error',
-            error: formatFriendlyFirestoreError(err, 'Room sync interrupted'),
-          });
-        }
+        this.reportSyncError(err, OperationType.GET, roomPath, 'Room sync interrupted');
       }
     );
 
@@ -396,7 +463,7 @@ export class FirestoreRoomSession {
         this.scheduleStaleLeaderCheck();
       },
       (err) => {
-        this.logFirestoreFailure(err, OperationType.LIST, peersPath);
+        this.reportSyncError(err, OperationType.LIST, peersPath, 'Unable to read room explorers');
       }
     );
 
@@ -431,7 +498,7 @@ export class FirestoreRoomSession {
         this.callbacks.onPatch({ waypoints });
       },
       (err) => {
-        this.logFirestoreFailure(err, OperationType.LIST, wpsPath);
+        this.reportSyncError(err, OperationType.LIST, wpsPath, 'Unable to sync waypoints');
       }
     );
 
@@ -457,7 +524,7 @@ export class FirestoreRoomSession {
         this.callbacks.onPatch({ messages });
       },
       (err) => {
-        this.logFirestoreFailure(err, OperationType.LIST, msgsPath);
+        this.reportSyncError(err, OperationType.LIST, msgsPath, 'Unable to sync room chat');
       }
     );
 
@@ -471,13 +538,16 @@ export class FirestoreRoomSession {
       if (this.closed || !this.connected || !this.rawLeaderId) return;
       const leaderAlive = this.rawPeers.some((p) => p.id === this.rawLeaderId);
       if (!leaderAlive && this.rawPeers[0]?.id === this.uid) {
+        const roomPath = `rooms/${this.roomCode}`;
         const roomRef = doc(db, 'rooms', this.roomCode);
         void updateDoc(roomRef, {
           hostUid: this.uid,
           leaderPeerId: 'none',
           presenterLocked: false,
           updatedAt: Date.now(),
-        }).catch(() => {});
+        }).catch((err) => {
+          this.reportSyncError(err, OperationType.UPDATE, roomPath, 'Unable to reset tour leader');
+        });
       }
     }, 3500);
   }
@@ -490,19 +560,117 @@ export class FirestoreRoomSession {
       // Only write heartbeat if no pose write happened recently
       if (now - this.lastPoseSentAt < FIRESTORE_HEARTBEAT_MS - 1500) return;
       this.lastPoseSentAt = now;
+      const peerPath = `rooms/${this.roomCode}/peers/${this.uid}`;
       const peerRef = doc(db, 'rooms', this.roomCode, 'peers', this.uid);
-      void updateDoc(peerRef, { lastSeenAt: now }).catch(() => {});
+      void updateDoc(peerRef, { lastSeenAt: now })
+        .then(() => {
+          this.clearSurfaceError();
+        })
+        .catch((err) => {
+          this.reportSyncError(err, OperationType.UPDATE, peerPath, 'Heartbeat sync failed');
+        });
     }, FIRESTORE_HEARTBEAT_MS);
+  }
+
+  private buildPeerDoc(pose: RoomPosePayload, now: number): Record<string, unknown> {
+    const peerDoc: Record<string, unknown> = {
+      uid: this.uid,
+      callsign: sanitizeText(this.callbacks.getCallsign() || this.callsign, 24) || 'Explorer',
+      color: this.color,
+      tier: sanitizeText(pose.tier, 32) || 'solar',
+      targetLabel: sanitizeText(pose.targetLabel, 64) || 'Solar System',
+      shipActive: Boolean(pose.shipActive),
+      shipHull: sanitizeHull(pose.shipHull),
+      shipBoosting: Boolean(pose.shipBoosting),
+      joinedAt: this.joinedAt,
+      lastSeenAt: now,
+    };
+    const exo = sanitizeText(pose.exoplanetName, 64);
+    if (exo) {
+      peerDoc.exoplanetName = exo;
+      peerDoc.exoplanetMode = pose.exoplanetMode === 'surface' ? 'surface' : 'orbit';
+    }
+    const camPos = sanitizeVec3(pose.cameraPos);
+    if (camPos) {
+      peerDoc.camX = camPos[0];
+      peerDoc.camY = camPos[1];
+      peerDoc.camZ = camPos[2];
+    }
+    const camTarget = sanitizeVec3(pose.cameraTarget);
+    if (camTarget) {
+      peerDoc.targetX = camTarget[0];
+      peerDoc.targetY = camTarget[1];
+      peerDoc.targetZ = camTarget[2];
+    }
+    if (this.joinHash) {
+      peerDoc.joinHash = this.joinHash;
+    }
+    return peerDoc;
+  }
+
+  private async ensurePresenceOnReturn(): Promise<void> {
+    if (this.closed || !this.connected || !this.hasJoinedMemberDoc) return;
+    if (auth.currentUser?.uid !== this.uid) return;
+    const peerPath = `rooms/${this.roomCode}/peers/${this.uid}`;
+    const peerRef = doc(db, 'rooms', this.roomCode, 'peers', this.uid);
+    const now = Date.now();
+    try {
+      await ensurePeerDocOnVisibilityReturn({
+        visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'visible',
+        peerExists: async () => {
+          try {
+            const snap = await getDoc(peerRef);
+            return snap.exists();
+          } catch {
+            return false;
+          }
+        },
+        recreatePeerDoc: async () => {
+          const fallbackPose: RoomPosePayload = this.lastCommittedPose ?? {
+            tier: 'solar',
+            targetLabel: 'Solar System',
+            exoplanetName: null,
+            exoplanetMode: null,
+            cameraPos: null,
+            cameraTarget: null,
+            shipActive: false,
+            shipHull: 'interceptor',
+            shipBoosting: false,
+          };
+          this.joinedAt = now;
+          this.lastPoseSentAt = now;
+          await setDoc(peerRef, this.buildPeerDoc(fallbackPose, now));
+        },
+        touchHeartbeat: async () => {
+          this.lastPoseSentAt = now;
+          await updateDoc(peerRef, { lastSeenAt: now });
+        },
+      });
+      this.clearSurfaceError();
+    } catch (err) {
+      this.reportSyncError(err, OperationType.WRITE, peerPath, 'Presence restore failed');
+    }
   }
 
   private attachUnloadCleanup(): void {
     if (typeof window === 'undefined') return;
     this.pageHideHandler = () => {
       if (!this.hasJoinedMemberDoc) return;
+      const peerPath = `rooms/${this.roomCode}/peers/${this.uid}`;
       const peerRef = doc(db, 'rooms', this.roomCode, 'peers', this.uid);
-      void deleteDoc(peerRef).catch(() => {});
+      void deleteDoc(peerRef).catch((err) => {
+        this.logFirestoreFailure(err, OperationType.DELETE, peerPath);
+      });
     };
     window.addEventListener('pagehide', this.pageHideHandler);
+    if (typeof document !== 'undefined') {
+      this.visibilityChangeHandler = () => {
+        if (document.visibilityState === 'visible') {
+          void this.ensurePresenceOnReturn();
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityChangeHandler);
+    }
   }
 
   sendPose(pose: RoomPosePayload, force = false): void {
@@ -570,9 +738,13 @@ export class FirestoreRoomSession {
       patch.targetZ = camTarget[2];
     }
 
-    void updateDoc(peerRef, patch).catch((err) => {
-      this.logFirestoreFailure(err, OperationType.UPDATE, peerPath);
-    });
+    void updateDoc(peerRef, patch)
+      .then(() => {
+        this.clearSurfaceError();
+      })
+      .catch((err) => {
+        this.reportSyncError(err, OperationType.UPDATE, peerPath, 'Position sync failed');
+      });
   }
 
   rename(callsign: string): void {
@@ -581,9 +753,13 @@ export class FirestoreRoomSession {
     this.callsign = clean;
     const peerPath = `rooms/${this.roomCode}/peers/${this.uid}`;
     const peerRef = doc(db, 'rooms', this.roomCode, 'peers', this.uid);
-    void updateDoc(peerRef, { callsign: clean, lastSeenAt: Date.now() }).catch((err) => {
-      this.logFirestoreFailure(err, OperationType.UPDATE, peerPath);
-    });
+    void updateDoc(peerRef, { callsign: clean, lastSeenAt: Date.now() })
+      .then(() => {
+        this.clearSurfaceError();
+      })
+      .catch((err) => {
+        this.reportSyncError(err, OperationType.UPDATE, peerPath, 'Unable to update callsign');
+      });
   }
 
   claimTour(active: boolean): void {
@@ -599,9 +775,13 @@ export class FirestoreRoomSession {
     if (!active) {
       patch.presenterLocked = false;
     }
-    void updateDoc(roomRef, patch).catch((err) => {
-      this.logFirestoreFailure(err, OperationType.UPDATE, roomPath);
-    });
+    void updateDoc(roomRef, patch)
+      .then(() => {
+        this.clearSurfaceError();
+      })
+      .catch((err) => {
+        this.reportSyncError(err, OperationType.UPDATE, roomPath, 'Unable to update tour leader');
+      });
   }
 
   addWaypoint(input: {
@@ -635,9 +815,13 @@ export class FirestoreRoomSession {
       payload.exoplanetMode = input.exoplanetMode === 'surface' ? 'surface' : 'orbit';
     }
 
-    void setDoc(wpRef, payload).catch((err) => {
-      this.logFirestoreFailure(err, OperationType.CREATE, wpPath);
-    });
+    void setDoc(wpRef, payload)
+      .then(() => {
+        this.clearSurfaceError();
+      })
+      .catch((err) => {
+        this.reportSyncError(err, OperationType.CREATE, wpPath, 'Unable to pin waypoint');
+      });
   }
 
   removeWaypoint(id: string): void {
@@ -645,9 +829,13 @@ export class FirestoreRoomSession {
     if (!cleanId || this.closed || !this.connected) return;
     const wpPath = `rooms/${this.roomCode}/waypoints/${cleanId}`;
     const wpRef = doc(db, 'rooms', this.roomCode, 'waypoints', cleanId);
-    void deleteDoc(wpRef).catch((err) => {
-      this.logFirestoreFailure(err, OperationType.DELETE, wpPath);
-    });
+    void deleteDoc(wpRef)
+      .then(() => {
+        this.clearSurfaceError();
+      })
+      .catch((err) => {
+        this.reportSyncError(err, OperationType.DELETE, wpPath, 'Unable to remove waypoint');
+      });
   }
 
   sendChat(text: string): void {
@@ -663,9 +851,13 @@ export class FirestoreRoomSession {
       color: this.color,
       text: clean,
       createdAt: Date.now(),
-    }).catch((err) => {
-      this.logFirestoreFailure(err, OperationType.CREATE, msgPath);
-    });
+    })
+      .then(() => {
+        this.clearSurfaceError();
+      })
+      .catch((err) => {
+        this.reportSyncError(err, OperationType.CREATE, msgPath, 'Unable to send chat message');
+      });
   }
 
   sendPlanetariumState(patch: Partial<Omit<PlanetariumSyncState, 'updatedAt' | 'updatedBy'>>): void {
@@ -700,9 +892,13 @@ export class FirestoreRoomSession {
       updatePayload.selectedId = sid ? sid : deleteField();
     }
 
-    void updateDoc(roomRef, updatePayload).catch((err) => {
-      this.logFirestoreFailure(err, OperationType.UPDATE, roomPath);
-    });
+    void updateDoc(roomRef, updatePayload)
+      .then(() => {
+        this.clearSurfaceError();
+      })
+      .catch((err) => {
+        this.reportSyncError(err, OperationType.UPDATE, roomPath, 'Unable to sync planetarium clock');
+      });
   }
 
   sendLaserPointer(input: {
@@ -724,7 +920,7 @@ export class FirestoreRoomSession {
         laserLabel: '',
         updatedAt: now,
       }).catch((err) => {
-        this.logFirestoreFailure(err, OperationType.UPDATE, roomPath);
+        this.reportSyncError(err, OperationType.UPDATE, roomPath, 'Unable to clear laser pointer');
       });
       return;
     }
@@ -748,9 +944,13 @@ export class FirestoreRoomSession {
       patch.laserTargetZ = tgt[2];
     }
 
-    void updateDoc(roomRef, patch).catch((err) => {
-      this.logFirestoreFailure(err, OperationType.UPDATE, roomPath);
-    });
+    void updateDoc(roomRef, patch)
+      .then(() => {
+        this.clearSurfaceError();
+      })
+      .catch((err) => {
+        this.reportSyncError(err, OperationType.UPDATE, roomPath, 'Unable to sync laser pointer');
+      });
   }
 
   close(): void {
@@ -774,6 +974,10 @@ export class FirestoreRoomSession {
       window.removeEventListener('pagehide', this.pageHideHandler);
       this.pageHideHandler = null;
     }
+    if (this.visibilityChangeHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityChangeHandler);
+      this.visibilityChangeHandler = null;
+    }
     for (const unsub of this.unsubs) {
       try {
         unsub();
@@ -785,6 +989,7 @@ export class FirestoreRoomSession {
 
     if (this.hasJoinedMemberDoc && auth.currentUser?.uid === this.uid) {
       const remaining = this.rawPeers.filter((p) => p.id !== this.uid);
+      const roomPath = `rooms/${this.roomCode}`;
       if (this.rawLeaderId === this.uid || this.hostUid === this.uid) {
         const nextHost = remaining[0]?.id ?? this.uid;
         const roomRef = doc(db, 'rooms', this.roomCode);
@@ -793,10 +998,15 @@ export class FirestoreRoomSession {
           leaderPeerId: 'none',
           presenterLocked: false,
           updatedAt: Date.now(),
-        }).catch(() => {});
+        }).catch((err) => {
+          this.logFirestoreFailure(err, OperationType.UPDATE, roomPath);
+        });
       }
+      const peerPath = `rooms/${this.roomCode}/peers/${this.uid}`;
       const peerRef = doc(db, 'rooms', this.roomCode, 'peers', this.uid);
-      void deleteDoc(peerRef).catch(() => {});
+      void deleteDoc(peerRef).catch((err) => {
+        this.logFirestoreFailure(err, OperationType.DELETE, peerPath);
+      });
       this.hasJoinedMemberDoc = false;
     }
   }

@@ -1,14 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Compass,
   Copy,
   Crown,
+  Lock,
   LogIn,
   LogOut,
   MapPin,
   MessageSquare,
   Navigation,
+  RefreshCw,
   Send,
   Trash2,
   Users,
@@ -32,7 +35,7 @@ interface TogetherDrawerProps {
   followLeader: boolean;
   currentLocationLabel: string;
   onClose: () => void;
-  onJoinRoom: (code: string, callsign: string) => void;
+  onJoinRoom: (code: string, callsign: string, passcode?: string) => void;
   onLeaveRoom: () => void;
   onRename: (callsign: string) => void;
   onToggleLeadTour: (active: boolean) => void;
@@ -76,6 +79,8 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
     }
   });
   const [codeInput, setCodeInput] = useState('');
+  const [createPasscode, setCreatePasscode] = useState('');
+  const [joinPasscode, setJoinPasscode] = useState('');
   const [tab, setTab] = useState<DrawerTab>('explorers');
   const [copied, setCopied] = useState(false);
   const [wpTitle, setWpTitle] = useState('');
@@ -113,24 +118,56 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
 
   const handleCreate = () => {
     const code = generateRoomCode();
+    const cleanPass = createPasscode.trim();
     if (room.diagnostic === 'auth_required') {
       setAuthBusy(true);
-      void explorationRoomClient.signInAndJoin(code, callsignInput).finally(() => setAuthBusy(false));
+      const mode = room.guestAuthDisabled ? 'google' : 'guest';
+      void explorationRoomClient
+        .signInAndJoin(code, callsignInput, mode, cleanPass)
+        .finally(() => setAuthBusy(false));
       return;
     }
-    onJoinRoom(code, callsignInput);
+    onJoinRoom(code, callsignInput, cleanPass);
   };
 
   const handleJoin = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = extractRoomCode(codeInput);
     if (cleaned.length < 4) return;
+    const cleanPass = joinPasscode.trim();
     if (room.diagnostic === 'auth_required') {
       setAuthBusy(true);
-      void explorationRoomClient.signInAndJoin(cleaned, callsignInput).finally(() => setAuthBusy(false));
+      const mode = room.guestAuthDisabled ? 'google' : 'guest';
+      void explorationRoomClient
+        .signInAndJoin(cleaned, callsignInput, mode, cleanPass)
+        .finally(() => setAuthBusy(false));
       return;
     }
-    onJoinRoom(cleaned, callsignInput);
+    onJoinRoom(cleaned, callsignInput, cleanPass);
+  };
+
+  const handleUnlockJoin = (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetCode = room.roomCode || extractRoomCode(codeInput);
+    if (!targetCode || !joinPasscode.trim()) return;
+    if (room.diagnostic === 'auth_required') {
+      setAuthBusy(true);
+      const mode = room.guestAuthDisabled ? 'google' : 'guest';
+      void explorationRoomClient
+        .signInAndJoin(targetCode, callsignInput, mode, joinPasscode.trim())
+        .finally(() => setAuthBusy(false));
+      return;
+    }
+    onJoinRoom(targetCode, callsignInput, joinPasscode.trim());
+  };
+
+  const handleGuestSignIn = async () => {
+    setAuthBusy(true);
+    try {
+      await explorationRoomClient.signInAsGuestForServerlessRooms();
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   const handleGoogleSignIn = async () => {
@@ -201,6 +238,28 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
         </button>
       </div>
 
+      {room.error && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 px-3 py-2.5 rounded-lg bg-rose-500/12 border border-rose-400/35 text-xs text-rose-100 space-y-2 shrink-0"
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
+            <p className="leading-relaxed">{room.error}</p>
+          </div>
+          {room.diagnostic !== 'serverless_no_ws' && room.diagnostic !== 'auth_required' && (
+            <button
+              type="button"
+              onClick={() => explorationRoomClient.retry()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-500/25 hover:bg-rose-500/35 border border-rose-300/40 text-[11px] font-medium text-rose-50 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="w-3 h-3" aria-hidden="true" />
+              <span>Retry</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {!isInRoom ? (
         <div className="p-4 space-y-5 overflow-y-auto helios-scroll">
           <div>
@@ -217,10 +276,26 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
             />
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Room Passcode <span className="text-slate-500">(Optional)</span>
+              </label>
+              <input
+                type="password"
+                maxLength={32}
+                value={createPasscode}
+                onChange={(e) => setCreatePasscode(e.target.value)}
+                placeholder="Leave blank for open room"
+                className="w-full px-3 py-2 rounded-lg bg-white/[0.05] border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/70"
+              />
+              <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                Casual privacy only—keeps casual visitors out, not strong security.
+              </p>
+            </div>
             <button
               type="button"
-              disabled={room.status === 'connecting'}
+              disabled={room.status === 'connecting' || authBusy}
               onClick={handleCreate}
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
             >
@@ -231,7 +306,7 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
               {room.diagnostic === 'serverless_firestore'
                 ? 'Generates a 6-character invite link synced live across serverless hosts via Firebase Firestore.'
                 : room.diagnostic === 'auth_required'
-                  ? 'Sign in with Google once on this serverless host to create or join live synced multiplayer rooms.'
+                  ? 'Enter instantly as a Guest or sign in with Google to create or join synced serverless rooms.'
                   : 'Generates a 6-character invite link. Anyone with the link joins directly.'}
             </p>
           </div>
@@ -260,31 +335,87 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
             </button>
           </form>
 
+          {room.passcodeRequired && (
+            <form
+              onSubmit={handleUnlockJoin}
+              className="px-3.5 py-3 rounded-xl bg-amber-500/10 border border-amber-400/35 text-[11px] text-amber-100 space-y-2"
+            >
+              <div className="flex items-center gap-1.5 font-semibold text-amber-200">
+                <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Passcode Required for {room.roomCode || 'Room'}</span>
+              </div>
+              <p className="text-amber-100/80 leading-relaxed">
+                This room uses a casual privacy passcode (not strong security). Enter the passcode to unlock access.
+              </p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  maxLength={32}
+                  value={joinPasscode}
+                  onChange={(e) => setJoinPasscode(e.target.value)}
+                  placeholder="Enter room passcode"
+                  autoFocus
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-black/30 border border-amber-300/30 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-amber-300/70"
+                />
+                <button
+                  type="submit"
+                  disabled={!joinPasscode.trim() || room.status === 'connecting' || authBusy}
+                  className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                >
+                  Unlock
+                </button>
+              </div>
+            </form>
+          )}
+
           {room.diagnostic === 'auth_required' && (
             <div className="px-3.5 py-3 rounded-xl bg-sky-500/10 border border-sky-400/30 text-[11px] text-sky-100 space-y-2.5">
               <div className="font-semibold text-sky-200">
                 {room.roomCode
-                  ? `Sign in to Join Room ${room.roomCode}`
+                  ? `Choose Sign-In to Join Room ${room.roomCode}`
                   : 'Serverless Multiplayer Ready'}
               </div>
               <p className="text-sky-100/80 leading-relaxed">
-                This deployment runs multiplayer sync over Firebase Firestore instead of a persistent WebSocket server. Sign in with Google to fly, pin waypoints, and chat together.
+                This deployment syncs rooms via Firebase Firestore. Join instantly as an anonymous guest, or sign in with Google.
               </p>
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={() => void handleGoogleSignIn()}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>
-                  {authBusy
-                    ? 'Signing in…'
-                    : room.roomCode
-                      ? `Sign in with Google & Join ${room.roomCode}`
-                      : 'Sign in with Google'}
-                </span>
-              </button>
+              <div className="space-y-2">
+                {!room.guestAuthDisabled && (
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => void handleGuestSignIn()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {authBusy
+                        ? 'Starting guest session…'
+                        : room.roomCode
+                          ? `Join ${room.roomCode} as Guest`
+                          : 'Join as Guest'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => void handleGoogleSignIn()}
+                  className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                    room.guestAuthDisabled
+                      ? 'bg-sky-400 hover:bg-sky-300 text-slate-950'
+                      : 'bg-white/10 hover:bg-white/15 border border-white/15 text-white'
+                  }`}
+                >
+                  <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {authBusy
+                      ? 'Signing in…'
+                      : room.roomCode
+                        ? `Sign in with Google & Join ${room.roomCode}`
+                        : 'Sign in with Google'}
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -292,36 +423,25 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
             <div className="px-3 py-2.5 rounded-lg bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-200 space-y-1">
               <div className="font-semibold">Dedicated WebSocket Hub Unavailable</div>
               <p className="text-amber-200/85 leading-relaxed">
-                Configure <span className="font-mono">VITE_WS_ORIGIN</span> for raw WebSockets or sign in with Google for Firebase Firestore room sync.
+                Configure <span className="font-mono">VITE_WS_ORIGIN</span> for raw WebSockets or sign in as Guest or with Google for Firebase Firestore room sync.
               </p>
             </div>
           )}
 
-          {room.error && (
-            <div className="px-3 py-2.5 rounded-lg bg-rose-500/12 border border-rose-400/30 text-xs text-rose-200 space-y-2">
-              <p className="leading-relaxed">{room.error}</p>
-              {room.diagnostic !== 'serverless_no_ws' && room.diagnostic !== 'auth_required' && (
-                <button
-                  type="button"
-                  onClick={() => explorationRoomClient.retry()}
-                  className="px-2.5 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-300/35 text-[11px] font-medium text-rose-100 cursor-pointer"
-                >
-                  Retry Connection
-                </button>
-              )}
-            </div>
-          )}
         </div>
       ) : (
         <>
           {/* Room Code & Tour Sync Strip */}
           <div className="px-4 py-3 space-y-2.5 border-b border-white/10 bg-white/[0.02]">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs text-slate-400">
-                Room{' '}
-                <span className="font-mono font-semibold text-white tracking-wider ml-1">
+              <div className="text-xs text-slate-400 flex items-center gap-1.5">
+                <span>Room</span>
+                <span className="font-mono font-semibold text-white tracking-wider">
                   {room.roomCode}
                 </span>
+                {room.passcodeProtected && (
+                  <Lock className="w-3 h-3 text-amber-300" aria-label="Casual passcode lock enabled" />
+                )}
               </div>
               <div className="flex items-center gap-1.5">
                 <button

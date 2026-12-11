@@ -27,6 +27,13 @@ import { createSolarScene } from './sceneSetup';
 import { startSimulationLoop } from './simulationTick';
 import { createRemotePeerShipMesh, SHIP_HULL_CATALOG } from './playerSpaceship';
 import { createMissionArcOverlay, MissionArcOverlayHandles } from './missionArcOverlay';
+import {
+  computeForwardQuaternion,
+  createPeerPoseBuffer,
+  type PeerPoseBuffer,
+  pushPoseSnapshot,
+  sampleInterpolatedPose,
+} from '../realtime/poseInterpolation';
 
 const PEER_HULL_LABELS = new Map(SHIP_HULL_CATALOG.map((h) => [h.id, h.label]));
 import { EXTRAGALACTIC_BY_ID, EXTRAGALACTIC_CATALOG } from '../astronomy/extragalacticCatalog';
@@ -835,10 +842,15 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
     handles.scene.add(peerShipGroup);
     const peerShipMap = new Map<
       string,
-      { mesh: THREE.Group; hull: string; color: string; initialized: boolean }
+      {
+        mesh: THREE.Group;
+        hull: string;
+        color: string;
+        poseBuffer: PeerPoseBuffer;
+        lastSignature: string;
+      }
     >();
     const fwdBroadcast = new THREE.Vector3();
-    const peerLookScratch = new THREE.Vector3();
 
     const disposePeerMesh = (group: THREE.Group) => {
       peerShipGroup.remove(group);
@@ -905,29 +917,45 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
           if (shipEntry) disposePeerMesh(shipEntry.mesh);
           const mesh = createRemotePeerShipMesh(peer.color, hullKey);
           peerShipGroup.add(mesh);
-          shipEntry = { mesh, hull: hullKey, color: peer.color, initialized: false };
+          shipEntry = {
+            mesh,
+            hull: hullKey,
+            color: peer.color,
+            poseBuffer: shipEntry?.poseBuffer ?? createPeerPoseBuffer(),
+            lastSignature: shipEntry?.lastSignature ?? '',
+          };
           peerShipMap.set(peer.id, shipEntry);
+        }
+
+        if (peer.cameraPos) {
+          const sig = `${peer.tier}|${peer.exoplanetName ?? ''}|${peer.exoplanetMode ?? ''}|${peer.cameraPos[0]},${peer.cameraPos[1]},${peer.cameraPos[2]}|${peer.cameraTarget ? `${peer.cameraTarget[0]},${peer.cameraTarget[1]},${peer.cameraTarget[2]}` : ''}`;
+          if (sig !== shipEntry.lastSignature) {
+            shipEntry.lastSignature = sig;
+            pushPoseSnapshot(shipEntry.poseBuffer, {
+              timestampMs: now,
+              tier: peer.tier,
+              exoplanetName: peer.exoplanetName,
+              exoplanetMode: peer.exoplanetMode ?? null,
+              position: peer.cameraPos,
+              quaternion: computeForwardQuaternion(peer.cameraPos, peer.cameraTarget),
+            });
+          }
         }
 
         const inSameTier = !peer.exoplanetName && peer.tier === activeTier && Boolean(peer.cameraPos);
         if (inSameTier && peer.cameraPos) {
+          const sampled = sampleInterpolatedPose(shipEntry.poseBuffer, now);
           shipEntry.mesh.visible = true;
-          const [px, py, pz] = peer.cameraPos;
-          if (!shipEntry.initialized) {
-            shipEntry.mesh.position.set(px, py, pz);
-            shipEntry.initialized = true;
+          if (sampled) {
+            shipEntry.mesh.position.set(sampled.position[0], sampled.position[1], sampled.position[2]);
+            shipEntry.mesh.quaternion.set(
+              sampled.quaternion[0],
+              sampled.quaternion[1],
+              sampled.quaternion[2],
+              sampled.quaternion[3]
+            );
           } else {
-            shipEntry.mesh.position.x = THREE.MathUtils.damp(shipEntry.mesh.position.x, px, 9.0, dt);
-            shipEntry.mesh.position.y = THREE.MathUtils.damp(shipEntry.mesh.position.y, py, 9.0, dt);
-            shipEntry.mesh.position.z = THREE.MathUtils.damp(shipEntry.mesh.position.z, pz, 9.0, dt);
-          }
-          if (peer.cameraTarget) {
-            peerLookScratch.set(peer.cameraTarget[0], peer.cameraTarget[1], peer.cameraTarget[2]);
-            if (peerLookScratch.distanceToSquared(shipEntry.mesh.position) > 1e-4) {
-              // Remote ship geometry faces -Z; flip target through position for Object3D.lookAt (+Z)
-              peerLookScratch.sub(shipEntry.mesh.position).multiplyScalar(-1).add(shipEntry.mesh.position);
-              shipEntry.mesh.lookAt(peerLookScratch);
-            }
+            shipEntry.mesh.position.set(peer.cameraPos[0], peer.cameraPos[1], peer.cameraPos[2]);
           }
           const camDist = Math.max(1.5, handles.camera.position.distanceTo(shipEntry.mesh.position));
           const dynamicScale = THREE.MathUtils.clamp(camDist * 0.042, 0.35, 18.0);
@@ -951,7 +979,13 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
 
         const el = peerMarkerRefs.current[peer.id];
         if (!el) continue;
-        const anchor = peer.cameraPos ?? peer.cameraTarget;
+        const anchor = shipEntry.mesh.visible
+          ? ([shipEntry.mesh.position.x, shipEntry.mesh.position.y, shipEntry.mesh.position.z] as [
+              number,
+              number,
+              number,
+            ])
+          : (peer.cameraPos ?? peer.cameraTarget);
         if (!anchor || peer.exoplanetName || peer.tier !== activeTier) {
           el.style.opacity = '0';
           continue;

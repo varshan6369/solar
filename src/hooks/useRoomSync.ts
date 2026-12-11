@@ -205,9 +205,9 @@ export function useRoomSync({
     ]
   );
 
-  const handleJoinRoom = useCallback((code: string, callsign: string) => {
+  const handleJoinRoom = useCallback((code: string, callsign: string, passcode?: string) => {
     const clean = extractRoomCode(code);
-    explorationRoomClient.join(clean, callsign);
+    explorationRoomClient.join(clean, callsign, passcode);
     try {
       const url = new URL(window.location.href);
       if (clean.length >= 4) {

@@ -192,6 +192,7 @@ export interface SolarSystemCanvasProps {
     color: string;
     tier: string;
     exoplanetName: string | null;
+    exoplanetMode?: 'orbit' | 'surface' | null;
     cameraPos: [number, number, number] | null;
     cameraTarget: [number, number, number] | null;
     shipActive?: boolean;
