@@ -44,9 +44,8 @@ import {
 import { CosmicScaleSeekRequest } from './three/SolarSystemCanvas';
 import type { EclipsePreset } from './astronomy/eclipseMath';
 import { SOLAR_SURFACE_PRESETS } from './astronomy/solarSurfacePresets';
-import {
+import type {
   CustomTour,
-  loadPublicTour,
   SavedBookmark,
 } from './services/observatoryLibrary';
 
@@ -508,11 +507,13 @@ export default function App() {
     try {
       const shareId = new URLSearchParams(window.location.search).get('tour')?.trim();
       if (!shareId) return;
-      void loadPublicTour(shareId).then((tour) => {
-        if (tour && tour.stops.length > 0) {
-          handlePlayCustomTour(tour);
-        }
-      });
+      void import('./services/observatoryLibrary')
+        .then(({ loadPublicTour }) => loadPublicTour(shareId))
+        .then((tour) => {
+          if (tour && tour.stops.length > 0) {
+            handlePlayCustomTour(tour);
+          }
+        });
     } catch {
       // Ignore invalid tour query params
     }
@@ -561,6 +562,18 @@ export default function App() {
     onChangeViewMode: handleChangeViewMode,
     openExoplanetByName,
   });
+
+  const promptedRoomAuthRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      roomSnap.diagnostic === 'auth_required' &&
+      roomSnap.roomCode &&
+      promptedRoomAuthRef.current !== roomSnap.roomCode
+    ) {
+      promptedRoomAuthRef.current = roomSnap.roomCode;
+      setActiveDrawer('together');
+    }
+  }, [roomSnap.diagnostic, roomSnap.roomCode]);
 
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
 

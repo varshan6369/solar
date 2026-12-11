@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   explorationRoomClient,
+  extractRoomCode,
   generateRoomCode,
   RoomPeer,
   RoomSnapshot,
@@ -112,13 +113,24 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
 
   const handleCreate = () => {
     const code = generateRoomCode();
+    if (room.diagnostic === 'auth_required') {
+      setAuthBusy(true);
+      void explorationRoomClient.signInAndJoin(code, callsignInput).finally(() => setAuthBusy(false));
+      return;
+    }
     onJoinRoom(code, callsignInput);
   };
 
   const handleJoin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!codeInput.trim()) return;
-    onJoinRoom(codeInput, callsignInput);
+    const cleaned = extractRoomCode(codeInput);
+    if (cleaned.length < 4) return;
+    if (room.diagnostic === 'auth_required') {
+      setAuthBusy(true);
+      void explorationRoomClient.signInAndJoin(cleaned, callsignInput).finally(() => setAuthBusy(false));
+      return;
+    }
+    onJoinRoom(cleaned, callsignInput);
   };
 
   const handleGoogleSignIn = async () => {
@@ -233,15 +245,15 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
           <form onSubmit={handleJoin} className="flex items-center gap-2">
             <input
               type="text"
-              maxLength={10}
+              maxLength={256}
               value={codeInput}
-              onChange={(e) => setCodeInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-              placeholder="ROOM CODE"
-              className="flex-1 px-3 py-2 rounded-lg bg-white/[0.05] border border-white/10 font-mono text-xs tracking-widest text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/70"
+              onChange={(e) => setCodeInput(extractRoomCode(e.target.value))}
+              placeholder="CODE or INVITE LINK"
+              className="flex-1 px-3 py-2 rounded-lg bg-white/[0.05] border border-white/10 font-mono text-xs tracking-wider text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/70"
             />
             <button
               type="submit"
-              disabled={codeInput.trim().length < 4 || room.status === 'connecting'}
+              disabled={extractRoomCode(codeInput).length < 4 || room.status === 'connecting' || authBusy}
               className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/12 text-xs font-medium text-white transition-colors cursor-pointer disabled:opacity-40"
             >
               Join

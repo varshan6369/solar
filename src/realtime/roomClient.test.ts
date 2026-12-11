@@ -4,7 +4,9 @@ import {
   DEFAULT_PLANETARIUM_STATE,
   ExplorationRoomClient,
   extrapolateSyncedJd,
+  extractRoomCode,
   generateRoomCode,
+  isServerlessHost,
   resolveRoomWsOrigin,
 } from './roomClient.ts';
 
@@ -17,6 +19,20 @@ describe('ExplorationRoomClient & Utilities', () => {
     assert.equal(resolveRoomWsOrigin(''), 'ws://localhost:3000');
     assert.equal(resolveRoomWsOrigin('not-a-url@invalid'), 'ws://localhost:3000');
     assert.equal(resolveRoomWsOrigin('bad host with spaces'), 'ws://localhost:3000');
+  });
+
+  it('extracts room codes from plain input and pasted invite URLs', () => {
+    assert.equal(extractRoomCode('xk92mp'), 'XK92MP');
+    assert.equal(extractRoomCode('https://lucifer-solar.vercel.app/?room=xk92mp'), 'XK92MP');
+    assert.equal(extractRoomCode('https://lucifer-solar.vercel.app/?foo=1&room=AB12CD#x'), 'AB12CD');
+    assert.equal(extractRoomCode('https://lucifer-solar.vercel.app/'), '');
+  });
+
+  it('detects serverless deployment hostnames accurately', () => {
+    assert.equal(isServerlessHost('lucifer-solar.vercel.app'), true);
+    assert.equal(isServerlessHost('helios.netlify.app'), true);
+    assert.equal(isServerlessHost('localhost'), false);
+    assert.equal(isServerlessHost('example.run.app'), false);
   });
 
   it('generates valid 6-character alphanumeric room codes', () => {

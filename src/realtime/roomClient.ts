@@ -180,6 +180,35 @@ export function resolveRoomWsOrigin(configuredOrigin?: string): string {
   return 'ws://localhost:3000';
 }
 
+export function isServerlessHost(hostname?: string): boolean {
+  const host = (
+    hostname ?? (typeof window !== 'undefined' ? window.location?.hostname || '' : '')
+  ).toLowerCase();
+  if (!host) return false;
+  return (
+    host.endsWith('.vercel.app') ||
+    host.endsWith('.netlify.app') ||
+    host.endsWith('.pages.dev')
+  );
+}
+
+/**
+ * Extracts a clean 4-10 char room code from either a direct code (e.g. "xk92mp")
+ * or a pasted invite URL (e.g. "https://app.vercel.app/?room=XK92MP").
+ */
+export function extractRoomCode(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed) || /[?&]room=/i.test(trimmed) || /^room=/i.test(trimmed)) {
+    const match = trimmed.match(/(?:^|[?&])room=([a-zA-Z0-9]+)/i);
+    if (match?.[1]) {
+      return match[1].toUpperCase().slice(0, 10);
+    }
+    return '';
+  }
+  return trimmed.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+}
+
 export interface RoomSnapshot {
   status: RoomConnectionStatus;
   transport: RoomTransportKind;
@@ -374,6 +403,41 @@ export class ExplorationRoomClient {
   }
 
   /**
+   * Runs Google sign-in directly inside a user-click/submit gesture and
+   * immediately connects to the requested serverless room.
+   */
+  async signInAndJoin(rawCode: string, callsign: string): Promise<boolean> {
+    const cleaned = extractRoomCode(rawCode);
+    if (cleaned.length < 4 || cleaned.length > 10) {
+      this.emit({ status: 'error', error: 'Room code must be 4–10 letters or numbers.' });
+      return false;
+    }
+    this.pendingJoinAfterAuth = { code: cleaned, callsign: callsign.trim().slice(0, 24) };
+    this.emit({ roomCode: cleaned, error: null });
+    const ok = await this.signInForServerlessRooms();
+    if (ok && this.pendingJoinAfterAuth) {
+      const pending = this.pendingJoinAfterAuth;
+      this.pendingJoinAfterAuth = null;
+      this.join(pending.code, pending.callsign);
+    }
+    return ok;
+  }
+
+  private async probeServerlessAuthState(): Promise<RoomDiagnosticState> {
+    try {
+      const fb = await this.getFirebaseModule();
+      await this.ensureAuthListener(fb);
+      const user = await this.waitForAuthUser(fb);
+      const diag: RoomDiagnosticState = user ? 'serverless_firestore' : 'auth_required';
+      this.emit({ diagnostic: diag });
+      return diag;
+    } catch {
+      this.emit({ diagnostic: 'serverless_no_ws' });
+      return 'serverless_no_ws';
+    }
+  }
+
+  /**
    * Probes whether the active host exposes a live WebSocket room hub.
    * When deployed to serverless hosts (e.g. Vercel) without VITE_WS_ORIGIN,
    * `/api/health` reports `wsAvailable: false` and Helios routes multiplayer
@@ -386,37 +450,32 @@ export class ExplorationRoomClient {
     }
     if (typeof window === 'undefined') return null;
     this.emit({ diagnostic: 'checking' });
+    if (isServerlessHost()) {
+      return this.probeServerlessAuthState();
+    }
     try {
       const res = await fetch('/api/health', { cache: 'no-store' });
-      if (res.ok) {
-        const data = (await res.json()) as { wsAvailable?: boolean };
-        if (data.wsAvailable === false) {
-          try {
-            const fb = await this.getFirebaseModule();
-            await this.ensureAuthListener(fb);
-            const user = await this.waitForAuthUser(fb);
-            const diag: RoomDiagnosticState = user ? 'serverless_firestore' : 'auth_required';
-            this.emit({ diagnostic: diag });
-            return diag;
-          } catch {
-            this.emit({ diagnostic: 'serverless_no_ws' });
-            return 'serverless_no_ws';
-          }
-        }
-        this.emit({ diagnostic: 'ok' });
-        return 'ok';
+      if (!res.ok) {
+        return this.probeServerlessAuthState();
       }
+      const data = (await res.json()) as { wsAvailable?: boolean };
+      if (data.wsAvailable === false) {
+        return this.probeServerlessAuthState();
+      }
+      this.emit({ diagnostic: 'ok' });
+      return 'ok';
     } catch {
-      // Ignore network errors during passive probe
+      return this.probeServerlessAuthState();
     }
-    this.emit({ diagnostic: null });
-    return null;
   }
 
   join(rawCode: string, callsign: string): void {
-    const cleaned = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const cleaned = extractRoomCode(rawCode);
     if (cleaned.length < 4 || cleaned.length > 10) {
-      this.emit({ status: 'error', error: 'Room code must be 4–10 letters or numbers.' });
+      this.emit({
+        status: 'error',
+        error: 'Enter a 4–10 character room code (or paste a full invite link containing ?room=CODE).',
+      });
       return;
     }
     this.leave(true);
@@ -444,19 +503,30 @@ export class ExplorationRoomClient {
     if (!this.desiredCode || seq !== this.joinSeq) return;
     const configured = getConfiguredWsOrigin();
     if (!configured && typeof window !== 'undefined') {
+      if (isServerlessHost()) {
+        this.shouldReconnect = false;
+        await this.startFirestoreSession(seq);
+        return;
+      }
       try {
         const res = await fetch('/api/health', { cache: 'no-store' });
         if (seq !== this.joinSeq || !this.desiredCode) return;
-        if (res.ok) {
-          const info = (await res.json()) as { wsAvailable?: boolean };
-          if (info.wsAvailable === false) {
-            this.shouldReconnect = false;
-            await this.startFirestoreSession(seq);
-            return;
-          }
+        if (!res.ok) {
+          this.shouldReconnect = false;
+          await this.startFirestoreSession(seq);
+          return;
+        }
+        const info = (await res.json()) as { wsAvailable?: boolean };
+        if (info.wsAvailable === false) {
+          this.shouldReconnect = false;
+          await this.startFirestoreSession(seq);
+          return;
         }
       } catch {
-        // Proceed to direct WebSocket connection attempt
+        if (seq !== this.joinSeq || !this.desiredCode) return;
+        this.shouldReconnect = false;
+        await this.startFirestoreSession(seq);
+        return;
       }
     }
     if (seq !== this.joinSeq || !this.desiredCode) return;
@@ -542,8 +612,10 @@ export class ExplorationRoomClient {
     try {
       const ws = new WebSocket(url);
       this.ws = ws;
+      let everOpened = false;
 
       ws.onopen = () => {
+        everOpened = true;
         this.reconnectAttempt = 0;
         this.emit({ diagnostic: 'ok', transport: 'websocket' });
         if (this.pendingPose) {
@@ -563,7 +635,7 @@ export class ExplorationRoomClient {
       };
 
       ws.onerror = () => {
-        if (this.state.status === 'connecting') {
+        if (this.state.status === 'connecting' && configured) {
           this.emit({
             diagnostic: 'unreachable',
             error: 'Unable to reach room server. Verify the WebSocket host is awake and reachable.',
@@ -573,6 +645,13 @@ export class ExplorationRoomClient {
 
       ws.onclose = (ev) => {
         if (this.ws === ws) this.ws = null;
+        if (!everOpened && !configured && this.shouldReconnect && this.desiredCode) {
+          // Same-origin WebSocket upgrade blocked or unavailable (e.g. serverless / reverse proxy);
+          // switch immediately to Firebase Firestore serverless sync instead of looping.
+          this.shouldReconnect = false;
+          void this.startFirestoreSession(this.joinSeq);
+          return;
+        }
         if (!this.shouldReconnect) {
           this.emit({
             status: 'disconnected',
@@ -613,6 +692,11 @@ export class ExplorationRoomClient {
         this.reconnectTimer = window.setTimeout(() => this.openSocket(true), delay);
       };
     } catch {
+      if (!configured && this.desiredCode) {
+        this.shouldReconnect = false;
+        void this.startFirestoreSession(this.joinSeq);
+        return;
+      }
       this.emit({
         status: 'error',
         diagnostic: 'unreachable',

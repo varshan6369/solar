@@ -1,0 +1,11 @@
+node_modules
+dist
+build
+coverage
+.aistudio
+.env
+.env.local
+.env.*.local
+*.log
+bun.lock
+.DS_Store

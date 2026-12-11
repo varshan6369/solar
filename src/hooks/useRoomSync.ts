@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExoplanetRecord } from '../astronomy/exoplanets';
 import {
   explorationRoomClient,
+  extractRoomCode,
   RoomPeer,
   RoomSnapshot,
   RoomWaypoint,
@@ -70,6 +71,19 @@ export function useRoomSync({
       explorationRoomClient.leave(true);
     };
   }, []);
+
+  useEffect(() => {
+    if (roomSnap.status !== 'connected' || !roomSnap.roomCode) return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('room') !== roomSnap.roomCode) {
+        url.searchParams.set('room', roomSnap.roomCode);
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch {
+      // Ignore history failures
+    }
+  }, [roomSnap.status, roomSnap.roomCode]);
 
   useEffect(() => {
     if (roomSnap.status !== 'connected' || isRemoteSyncRef.current) return;
@@ -192,11 +206,15 @@ export function useRoomSync({
   );
 
   const handleJoinRoom = useCallback((code: string, callsign: string) => {
-    const clean = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const clean = extractRoomCode(code);
     explorationRoomClient.join(clean, callsign);
     try {
       const url = new URL(window.location.href);
-      url.searchParams.set('room', clean);
+      if (clean.length >= 4) {
+        url.searchParams.set('room', clean);
+      } else {
+        url.searchParams.delete('room');
+      }
       window.history.replaceState({}, '', url.toString());
     } catch {
       // Ignore history failures
