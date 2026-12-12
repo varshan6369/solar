@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
+import { loadIfFlagEnabled, resolveRenderingFlags } from './featureFlags';
+import { VIZ_FILL_DISCLOSURE, VIZ_FILL_INTENSITY } from './pr45Runtime';
 import {
   classifyExoplanet,
   ExoplanetDerivedPhysics,
@@ -293,10 +295,29 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
     initRepoAssetLoaders(renderer);
 
     const scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envRT.texture;
-    pmrem.dispose();
+    scene.environment = null;
+    const vizFill = new THREE.HemisphereLight(0x8aa4d6, 0x161922, VIZ_FILL_INTENSITY);
+    vizFill.name = 'visualization-fill-light';
+    vizFill.userData.disclosure = VIZ_FILL_DISCLOSURE;
+    scene.add(vizFill);
+
+    const flags = resolveRenderingFlags();
+    const disposables: Array<{ dispose: () => void }> = [];
+    let disposed = false;
+    loadIfFlagEnabled(flags.enableSvsSpaceIbl, async () => {
+      const loader = new EXRLoader();
+      const raw = await loader.loadAsync('/textures/svs_milkyway_1k.exr');
+      if (disposed) { raw.dispose(); return null; }
+      raw.mapping = THREE.EquirectangularReflectionMapping;
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envRT = pmrem.fromEquirectangular(raw);
+      raw.dispose();
+      pmrem.dispose();
+      if (disposed) { envRT.dispose(); return null; }
+      scene.environment = envRT.texture;
+      disposables.push(envRT);
+      return envRT;
+    }).catch(() => {});
 
     const camera = new THREE.PerspectiveCamera(
       mode === 'surface' ? 58 : 42,
@@ -317,11 +338,9 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
     };
     controls.addEventListener('start', onControlStart);
 
-    const disposables: Array<{ dispose: () => void }> = [envRT];
     const starColor = new THREE.Color(phys.starColorHex);
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
-    let disposed = false;
     const isDisposed = () => disposed;
 
     // Animated node handles

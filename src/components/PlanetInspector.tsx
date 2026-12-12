@@ -575,6 +575,11 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
               </h2>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">{comet.classification}</p>
+            {comet.speculative && comet.disclosureLabel && (
+              <p className="mt-1 inline-block text-[10px] font-mono text-amber-200/90 bg-amber-500/10 border border-amber-500/30 rounded px-1.5 py-0.5">
+                {comet.disclosureLabel}
+              </p>
+            )}
           </div>
           <button
             type="button"

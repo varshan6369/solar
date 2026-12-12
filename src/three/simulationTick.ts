@@ -42,6 +42,12 @@ import {
   stepLogZoomEasing,
 } from './cameraZoomEasing';
 import { InputController } from './inputController';
+import {
+  createFrameBudgetMachine,
+  createGpuTimerProbe,
+  recordWallClockSample,
+  syncFrameBudgetSnapshot,
+} from './frameBudget';
 import { createLabelProjector } from './labelProjector';
 import {
   createPlayerSpaceshipRig,
@@ -316,9 +322,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   let elapsedVisual = 0;
   let ambientTime = 0;
   let lastHudEmit = 0;
-  let slowFrameAccumMs = 0;
-  let slowFrameCount = 0;
-  let adaptiveTier = 0; // 0 = default (up to 1.5 DPR + bloom), 1 = 1.0 DPR + bloom, 2 = 1.0 DPR direct render
+  const frameMachine = createFrameBudgetMachine(sceneHandles.initialGpuTier);
+  const gpuTimer = createGpuTimerProbe(renderer.getContext());
+  let currentCooldownMs = 0;
+  let adaptiveTier = 0; // 0 = default (up to 1.5 DPR + bloom), 1 = 1.0 DPR + bloom, 2 = 0.85 DPR + MSAA 0
   let isTabHidden = typeof document !== 'undefined' ? document.hidden : false;
   let lastSyncHandled = syncLiveRequestedRef.current;
   let lastExportPngHandled = exportPngNonceRef.current;
@@ -437,53 +444,40 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
     const rawDt = Math.min(0.1, Math.max(0.001, frameElapsedMs / 1000));
     lastTime = now;
 
-    // Responsive 2-step adaptive quality on constrained GPUs (keeps bloom active so brightness never pops):
-    // Tier 1: drop DPR to 1.0 after ~0.5s sustained < 29 FPS; Tier 2: drop DPR to 0.85 & MSAA -> 0 after another ~0.6s < 26 FPS.
-    if (!isSoftwareGl && frameElapsedMs < 500) {
-      if (adaptiveTier === 0 && frameElapsedMs > 34) {
-        slowFrameAccumMs += frameElapsedMs;
-        slowFrameCount++;
-        if (slowFrameCount >= 12 && slowFrameAccumMs >= 450) {
-          slowFrameAccumMs = 0;
-          slowFrameCount = 0;
-          adaptiveTier = 1;
-          if (renderer.getPixelRatio() > 1) {
-            renderer.setPixelRatio(1);
-            composer?.setPixelRatio(1);
-            if (bloomPass) {
-              const w = renderer.domElement.clientWidth || window.innerWidth;
-              const h = renderer.domElement.clientHeight || window.innerHeight;
-              bloomPass.setSize(
-                Math.min(640, Math.max(1, Math.floor(w * 0.5))),
-                Math.min(360, Math.max(1, Math.floor(h * 0.5)))
-              );
-            }
+    // Wall-clock rAF telemetry with 10s fallback cooldown hysteresis lock (primary GPU tier gate)
+    const tierStep = recordWallClockSample(frameMachine, frameElapsedMs, now, isSoftwareGl);
+    currentCooldownMs = tierStep.cooldownRemainingMs;
+    if (tierStep.changed) {
+      sceneHandles.pr45Runtime.setGpuTier(tierStep.nextTier);
+      if (tierStep.nextTier === 'low-power' && adaptiveTier < 1) {
+        adaptiveTier = 1;
+        if (renderer.getPixelRatio() > 1) {
+          renderer.setPixelRatio(1);
+          composer?.setPixelRatio(1);
+          if (bloomPass) {
+            const w = renderer.domElement.clientWidth || window.innerWidth;
+            const h = renderer.domElement.clientHeight || window.innerHeight;
+            bloomPass.setSize(
+              Math.min(640, Math.max(1, Math.floor(w * 0.5))),
+              Math.min(360, Math.max(1, Math.floor(h * 0.5)))
+            );
           }
         }
-      } else if (adaptiveTier === 1 && frameElapsedMs > 38) {
-        slowFrameAccumMs += frameElapsedMs;
-        slowFrameCount++;
-        if (slowFrameCount >= 14 && slowFrameAccumMs >= 580) {
-          slowFrameAccumMs = 0;
-          slowFrameCount = 0;
-          adaptiveTier = 2;
-          setHdrMsaaSamplesZero();
-          if (renderer.getPixelRatio() > 0.85) {
-            renderer.setPixelRatio(0.85);
-            composer?.setPixelRatio(0.85);
-            if (bloomPass) {
-              const w = renderer.domElement.clientWidth || window.innerWidth;
-              const h = renderer.domElement.clientHeight || window.innerHeight;
-              bloomPass.setSize(
-                Math.min(576, Math.max(1, Math.floor(w * 0.45))),
-                Math.min(324, Math.max(1, Math.floor(h * 0.45)))
-              );
-            }
+      } else if (tierStep.nextTier === 'fallback' && adaptiveTier < 2) {
+        adaptiveTier = 2;
+        setHdrMsaaSamplesZero();
+        if (renderer.getPixelRatio() > 0.85) {
+          renderer.setPixelRatio(0.85);
+          composer?.setPixelRatio(0.85);
+          if (bloomPass) {
+            const w = renderer.domElement.clientWidth || window.innerWidth;
+            const h = renderer.domElement.clientHeight || window.innerHeight;
+            bloomPass.setSize(
+              Math.min(576, Math.max(1, Math.floor(w * 0.45))),
+              Math.min(324, Math.max(1, Math.floor(h * 0.45)))
+            );
           }
         }
-      } else if (frameElapsedMs <= 28) {
-        slowFrameAccumMs = 0;
-        slowFrameCount = 0;
       }
     }
 
@@ -3437,7 +3431,18 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       );
     }
 
+    sceneHandles.pr45Runtime.update({
+      simJd,
+      elapsedVisual,
+      cameraPos: camera.position,
+      gpuTier: frameMachine.tier,
+      showOrbits: orbitsVis,
+    });
+
+    gpuTimer.beginFrame();
     renderFrame();
+    gpuTimer.endFrame();
+    syncFrameBudgetSnapshot(frameMachine, renderer, gpuTimer.pollMs(), currentCooldownMs);
 
     if (exportPngNonceRef.current !== lastExportPngHandled) {
       lastExportPngHandled = exportPngNonceRef.current;
@@ -3567,6 +3572,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
   return () => {
     disposed = true;
+    gpuTimer.dispose();
     playerShip?.dispose();
     document.removeEventListener('visibilitychange', onVisibilityChange);
     cancelAnimationFrame(frameId);

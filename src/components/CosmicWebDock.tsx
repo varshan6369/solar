@@ -6,6 +6,7 @@ import {
   CosmicWebSettings,
   DEFAULT_COSMIC_WEB_SETTINGS,
 } from '../astronomy/cosmicWebConfig';
+import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
 
 interface CosmicWebDockProps {
   settings: CosmicWebSettings;
@@ -34,14 +35,14 @@ export const CosmicWebDock: React.FC<CosmicWebDockProps> = ({
         setTuneOpen(false);
       }
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTuneOpen(false);
-    };
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
+    const offEsc = registerEscapeHandler('cosmic-web-tune', ESCAPE_PRIORITY.POPOVER, () => {
+      setTuneOpen(false);
+      return true;
+    });
     return () => {
       window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
+      offEsc();
     };
   }, [tuneOpen]);
 

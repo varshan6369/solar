@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -51,6 +50,9 @@ import { createNeighborhoodStage, NeighborhoodStageHandles } from './neighborhoo
 import { createSolarSkyBridge } from './solarSkyBridge';
 import { createExtragalacticStage, ExtragalacticStageHandles } from './extragalacticModels';
 import { detectAutoGpuTier } from '../astronomy/cosmicWebConfig';
+import { propagateMissionState } from '../astronomy/missionEphemeris';
+import { runStartupGpuProbe } from './frameBudget';
+import { createPr45Runtime, VIZ_FILL_DISCLOSURE, VIZ_FILL_INTENSITY } from './pr45Runtime';
 import {
   CanvasRuntimeProps,
   HELICAL_TRAIL_LEN,
@@ -78,19 +80,10 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
 
   const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const isSoftwareGl = (() => {
-    try {
-      const probe = document.createElement('canvas').getContext('webgl2');
-      if (!probe) return true;
-      const ext = probe.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
-      const gpu = String(probe.getParameter(param) ?? '');
-      probe.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    } catch {
-      return true;
-    }
-  })();
+  const isMobileDevice = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  const gpuProbe = runStartupGpuProbe(isMobileDevice);
+  const isSoftwareGl = gpuProbe.isSoftware;
+  const initialGpuTier = gpuProbe.tier;
 
   const width = container.clientWidth || window.innerWidth;
   const height = container.clientHeight || window.innerHeight;
@@ -103,7 +96,6 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
-  const isMobileDevice = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
   const maxDpr = isSoftwareGl ? 1 : isMobileDevice ? 1.25 : Math.min(window.devicePixelRatio, 1.5);
   renderer.setPixelRatio(maxDpr);
   renderer.setSize(width, height);
@@ -138,10 +130,14 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   scene.background = bgColor;
   scene.fog = new THREE.FogExp2(0x000000, 0.00018);
 
-  const pmremGenerator = new THREE.PMREMGenerator(renderer);
-  const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environment = envTex;
-  pmremGenerator.dispose();
+  // Deep-space vacuum baseline (no studio environment box).
+  // SVS 1K Milky Way EXR IBL loads asynchronously only when enableSvsSpaceIbl is enabled.
+  const envTex: THREE.Texture | null = null;
+  scene.environment = null;
+  const vizFillLight = new THREE.HemisphereLight(0x8aa4d6, 0x161922, VIZ_FILL_INTENSITY);
+  vizFillLight.name = 'visualization-fill-light';
+  vizFillLight.userData.disclosure = VIZ_FILL_DISCLOSURE;
+  scene.add(vizFillLight);
 
   const initialSolarDist = OVERVIEW_CAM_POS.distanceTo(OVERVIEW_TARGET);
   const initialFrustum = computeDynamicCameraFrustum({
@@ -313,7 +309,13 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   if (spacecraft.cassini?.root) cassiniOrbitGroup.add(spacecraft.cassini.root);
   planets.saturn?.root.add(cassiniOrbitGroup);
 
-  const voyagerBasePos = new THREE.Vector3(145, 58, -92);
+  const voyagerInitProp = propagateMissionState('voyager1', initialJd);
+  const voyagerInitScale = THREE.MathUtils.clamp(voyagerInitProp.distanceAU / 166.4, 0.22, 3.2);
+  const voyagerBasePos = new THREE.Vector3(
+    voyagerInitProp.sceneDir[0] * 181 * voyagerInitScale,
+    voyagerInitProp.sceneDir[1] * 181 * voyagerInitScale,
+    voyagerInitProp.sceneDir[2] * 181 * voyagerInitScale
+  );
   spacecraft.voyager1.root.position.copy(voyagerBasePos);
   spacecraft.voyager1.modelGroup.lookAt(0, 0, 0);
   solarGroup.add(spacecraft.voyager1.root);
@@ -334,6 +336,16 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   );
   voyagerRayLine.computeLineDistances();
   solarGroup.add(voyagerRayLine);
+
+  const pr45Runtime = createPr45Runtime({
+    scene,
+    renderer,
+    solarGroup,
+    planets,
+    moonMap,
+    initialJd,
+    initialGpuTier,
+  });
 
   const solarSkyBridge = createSolarSkyBridge();
   solarGroup.add(solarSkyBridge.root);
@@ -605,7 +617,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     solarSkyBridge.dispose();
     neighborhoodStage?.dispose();
     extragalacticStage?.dispose();
-    envTex.dispose();
+    pr45Runtime.dispose();
     hdrTarget?.dispose();
     composer?.dispose();
     scene.traverse((obj) => {
@@ -630,10 +642,12 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     viewportEl,
     prefersReducedMotion,
     isSoftwareGl,
+    initialGpuTier,
     renderer,
     canvas,
     scene,
     envTex,
+    vizFillLight,
     camera,
     hdrTarget,
     composer,
@@ -681,6 +695,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     getExtragalacticStage: () => extragalacticStage,
     ensureExtragalacticStage,
     setHdrMsaaSamplesZero,
+    pr45Runtime,
     disposeScene,
   };
 }

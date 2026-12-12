@@ -19,6 +19,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { CameraMode, GraphicsTheme, ViewMode } from '../three/SolarSystemCanvas';
+import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
 
 interface HeaderBarProps {
   isLiveMode: boolean;
@@ -171,19 +172,20 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
         setLayersMenuOpen(false);
       }
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setDeepMenuOpen(false);
-        setLayersMenuOpen(false);
-      }
-    };
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
     };
   }, []);
+
+  useEffect(() => {
+    if (!deepMenuOpen && !layersMenuOpen) return;
+    return registerEscapeHandler('header-menus', ESCAPE_PRIORITY.POPOVER, () => {
+      setDeepMenuOpen(false);
+      setLayersMenuOpen(false);
+      return true;
+    });
+  }, [deepMenuOpen, layersMenuOpen]);
 
   const themeLabel =
     graphicsTheme === 'vibrant' ? 'Vibrant' : graphicsTheme === 'spectral' ? 'Spectral' : 'Natural';

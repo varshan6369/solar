@@ -134,3 +134,37 @@ for craft in iss jwst juno voyager1; do
   gltf-transform draco "/tmp/${craft}_ktx.glb" "public/models/${craft}.glb" --method edgebreaker
 done
 ```
+
+---
+
+## 5. PR 4 & PR 5 Verified Assets, Shaders, Citations & Disclosures
+
+Synced verbatim with `src/astronomy/creditsRegistry.ts` and the in-app Credits modal.
+
+### Deep-Space IBL, Shaders & Atmospheric Scattering
+- **NASA/GSFC SVS · ESA/Gaia/DPAC — Deep Star Maps 2020** (<https://svs.gsfc.nasa.gov/4851/>): Public Domain. Local runtime file: `public/textures/svs_milkyway_1k.exr` (`1024×512` IEEE half-float OpenEXR, ZIPS compressed, measured **407 KB**). Replaces white studio `RoomEnvironment`. Paired with `0.03–0.08` fill light disclosed as: `Visualization fill light — not physical illumination`.
+- **Poly Haven CC0 Night Skies** (<https://polyhaven.com/hdris/night>): CC0 1.0. Terrestrial ground-based night skies contain horizon airglow/scatter and remain **OFF by default** (opt-in Earth-analog preset only).
+- **Dimev/atmosphere-shader** (<https://github.com/Dimev/atmosphere-shader>): **MIT License** — `Copyright (c) 2019 Dimas "Dimev", "Skythedragon" Leenman`.
+- **wwwtyro/glsl-atmosphere** (<https://github.com/wwwtyro/glsl-atmosphere>): Unlicense (Public Domain). Used for dual-mesh Rayleigh/Mie tiers (`16/8`, `8/4`, `4/2`) and Mars butterscotch dust sky dome (Moon remains sky-dome-free vacuum).
+
+### Elevation DEMs (`public/textures/`) & Surface Disclosures
+- **Mars MOLA 463m / MOLA-HRSC 200m Blended DEM** (<https://astrogeology.usgs.gov/search/map/mars_mgs_mola_dem_463m>, <https://astrogeology.usgs.gov/search/map/mars_mgs_mola_mex_hrsc_blended_dem_global_200m>): Public Domain (NASA / USGS Astrogeology / PDS). Local runtime file: `public/textures/mars_mola_2k_rg8.png` (`2048×1024` RG8 packed 16-bit, measured **2,516,724 bytes / 2.40 MB**).
+- **Moon LRO LOLA Elevation Relief** (<https://pds-geosciences.wustl.edu/missions/lro/lola.htm>): Public Domain (NASA / PDS). Local runtime file: `public/textures/moon_lola_2k_rg8.png` (`2048×1024` RG8 packed 16-bit, measured **2,839,962 bytes / 2.71 MB**).
+- **Topography Atlas of Space** (<https://github.com/eleanorlutz/topography_atlas_of_space>): Eleanor Lutz conversion guide reference.
+- **Surface Landing Mode**: Macro 2K global DEM (`~10.4 km/px` Mars, `~5.3 km/px` Moon) blended with procedural centimeter-to-meter regolith detail normal & roughness.
+- **Solar System Scope Dwarf Maps (`ceres.jpg`, `haumea.jpg`, `makemake.jpg`, `eris.jpg`)**: **Fictional artist surface texture (Solar System Scope)** (CC BY 4.0, <https://www.solarsystemscope.com/textures/>, mirror <https://commons.wikimedia.org/wiki/Category:Solar_System_Scope>).
+
+### PR 5 Missions & Small-Body GLBs (`public/models/`, All `< 400 KB`)
+- **Europa Clipper** (`public/models/europa_clipper.glb`, measured **28,220 bytes**): <https://science.nasa.gov/missions/europa-clipper/europa-clipper-resources/europa-clipper-downloadable-3d-model/> — `"In cruise · Arrives Jupiter April 2030"` (post–Dec 3, 2026 Earth gravity assist) + dashed `"Planned 2030+ Europa flyby tour"`.
+- **Mars 2020 Perseverance Rover** (`public/models/perseverance.glb`, measured **31,236 bytes**): <https://science.nasa.gov/3d-resources/> — `"Jezero Crater — Octavia E. Butler Landing Site"` (`18.4447° N, 77.4508° E`) + optional planned crater-delta traverse.
+- **Comet 67P/Churyumov–Gerasimenko** (`public/models/67p.glb`, measured **100,028 bytes**): <https://github.com/nasa/NASA-3D-Resources> (`a=3.463 AU, e=0.641, i=7.04°`, `6.44 yr`, `12.4h`, `52°`, replacing 132M-facet CNES scan).
+- **25143 Itokawa** (`public/models/itokawa.glb`, measured **76,696 bytes**): <https://science.nasa.gov/3d-resources/> (`a=1.324 AU, e=0.280, i=1.62°`, `12.132h`, retrograde `−89°`).
+
+### Human Credits, Remnant Disclosures & Peer-Reviewed DOIs
+- **Astrophysical Visualization Contributors**: Bonne & Krawczyk · Sal Orlando (INAF / Vela MHD) · Crawford & Hustak (STScI) · Alan MacRobert / Roger Sinnott / Richard Tresch Fienberg (Sky & Telescope).
+- **Chandra 3D Remnants**: Explicitly distinguishes **volumetric** 3D MHD simulations (Vela, Cas A) from **intensity-relief** projections.
+- **Crab Pulsar (`PSR B0531+21`)**: *Lin et al. (2023)* — DOI `10.3847/1538-4357/acdc98` (`0.53 ± 0.06 mas`, `~6,200 ly`, `33.3924123 ms` ATNF).
+- **Stephenson 2-18 (`RSGC2-18`)**: *Siebert et al.* — DOI `10.48550/arXiv.2609.31362` & `10.1051/0004-6361/202555975` (`321,000 ± 115,000 L☉` at `~3,200 K`, implying `~1,840 (+310 / −360) R☉`).
+- **TON 618**: `Single-epoch virial estimate (factor-of-several uncertainty)` (Shemmer et al. 2004).
+- **Comet Borealis (Fictional)**: `speculative: true` — `Illustrative — not observed`.
+

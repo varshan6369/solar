@@ -30,6 +30,14 @@ import {
 } from '../astronomy/planetsData';
 import { dateToJulianDate } from '../astronomy/ephemeris';
 import {
+  FLAG_META,
+  RenderingFlagKey,
+  resolveRenderingFlags,
+  setRenderingFlagOverride,
+} from '../three/featureFlags';
+import { VIZ_FILL_DISCLOSURE } from '../three/pr45Runtime';
+import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
+import {
   CameraMode,
   CameraPresetKind,
   DeepSpaceStage,
@@ -176,16 +184,19 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
         setOpenPopover(null);
       }
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenPopover(null);
-    };
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
     };
   }, []);
+
+  useEffect(() => {
+    if (!openPopover) return;
+    return registerEscapeHandler('control-dock-popover', ESCAPE_PRIORITY.POPOVER, () => {
+      setOpenPopover(null);
+      return true;
+    });
+  }, [openPopover]);
 
   useEffect(() => {
     if (collapsed) setOpenPopover(null);
@@ -757,6 +768,36 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="h-px glass-divider" />
+
+          <div className="space-y-1.5">
+            <div className="text-[11px] text-slate-400">
+              Rendering Pipeline Overrides (reload applies)
+            </div>
+            {(Object.keys(FLAG_META) as RenderingFlagKey[]).map((key) => {
+              const cur = resolveRenderingFlags()[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setRenderingFlagOverride(key, !cur);
+                    window.location.reload();
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] glass-control text-[11px] text-slate-200 hover:text-white cursor-pointer"
+                >
+                  <span className="truncate">{FLAG_META[key].label}</span>
+                  <span className={`font-mono text-[10px] ${cur ? 'text-emerald-300' : 'text-slate-400'}`}>
+                    {cur ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              );
+            })}
+            <p className="text-[10px] font-mono text-slate-400/90 leading-snug pt-0.5">
+              {VIZ_FILL_DISCLOSURE}
+            </p>
           </div>
 
           {cameraMode === 'free' && (

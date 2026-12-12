@@ -16,6 +16,7 @@ import { STELLAR_CATALOG } from '../astronomy/stellarCatalog';
 import { EXTRAGALACTIC_CATALOG } from '../astronomy/extragalacticCatalog';
 import { UNIVERSE_TIERS } from '../three/playerSpaceship';
 import type { ViewMode } from '../three/solarTypes';
+import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
 
 export interface SearchJumpResult {
   key: string;
@@ -237,10 +238,15 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery('');
     requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    const offEsc = registerEscapeHandler('quick-search-modal', ESCAPE_PRIORITY.MODAL, () => {
+      onClose();
+      return true;
+    });
     return () => {
+      offEsc();
       prev?.focus({ preventScroll: true });
     };
-  }, [open]);
+  }, [open, onClose]);
 
   const selectItem = (item: SearchJumpResult) => {
     onClose();
@@ -269,10 +275,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         className="w-full max-w-xl rounded-2xl glass-panel-elevated border border-white/15 overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            onClose();
-          } else if (e.key === 'ArrowDown') {
+          if (e.key === 'ArrowDown') {
             e.preventDefault();
             setActiveIndex((i) => Math.min(results.length - 1, i + 1));
           } else if (e.key === 'ArrowUp') {

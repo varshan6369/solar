@@ -1406,7 +1406,7 @@ export function buildExoticAssemblies(): ExoticSystemAssemblies {
     } else {
       // -----------------------------------------------------------------------
       // STEPHENSON 2-18 HERO:
-      //  - 2,150 R_sun Boiling Red Hypergiant with 3D Voronoi + FBM convective vertex displacement
+      //  - ~1,840 (+310 / −360) R_sun Red Supergiant (Siebert et al., doi:10.48550/arXiv.2609.31362 & 10.1051/0004-6361/202555975)
       //  - Analytical finite-difference perturbed normals + HDR convective upwellings
       //  - Volumetric BackSide H-alpha chromosphere & multi-shell silicate dust wind
       // -----------------------------------------------------------------------

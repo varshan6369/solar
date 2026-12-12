@@ -1926,10 +1926,12 @@ export function createPlanetAssembly(
       emissive: mSpec.id === 'io' ? new THREE.Color(0xff5a14) : new THREE.Color(0x000000),
       emissiveIntensity: mSpec.id === 'io' ? 0.24 : 0.0,
     });
+    const moonGeo = mSpec.id === 'moon' ? new THREE.SphereGeometry(1, 32, 24) : moonBaseGeo;
     const moonMesh = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>(
-      moonBaseGeo,
+      moonGeo,
       moonMat
     );
+    moonMesh.name = `moon-${mSpec.id}`;
     const moonRadius = Math.max(0.085, r * mSpec.radiusRatio);
     moonMesh.scale.setScalar(moonRadius);
     moonMesh.position.set(orbitRadius, 0, 0);

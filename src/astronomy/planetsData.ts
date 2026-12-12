@@ -110,6 +110,8 @@ export interface CometSpec {
   id: CometId;
   name: string;
   classification: string;
+  speculative?: boolean;
+  disclosureLabel?: string;
   nucleusDiameterKm: number;
   perihelionAU: number;
   aphelionAU: number;
@@ -564,14 +566,14 @@ export const REGIONS_BY_ID: Record<RegionId, RegionSpec> = {
     id: 'ton618',
     name: 'TON 618',
     classification: 'Hyperluminous Quasar · Ultramassive Black Hole',
-    sizeLabel: '~66B M☉ virial est. (uncertain, ±factor of several)',
+    sizeLabel: 'Single-epoch virial estimate (factor-of-several uncertainty)',
     distanceLabel: '10.4B ly (z = 2.219 · Canes Venatici)',
     periodLabel: '1.4 × 10⁴¹ W (~140 Trillion Suns)',
     accentColor: '#F43F5E',
     summary:
-      'One of the most massive black hole candidates known—its ~66 billion M☉ figure is a single-epoch virial estimate (Shemmer et al. 2004, uncertain by a factor of several)—powering a hyperluminous Lyman-alpha quasar.',
+      'One of the most massive black hole candidates known—its ~66 billion M☉ figure is a single-epoch virial estimate (factor-of-several uncertainty, Shemmer et al. 2004)—powering a hyperluminous Lyman-alpha quasar.',
     highlights: [
-      'Estimated event horizon diameter spans ~2,600 AU (~390B km) assuming the ~66B M☉ single-epoch virial mass.',
+      'Estimated event horizon diameter spans ~2,600 AU (~390B km) assuming the ~66B M☉ single-epoch virial estimate (factor-of-several uncertainty).',
       'Relativistic Doppler beaming brightens the approaching blue-white plasma limb over the redshifted receding side.',
       'General-relativistic spacetime curvature bends far-side disk light into glowing Einstein arches above and below the shadow.',
     ],
@@ -1006,7 +1008,9 @@ export const COMETS_BY_ID: Record<CometId, CometSpec> = {
   comet: {
     id: 'comet',
     name: 'Comet Borealis (Fictional)',
-    classification: 'Illustrative Periodic Comet · Fictional Body',
+    classification: 'Illustrative Periodic Comet · Illustrative — not observed',
+    speculative: true,
+    disclosureLabel: 'Illustrative — not observed',
     nucleusDiameterKm: 14,
     perihelionAU: 0.583,
     aphelionAU: 10.217,
@@ -1017,7 +1021,7 @@ export const COMETS_BY_ID: Record<CometId, CometSpec> = {
     accentColor: '#38BDF8',
     sceneRadius: 0.48,
     summary:
-      'An icy periodic comet on a steep, highly eccentric 12.5-year orbit diving inside Venus at perihelion before swinging back beyond Saturn, venting dual ion and dust tails as solar heating peaks.',
+      'Illustrative — not observed. A fictional icy periodic comet on a steep, highly eccentric 12.5-year orbit diving inside Venus at perihelion before swinging back beyond Saturn, venting dual ion and dust tails as solar heating peaks.',
     highlights: [
       'Eccentricity e = 0.892 drives dramatic speed swings from 7.5 km/s near aphelion to over 52 km/s at perihelion.',
       'Straight cyan plasma tail points directly anti-solar along the solar wind, while heavier golden dust curves behind orbital motion.',
@@ -1166,7 +1170,7 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     summary:
       'An isolated, rapidly spinning magnetized neutron star born in the 1054 AD Crab Nebula supernova (no companion detected). Positioned in Taurus along the galactic anticenter (l = 184.6°), sweeping twin synchrotron beams ~29.95 times per second.',
     highlights: [
-      '2023 VLBI parallax (0.53 ± 0.06 mas) places PSR B0531+21 at ~6,200 ly outward from Earth in the Perseus arm.',
+      '2023 VLBI parallax (0.53 ± 0.06 mas) places PSR B0531+21 at ~6,200 ly outward from Earth (Lin et al. 2023, doi:10.3847/1538-4357/acdc98).',
       'ATNF reference spin period P = 33.3924123 ms; current mass estimates span 1.5–2.5 M☉.',
       'Magnetic axis tilted ~30° drives a relativistic pulsar wind nebula; isolated remnant with no confirmed binary companion.',
     ],
@@ -1259,9 +1263,9 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     j2000CoordsLabel: '18h 39m 02s · −06° 02′',
     galacticCoordsLabel: 'l = 26.20° · b = −0.04°',
     massSolar: 22.0,
-    physicalRadiusKm: 1_280_000_000, // ~1,840 R_sun (~8.6 AU; revised SED study vs. Fok 2012 2,150 R_sun)
+    physicalRadiusKm: 1_280_000_000, // ~1,840 (+310 / -360) R_sun (~1,480-2,150 R_sun); Siebert et al. doi:10.48550/arXiv.2609.31362 & 10.1051/0004-6361/202555975
     schwarzschildRadiusKm: 64.9,
-    sizeLabel: '~1,840 R☉ est. (~8.6 AU radius)',
+    sizeLabel: '~1,840 (+310 / −360) R☉ (~1,480–2,150 R☉)',
     distanceFromEarthLy: 19_000,
     galactocentricDistanceLy: 12_840,
     spinOrTempLabel: '~3,200 K photosphere',
@@ -1270,10 +1274,10 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     accentColor: '#FB7185',
     secondaryColor: '#F59E0B',
     summary:
-      'One of the largest candidate red supergiants known (direction of RSGC2 in Scutum–Centaurus). A revised SED analysis places its radius near ~1,840 R☉ at 321,000 ± 115,000 L☉ (down from Fok et al. 2012’s 2,150 R☉), though cluster membership remains disputed.',
+      'One of the largest candidate red supergiants known (direction of RSGC2 in Scutum–Centaurus). Siebert et al. (doi:10.48550/arXiv.2609.31362, 10.1051/0004-6361/202555975) report 321,000 ± 115,000 L☉ at ~3,200 K, implying ~1,840 (+310 / −360) R☉ (~1,480–2,150 R☉), though cluster membership remains disputed.',
     highlights: [
       'J2000 position (18h 39m 02s, −06° 02′) lies along the line of sight to the RSGC2 cluster in Scutum–Centaurus.',
-      'Revised SED modeling estimates ~1,840 R☉ and 321,000 ± 115,000 L☉ (no confirmed planetary companion).',
+      'Revised SED modeling (Siebert et al., doi:10.1051/0004-6361/202555975) implies ~1,840 (+310 / −360) R☉ and 321,000 ± 115,000 L☉ (no confirmed companion).',
       'Multiple astrometric studies argue St2-18 may be a foreground/field supergiant rather than a true RSGC2 member.',
     ],
     galacticOrbit: {
@@ -1288,7 +1292,7 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     hasConfirmedCompanion: false,
     isContestedDistance: true,
     contestedNote:
-      'Cluster membership & distance disputed: several studies classify Stephenson 2-18 as a field red supergiant rather than an RSGC2 member (~19,000 ly), which directly affects its derived radius (~1,840 R☉ revised SED vs. 2,150 R☉ Fok 2012).',
+      'Cluster membership & distance disputed: several studies classify Stephenson 2-18 as a field red supergiant rather than an RSGC2 member (~19,000 ly). Luminosity 321,000 ± 115,000 L☉ at ~3,200 K implies ~1,840 (+310 / −360) R☉ (Siebert et al., doi:10.48550/arXiv.2609.31362).',
     companionOrbit: {
       name: 'None (No Confirmed Companion)',
       classification: 'Unrendered Reference Orbit',

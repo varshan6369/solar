@@ -324,10 +324,12 @@ export interface SolarSceneHandles {
   viewportEl: HTMLElement;
   prefersReducedMotion: boolean;
   isSoftwareGl: boolean;
+  initialGpuTier: 'high' | 'low-power' | 'fallback';
   renderer: THREE.WebGLRenderer;
   canvas: HTMLCanvasElement;
   scene: THREE.Scene;
-  envTex: THREE.Texture;
+  envTex: THREE.Texture | null;
+  vizFillLight: THREE.HemisphereLight;
   camera: THREE.PerspectiveCamera;
   hdrTarget: THREE.WebGLRenderTarget | null;
   composer: EffectComposer | null;
@@ -381,6 +383,7 @@ export interface SolarSceneHandles {
   getExtragalacticStage: () => ExtragalacticStageHandles | null;
   ensureExtragalacticStage: () => ExtragalacticStageHandles;
   setHdrMsaaSamplesZero: () => void;
+  pr45Runtime: import('./pr45Runtime').Pr45RuntimeHandle;
   disposeScene: () => void;
 }
 

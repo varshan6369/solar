@@ -2,6 +2,7 @@ import { useEffect, type Dispatch, type SetStateAction } from 'react';
 import type { ExoplanetRecord } from '../astronomy/exoplanets';
 import { UNIVERSE_TIERS, type SpaceshipControlState } from '../three/playerSpaceship';
 import type { CameraMode, ViewMode } from '../three/SolarSystemCanvas';
+import { ESCAPE_PRIORITY, registerEscapeHandler } from './escapeStack';
 
 export interface UseGlobalShortcutsParams {
   viewMode: ViewMode;
@@ -116,58 +117,75 @@ export function useGlobalShortcuts({
         }
       } else if (e.key === 'h' || e.key === 'H') {
         setDockCollapsed((c) => !c);
-      } else if (e.key === 'Escape') {
-        if (document.pointerLockElement) {
-          try {
-            document.exitPointerLock?.();
-          } catch {
-            // Ignore unlock error
-          }
-          return;
-        }
-        if (activeDrawer !== 'none') {
-          setActiveDrawer('none');
-          return;
-        }
-        if (spaceshipActive) {
-          setSpaceship((s) => ({ ...s, active: false, cruise: false, boosting: false }));
-          setCameraMode('orbit');
-          return;
-        }
-        if (activeExoplanet) {
-          if (exoplanetMode === 'surface') {
-            setExoplanetMode('orbit');
-          } else {
-            setActiveExoplanet(null);
-          }
-          return;
-        }
-        onReturnOverview();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    activeDrawer,
-    activeExoplanet,
-    exoplanetMode,
     onChangeViewMode,
-    onReturnOverview,
     onShipWarpToTier,
     onToggleCameraMode,
     onToggleSpaceship,
-    setActiveDrawer,
-    setActiveExoplanet,
-    setCameraMode,
     setDockCollapsed,
-    setExoplanetMode,
     setIsPlaying,
     setShowConstellations,
     setShowGravityWell,
     setShowSpacetimeMatrix,
     setShowVectors,
-    setSpaceship,
     spaceshipActive,
     viewMode,
+  ]);
+
+  useEffect(() => {
+    const cleanups: Array<() => void> = [];
+    if (activeDrawer !== 'none') {
+      cleanups.push(
+        registerEscapeHandler('active-drawer', ESCAPE_PRIORITY.DRAWER, () => {
+          setActiveDrawer('none');
+          return true;
+        })
+      );
+    }
+    if (spaceshipActive) {
+      cleanups.push(
+        registerEscapeHandler('spaceship-exit', ESCAPE_PRIORITY.SPACESHIP_EXIT, () => {
+          setSpaceship((s) => ({ ...s, active: false, cruise: false, boosting: false }));
+          setCameraMode('orbit');
+          return true;
+        })
+      );
+    }
+    if (activeExoplanet) {
+      cleanups.push(
+        registerEscapeHandler('exoplanet-surface-exit', ESCAPE_PRIORITY.SURFACE_EXIT, () => {
+          if (exoplanetMode === 'surface') {
+            setExoplanetMode('orbit');
+          } else {
+            setActiveExoplanet(null);
+          }
+          return true;
+        })
+      );
+    }
+    cleanups.push(
+      registerEscapeHandler('selection-overview', ESCAPE_PRIORITY.SELECTION_OVERVIEW, () => {
+        onReturnOverview();
+        return true;
+      })
+    );
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }, [
+    activeDrawer,
+    activeExoplanet,
+    exoplanetMode,
+    onReturnOverview,
+    setActiveDrawer,
+    setActiveExoplanet,
+    setCameraMode,
+    setExoplanetMode,
+    setSpaceship,
+    spaceshipActive,
   ]);
 }
