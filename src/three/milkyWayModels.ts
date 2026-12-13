@@ -743,128 +743,35 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
   trailLine.frustumCulled = false;
   root.add(trailLine);
 
-  // 6. Moving Solar System Marker
+  // 6. Moving Solar System Marker (clean scientific galactocentric beacon)
   const solarSystemMarker = new THREE.Group();
   const sunBeacon = new THREE.Mesh(
-    new THREE.SphereGeometry(0.95, 20, 20),
-    new THREE.MeshBasicMaterial({ color: 0xfde047 })
+    new THREE.SphereGeometry(0.68, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0xfef08a })
   );
   solarSystemMarker.add(sunBeacon);
 
   const locatorRing = new THREE.LineLoop(
-    createGalacticCircleGeometry(3.8, 48),
-    new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.55, depthWrite: false })
+    createGalacticCircleGeometry(3.2, 64),
+    new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, depthWrite: false })
   );
   solarSystemMarker.add(locatorRing);
 
+  // Kept as an empty group for interface compatibility (cartoon mini-planets removed)
   const miniPlanetsGroup = new THREE.Group();
-  miniPlanetsGroup.rotation.z = THREE.MathUtils.degToRad(GALACTIC_CONSTANTS.eclipticToGalacticTiltDeg);
-
-  const miniOrbitRing = new THREE.LineLoop(
-    createGalacticCircleGeometry(2.8, 48),
-    new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.42, depthWrite: false })
-  );
-  miniPlanetsGroup.add(miniOrbitRing);
-
-  const miniColors = [0x94a3b8, 0xfbbf24, 0x38bdf8, 0xf97316, 0xfb923c, 0xeab308];
-  miniColors.forEach((col, idx) => {
-    const r = 1.2 + idx * 0.34;
-    const dot = new THREE.Mesh(
-      new THREE.SphereGeometry(idx >= 4 ? 0.16 : 0.11, 8, 8),
-      new THREE.MeshBasicMaterial({ color: col })
-    );
-    dot.userData.miniR = r;
-    dot.userData.miniSpeed = 2.6 / Math.pow(r, 1.3);
-    dot.userData.miniOffset = idx * 1.1;
-    miniPlanetsGroup.add(dot);
-  });
   solarSystemMarker.add(miniPlanetsGroup);
 
   const apexArrow = new THREE.ArrowHelper(
     new THREE.Vector3(0, 0, 1),
     new THREE.Vector3(0, 0, 0),
-    11.0,
+    10.0,
     0x38bdf8,
-    2.4,
-    1.2
+    2.0,
+    1.0
   );
   solarSystemMarker.add(apexArrow);
 
-  // =========================================================================
-  // ORION-CYGNUS SPUR EXACT ENTRY / EXIT PORTAL GATE (8.178 kpc / 26,670 ly)
-  // =========================================================================
-  const portalGateGroup = new THREE.Group();
-  portalGateGroup.name = 'orion-spur-portal-gate';
-
-  const portalOuterMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
-    transparent: true,
-    opacity: 0.72,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const portalOuterRing = new THREE.Mesh(
-    new THREE.TorusGeometry(6.4, 0.11, 10, 64),
-    portalOuterMat
-  );
-  portalOuterRing.rotation.x = Math.PI / 2;
-  portalGateGroup.add(portalOuterRing);
-
-  const portalInnerMat = new THREE.MeshBasicMaterial({
-    color: 0xfbbf24,
-    transparent: true,
-    opacity: 0.65,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const portalInnerRing = new THREE.Mesh(
-    new THREE.TorusGeometry(5.1, 0.075, 8, 48),
-    portalInnerMat
-  );
-  portalInnerRing.rotation.x = Math.PI / 2;
-  portalGateGroup.add(portalInnerRing);
-
-  // 4 glowing diamond chevron brackets pointing inward to exact Sol coordinates
-  const chevronGeo = new THREE.ConeGeometry(0.46, 1.35, 4);
-  chevronGeo.rotateX(Math.PI / 2);
-  const chevronMat = new THREE.MeshBasicMaterial({
-    color: 0xbae6fd,
-    transparent: true,
-    opacity: 0.9,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  for (let i = 0; i < 4; i++) {
-    const angle = (i * Math.PI) / 2;
-    const chev = new THREE.Mesh(chevronGeo, chevronMat);
-    chev.position.set(Math.cos(angle) * 7.6, 0, Math.sin(angle) * 7.6);
-    chev.lookAt(0, 0, 0);
-    portalGateGroup.add(chev);
-  }
-
-  // Vertical galactic-plane beacon spire so pilots spot the exact gate from anywhere
-  const spireGeo = new THREE.CylinderGeometry(0.055, 0.055, 24, 8, 1, true);
-  const spireMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
-    transparent: true,
-    opacity: 0.34,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const spire = new THREE.Mesh(spireGeo, spireMat);
-  portalGateGroup.add(spire);
-
-  // Polar marker diamonds above & below galactic plane
-  const capGeo = new THREE.OctahedronGeometry(0.45, 0);
-  const topCap = new THREE.Mesh(capGeo, chevronMat);
-  topCap.position.y = 12.2;
-  portalGateGroup.add(topCap);
-  const botCap = new THREE.Mesh(capGeo, chevronMat);
-  botCap.position.y = -12.2;
-  portalGateGroup.add(botCap);
-
-  solarSystemMarker.add(portalGateGroup);
+  // (Sci-fi portal gate removed for scientifically accurate Milky Way presentation)
 
   const solarHitProxy = new THREE.Mesh(
     new THREE.SphereGeometry(4.5, 14, 14),
@@ -894,14 +801,7 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     solarSystemMarker.position.set(sx, sy, sz);
     sgrAccretionMat.uniforms.uTime.value = elapsedVisual;
     sgrCoreGroup.rotation.y = elapsedVisual * 0.35;
-    locatorRing.rotation.y = -elapsedVisual * 0.35;
-    portalGateGroup.rotation.y = elapsedVisual * 0.42;
-    const gatePulse = 0.5 + 0.5 * Math.sin(elapsedVisual * 2.8);
-    portalOuterMat.opacity = 0.48 + gatePulse * 0.38;
-    portalInnerMat.opacity = 0.42 + (1 - gatePulse) * 0.34;
-    const gateScale = 1 + gatePulse * 0.06;
-    portalOuterRing.scale.set(gateScale, gateScale, 1);
-    spireMat.opacity = 0.22 + gatePulse * 0.2;
+    locatorRing.rotation.y = -elapsedVisual * 0.25;
 
     (corePoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
     (armPoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
@@ -928,17 +828,99 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     }
     trailGeo.attributes.position.needsUpdate = true;
 
-    const t = phaseRad * 40;
-    miniPlanetsGroup.children.forEach((child) => {
-      if (child.userData.miniR !== undefined) {
-        const mr = child.userData.miniR as number;
-        const ms = child.userData.miniSpeed as number;
-        const mo = child.userData.miniOffset as number;
-        const a = t * ms + mo;
-        child.position.set(Math.cos(a) * mr, 0, -Math.sin(a) * mr);
-      }
-    });
   }
+
+  // 7. Authentic Satellite Dwarf Galaxies (LMC ~163 kly, SMC ~200 kly) & Globular-Cluster Halo
+  // Positions scaled cleanly relative to the Milky Way disk (52,850 ly radius)
+  const makeDwarfCloud = (
+    name: string,
+    cx: number,
+    cy: number,
+    cz: number,
+    spreadX: number,
+    spreadY: number,
+    spreadZ: number,
+    starCount: number,
+    tintA: THREE.Color,
+    tintB: THREE.Color,
+    seedInit: number
+  ) => {
+    let s = seedInit >>> 0;
+    const rng = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const pos = new Float32Array(starCount * 3);
+    const col = new Float32Array(starCount * 3);
+    const sz = new Float32Array(starCount);
+    const br = new Float32Array(starCount);
+    const tmp = new THREE.Color();
+    for (let i = 0; i < starCount; i++) {
+      const r1 = Math.sqrt(-2 * Math.log(Math.max(1e-5, rng()))) * Math.cos(rng() * Math.PI * 2);
+      const r2 = Math.sqrt(-2 * Math.log(Math.max(1e-5, rng()))) * Math.cos(rng() * Math.PI * 2);
+      const r3 = Math.sqrt(-2 * Math.log(Math.max(1e-5, rng()))) * Math.cos(rng() * Math.PI * 2);
+      pos[i * 3] = cx + r1 * spreadX;
+      pos[i * 3 + 1] = cy + r2 * spreadY;
+      pos[i * 3 + 2] = cz + r3 * spreadZ;
+      tmp.copy(tintA).lerp(tintB, rng());
+      col[i * 3] = tmp.r;
+      col[i * 3 + 1] = tmp.g;
+      col[i * 3 + 2] = tmp.b;
+      sz[i] = 1.6 + rng() * 3.8;
+      br[i] = 0.25 + Math.pow(rng(), 1.8) * 0.65;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
+    geo.setAttribute('aBright', new THREE.BufferAttribute(br, 1));
+    const pts = new THREE.Points(geo, createGalacticStarShaderMaterial(0.86));
+    pts.name = name;
+    root.add(pts);
+  };
+
+  // Large Magellanic Cloud (LMC, south of galactic plane)
+  makeDwarfCloud(
+    'milky-way-lmc',
+    -68,
+    -58,
+    -96,
+    12.5,
+    4.2,
+    9.5,
+    780,
+    new THREE.Color('#93c5fd'),
+    new THREE.Color('#f472b6'),
+    9103
+  );
+  // Small Magellanic Cloud (SMC, companion dwarf irregular)
+  makeDwarfCloud(
+    'milky-way-smc',
+    -42,
+    -86,
+    -118,
+    7.8,
+    3.6,
+    6.4,
+    420,
+    new THREE.Color('#bfdbfe'),
+    new THREE.Color('#fde68a'),
+    4271
+  );
+  // Spherical Population II Globular Cluster Halo (~150 clusters surrounding the disk)
+  makeDwarfCloud(
+    'milky-way-globular-halo',
+    0,
+    0,
+    0,
+    42,
+    34,
+    42,
+    240,
+    new THREE.Color('#fde68a'),
+    new THREE.Color('#fdba74'),
+    1777
+  );
 
   updateGalacticMotion(0.65, 0);
 

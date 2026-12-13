@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { ViewMode } from '../three/solarTypes';
 import {
+  SHIP_CAMERA_VIEWS,
   SHIP_HULL_CATALOG,
   ShipCameraView,
   ShipHullId,
@@ -21,6 +22,7 @@ import {
   SpaceshipTelemetry,
   UNIVERSE_TIERS,
 } from '../three/playerSpaceship';
+import { FlightDeckHud } from './FlightDeckHud';
 
 interface SpaceshipHudProps {
   state: SpaceshipControlState;
@@ -51,10 +53,14 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
 }) => {
   const [warpMenuOpen, setWarpMenuOpen] = useState(false);
   const [fleetMenuOpen, setFleetMenuOpen] = useState(false);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [flightDeckOpen, setFlightDeckOpen] = useState(true);
   const [pointerLocked, setPointerLocked] = useState(false);
   const [pointerLockNote, setPointerLockNote] = useState<string | null>(null);
   const lockNoteTimerRef = useRef<number | null>(null);
   const isCockpit = state.view === 'cockpit';
+  const activeViewMeta =
+    SHIP_CAMERA_VIEWS.find((v) => v.id === state.view) ?? SHIP_CAMERA_VIEWS[0];
   const roll = Number.isFinite(telemetry.rollDeg) ? telemetry.rollDeg : 0;
   const throttlePct = Math.round(state.throttle * 100);
   const activeHull =
@@ -169,6 +175,14 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
       if (e.code === 'KeyL') {
         e.preventDefault();
         toggleLock();
+      } else if (e.code === 'KeyV') {
+        e.preventDefault();
+        const idx = SHIP_CAMERA_VIEWS.findIndex((v) => v.id === state.view);
+        const next = SHIP_CAMERA_VIEWS[(idx + 1) % SHIP_CAMERA_VIEWS.length];
+        onChangeView(next.id);
+      } else if (e.code === 'KeyF') {
+        e.preventDefault();
+        setFlightDeckOpen((v) => !v);
       }
     };
     document.addEventListener('pointerlockchange', onLockChange);
@@ -226,6 +240,9 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
       data-testid="spaceship-hud"
       className="pointer-events-none fixed inset-0 z-30 select-none"
     >
+      {/* Toggleable Precision Flight Deck Avionics Overlay */}
+      <FlightDeckHud telemetry={telemetry} visible={flightDeckOpen} />
+
       {/* First-Person Cockpit Canopy Struts (Cockpit view only) */}
       {isCockpit && (
         <div aria-hidden="true" className="absolute inset-0 overflow-hidden">
@@ -244,6 +261,44 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
         </div>
       )}
 
+      {/* Subtle Aerospace Cockpit Canopy Frame (Cockpit View only) */}
+      {isCockpit && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 1200 720"
+          preserveAspectRatio="none"
+          className="pointer-events-none fixed inset-0 w-full h-full opacity-55"
+        >
+          <path
+            d="M0,720 L165,120 L215,0 L250,0 L198,132 L68,720 Z"
+            fill="#070d18"
+            stroke="#38bdf8"
+            strokeOpacity="0.22"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M1200,720 L1035,120 L985,0 L950,0 L1002,132 L1132,720 Z"
+            fill="#070d18"
+            stroke="#38bdf8"
+            strokeOpacity="0.22"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M0,695 Q600,605 1200,695 L1200,720 L0,720 Z"
+            fill="#050a14"
+            stroke="#38bdf8"
+            strokeOpacity="0.28"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M210,18 Q600,-12 990,18 L990,0 L210,0 Z"
+            fill="#050a14"
+            stroke="#38bdf8"
+            strokeOpacity="0.16"
+            strokeWidth="1"
+          />
+        </svg>
+      )}
       {/* True-Center Flight Reticle & Artificial Horizon (matches exact camera flight ray) */}
       <div
         aria-hidden="true"
@@ -372,18 +427,62 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onChangeView(isCockpit ? 'chase' : 'cockpit');
-            }}
-            title="Switch between Chase and Cockpit camera"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#070b14]/80 border border-white/12 text-[11px] font-medium text-slate-200 hover:text-white hover:bg-white/[0.1] transition-colors cursor-pointer"
-          >
-            <Eye className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-            <span>{isCockpit ? 'Cockpit' : 'Chase'}</span>
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setViewMenuOpen((v) => !v);
+                setFleetMenuOpen(false);
+                setWarpMenuOpen(false);
+              }}
+              aria-expanded={viewMenuOpen}
+              title="Switch spacecraft camera view (V to cycle)"
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer ${
+                viewMenuOpen
+                  ? 'bg-sky-400/25 border-sky-400/50 text-white'
+                  : 'bg-[#070b14]/80 border-white/12 text-slate-200 hover:text-white hover:bg-white/[0.1]'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+              <span>{activeViewMeta.short}</span>
+              <ChevronDown
+                className={`w-3 h-3 text-slate-400 transition-transform ${
+                  viewMenuOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {viewMenuOpen && (
+              <div className="absolute left-0 top-full mt-2 w-44 rounded-2xl glass-panel-elevated p-1.5 space-y-0.5 z-40">
+                <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                  Camera View (V)
+                </div>
+                {SHIP_CAMERA_VIEWS.map((v) => {
+                  const active = state.view === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onChangeView(v.id);
+                        setViewMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-sky-400/22 text-white font-medium'
+                          : 'text-slate-200 hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -414,8 +513,25 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
         )}
       </div>
 
-      {/* TOP-RIGHT CORNER: Warp Map Popover + Exit Ship */}
+      {/* TOP-RIGHT CORNER: Flight Deck Toggle + Warp Map Popover + Exit Ship */}
       <div className="pointer-events-auto fixed top-3.5 right-3.5 sm:top-4 sm:right-5 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            setFlightDeckOpen((v) => !v);
+          }}
+          aria-pressed={flightDeckOpen}
+          title="Toggle Precision Flight Deck Avionics (F)"
+          className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer ${
+            flightDeckOpen
+              ? 'bg-emerald-400/20 border-emerald-400/45 text-emerald-100'
+              : 'bg-[#070b14]/80 border-white/12 text-slate-300 hover:text-white hover:bg-white/[0.1]'
+          }`}
+        >
+          <span>Deck</span>
+        </button>
+
         <div className="relative">
           <button
             type="button"
@@ -591,7 +707,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
           </span>
         </div>
         <div className="font-mono text-[10px] text-slate-400/90 drop-shadow">
-          Move mouse to steer · Click/L for 360° lock · Alt hold UI · WASD fly · ↑↓←→ turn · Shift/Space boost · Z stop · 1–8 jump
+          Mouse steer · L lock · V camera · F deck · WASD fly · Shift/Space boost · Z stop · 1–8 jump
         </div>
       </div>
     </div>

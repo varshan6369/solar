@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExoplanetRecord } from '../astronomy/exoplanets';
 import {
+  CreateRoomOptions,
   explorationRoomClient,
   extractRoomCode,
   RoomPeer,
@@ -205,9 +206,13 @@ export function useRoomSync({
     ]
   );
 
+  const handleCreateRoom = useCallback((options: CreateRoomOptions) => {
+    explorationRoomClient.createRoom(options);
+  }, []);
+
   const handleJoinRoom = useCallback((code: string, callsign: string, passcode?: string) => {
     const clean = extractRoomCode(code);
-    explorationRoomClient.join(clean, callsign, passcode);
+    explorationRoomClient.joinRoom(clean, callsign, passcode);
     try {
       const url = new URL(window.location.href);
       if (clean.length >= 4) {
@@ -307,6 +312,7 @@ export function useRoomSync({
     peerWarpRequest,
     remoteLeaderCameraPose,
     handleBroadcastCameraPose,
+    handleCreateRoom,
     handleJoinRoom,
     handleLeaveRoom,
     handleJumpToPeer,

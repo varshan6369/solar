@@ -167,7 +167,7 @@ export const UNIFIED_CREDITS_REGISTRY: readonly UnifiedCreditEntry[] = [
     license: 'Public Domain (NASA)',
     url: 'https://science.nasa.gov/missions/europa-clipper/europa-clipper-resources/europa-clipper-downloadable-3d-model/',
     details:
-      'Post–December 3, 2026 Earth gravity assist heliocentric cruise state ("In cruise · Arrives Jupiter April 2030") plus dashed "Planned 2030+ Europa flyby tour".',
+      'Post–December 3, 2026 Earth gravity assist heliocentric cruise state ("In cruise · Arrives Jupiter April 11, 2030") plus dashed "Planned 2030+ tour (49 Europa flybys)".',
   },
   {
     id: 'perseverance-model',
@@ -265,19 +265,19 @@ export const UNIFIED_CREDITS_REGISTRY: readonly UnifiedCreditEntry[] = [
     license: 'Peer-Reviewed Citation',
     url: 'https://doi.org/10.3847/1538-4357/acdc98',
     doi: '10.3847/1538-4357/acdc98',
-    details: 'VLBI parallax 0.53 ± 0.06 mas (~6,200 ly) for PSR B0531+21 (Crab Pulsar, 33.3924123 ms ATNF).',
+    details: 'VLBI parallax 0.53 ± 0.06 mas (~6,200 (+720 / −590) ly; 1.90 +0.22/−0.18 kpc) for PSR B0531+21 (Crab Pulsar, 33.3924123 ms ATNF).',
   },
   {
     id: 'doi-siebert-st218',
     category: 'science-paper',
     title: 'Stephenson 2-18 Revised Luminosity & Radius — Siebert et al.',
-    source: 'arXiv / A&A · DOI 10.48550/arXiv.2609.31362 · 10.1051/0004-6361/202555975',
+    source: 'arXiv · DOI 10.48550/arXiv.2609.31362',
     author: 'Siebert et al.',
-    license: 'Peer-Reviewed Citation',
-    url: 'https://doi.org/10.1051/0004-6361/202555975',
-    doi: '10.1051/0004-6361/202555975',
+    license: 'Preprint Citation',
+    url: 'https://doi.org/10.48550/arXiv.2609.31362',
+    doi: '10.48550/arXiv.2609.31362',
     details:
-      'Revised SED modeling yields 321,000 ± 115,000 L☉ at ~3,200 K, implying ~1,840 (+310 / −360) R☉ (~1,480–2,150 R☉). Also indexed at https://doi.org/10.48550/arXiv.2609.31362.',
+      'Molecular circumstellar environment & SED modeling (spectrum-fit estimate, not direct interferometric diameter) yields 321,000 ± 115,000 L☉ at ~3,200 K, implying ~1,840 (+310 / −360) R☉ (~1,480–2,150 R☉).',
   },
   {
     id: 'doi-shemmer-ton618',

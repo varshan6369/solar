@@ -2,8 +2,9 @@
  * DEM Relief LOD, Frequency Split & VRAM Accounting (PR 4).
  *
  * Safari & Mobile safe height upload:
- *   - Preferred universal format: RG8 packed 16-bit (hi/lo byte split, shader decode)
- *   - Optional probed float format: R16F only when OES_texture_float_linear is verified
+ *   - Preferred universal format: RG8 packed 16-bit (NearestFilter + manual 4-tap bilinear shader decode)
+ *   - Optional probed float format: R16F only when EXT_color_buffer_half_float / EXT_color_buffer_float is verified
+ *     (R16F texture sampling itself is core in WebGL2)
  *
  * Complete VRAM accounting (counts albedo + source height + cached Sobel normal map):
  *   - Base albedo 2K RGBA8 w/ mips: ~11.18 MB
@@ -55,9 +56,13 @@ export const SURFACE_MICRODETAIL_DISCLOSURE =
 
 export type HeightUploadFormat = 'RG8_PACKED' | 'R16F';
 
-export function selectSafeHeightUploadFormat(hasFloatLinear: boolean, preferPacked = true): HeightUploadFormat {
-  if (preferPacked || !hasFloatLinear) return 'RG8_PACKED';
+export function selectSafeHeightUploadFormat(hasColorBufferFloat: boolean, preferPacked = true): HeightUploadFormat {
+  if (preferPacked || !hasColorBufferFloat) return 'RG8_PACKED';
   return 'R16F';
+}
+
+export function getHeightTextureFilterMode(format: HeightUploadFormat): 'nearest' | 'linear' {
+  return format === 'RG8_PACKED' ? 'nearest' : 'linear';
 }
 
 export function decodePackedRg8Height(hiByte: number, loByte: number): number {
@@ -70,6 +75,61 @@ export function encodePackedRg8Height(norm01: number): [number, number] {
   const q = Math.round(Math.max(0, Math.min(1, norm01)) * 65535);
   return [(q >> 8) & 0xff, q & 0xff];
 }
+
+/**
+ * Manual 4-tap bilinear decode for NearestFilter-sampled RG8 packed height textures.
+ * Prevents byte-wrap spikes (e.g., hi=0/lo=255 blending with hi=1/lo=0 under hardware linear filtering).
+ */
+export function decodePackedRg8Bilinear(
+  sampleRg: (ix: number, iy: number) => readonly [number, number],
+  u: number,
+  v: number,
+  width = DEM_WIDTH,
+  height = DEM_HEIGHT
+): number {
+  const px = u * width - 0.5;
+  const py = v * height - 0.5;
+  const x0 = Math.floor(px);
+  const y0 = Math.floor(py);
+  const fx = px - x0;
+  const fy = py - y0;
+  const wrapX = (x: number) => ((x % width) + width) % width;
+  const clampY = (y: number) => Math.max(0, Math.min(height - 1, y));
+
+  const [r00, g00] = sampleRg(wrapX(x0), clampY(y0));
+  const [r10, g10] = sampleRg(wrapX(x0 + 1), clampY(y0));
+  const [r01, g01] = sampleRg(wrapX(x0), clampY(y0 + 1));
+  const [r11, g11] = sampleRg(wrapX(x0 + 1), clampY(y0 + 1));
+
+  const h00 = decodePackedRg8Height(r00, g00);
+  const h10 = decodePackedRg8Height(r10, g10);
+  const h01 = decodePackedRg8Height(r01, g01);
+  const h11 = decodePackedRg8Height(r11, g11);
+
+  const h0 = h00 + (h10 - h00) * fx;
+  const h1 = h01 + (h11 - h01) * fx;
+  return h0 + (h1 - h0) * fy;
+}
+
+export const GLSL_SAMPLE_PACKED_RG8_BILINEAR = /* glsl */ `
+float decodeRg8Pair(vec2 rg) {
+  float hi = floor(clamp(rg.r, 0.0, 1.0) * 255.0 + 0.5);
+  float lo = floor(clamp(rg.g, 0.0, 1.0) * 255.0 + 0.5);
+  return (hi * 256.0 + lo) / 65535.0;
+}
+
+float samplePackedRg8Bilinear(sampler2D demTex, vec2 uv, vec2 texSize) {
+  vec2 texel = uv * texSize - 0.5;
+  vec2 f = fract(texel);
+  vec2 base = (floor(texel) + 0.5) / texSize;
+  vec2 step = 1.0 / texSize;
+  float h00 = decodeRg8Pair(texture2D(demTex, base).rg);
+  float h10 = decodeRg8Pair(texture2D(demTex, base + vec2(step.x, 0.0)).rg);
+  float h01 = decodeRg8Pair(texture2D(demTex, base + vec2(0.0, step.y)).rg);
+  float h11 = decodeRg8Pair(texture2D(demTex, base + step).rg);
+  return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
+`;
 
 export interface ReliefVramBreakdown {
   albedoBytes: number;

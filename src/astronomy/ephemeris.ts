@@ -133,6 +133,25 @@ export function auToSceneRadius(rAU: number): number {
   return 5.2 + 13.6 * Math.pow(rAU, 0.62);
 }
 
+/** Linear 1:1 AU-to-scene factor preserving exact heliocentric spacing ratios (Earth = 18 u, Neptune = 541 u). */
+export const TRUE_AU_SCENE_UNITS = 18.0;
+
+/**
+ * Maps real AU orbital 3D vector to exact linear Three.js coordinates (zero distance compression)
+ * while preserving exact heliocentric direction and orbital ratios.
+ */
+export function eclipticAuToTrueScalePosition(
+  xAU: number,
+  yAU: number,
+  zAU: number
+): { sceneX: number; sceneY: number; sceneZ: number } {
+  return {
+    sceneX: xAU * TRUE_AU_SCENE_UNITS,
+    sceneY: zAU * TRUE_AU_SCENE_UNITS,
+    sceneZ: -yAU * TRUE_AU_SCENE_UNITS,
+  };
+}
+
 /**
  * Maps real AU orbital 3D vector to compressed Three.js coordinates while
  * preserving exact heliocentric direction (ecliptic longitude & inclination).
@@ -394,7 +413,8 @@ export function computeCometTailMillionKm(activity: number): number {
 export function sampleOrbitFromElements(
   el: OrbitalElementsJ2000,
   jd: number,
-  segments = 192
+  segments = 192,
+  scaleMode: 'true-1to1' | 'comparison' = 'comparison'
 ): Float32Array {
   const T = (jd - 2451545.0) / 36525.0;
   const a = el.a + el.aDot * T;
@@ -412,6 +432,8 @@ export function sampleOrbitFromElements(
   const sini = Math.sin(inc);
   const sqrtOneMinusESq = Math.sqrt(Math.max(0, 1 - e * e));
 
+  const mapPos =
+    scaleMode === 'true-1to1' ? eclipticAuToTrueScalePosition : eclipticAuToScenePosition;
   const positions = new Float32Array(segments * 3);
   for (let idx = 0; idx < segments; idx++) {
     const E = (idx / segments) * Math.PI * 2;
@@ -426,7 +448,7 @@ export function sampleOrbitFromElements(
       (-sinw * sinO + cosw * cosO * cosi) * yOrb;
     const zAU = sinw * sini * xOrb + cosw * sini * yOrb;
 
-    const { sceneX, sceneY, sceneZ } = eclipticAuToScenePosition(xAU, yAU, zAU);
+    const { sceneX, sceneY, sceneZ } = mapPos(xAU, yAU, zAU);
     positions[idx * 3] = sceneX;
     positions[idx * 3 + 1] = sceneY;
     positions[idx * 3 + 2] = sceneZ;
@@ -441,12 +463,15 @@ export function sampleOrbitFromElements(
 export function sampleOrbitPath(
   planetId: PlanetId,
   jd: number,
-  segments = 192
+  segments = 192,
+  scaleMode: 'true-1to1' | 'comparison' = 'comparison'
 ): Float32Array {
   const body = CELESTIAL_BODIES[planetId];
   const el = body.elements;
   if (!el) return new Float32Array(0);
 
+  const mapPos =
+    scaleMode === 'true-1to1' ? eclipticAuToTrueScalePosition : eclipticAuToScenePosition;
   const periodDays = body.orbitalPeriodDays;
   const halfPeriod = periodDays * 0.5;
   if (
@@ -459,14 +484,15 @@ export function sampleOrbitPath(
       const frac = i / segments;
       const sampleJd = i === segments ? jd - halfPeriod : jd - halfPeriod + frac * periodDays;
       const st = computePlanetState(planetId, sampleJd);
-      out[i * 3] = st.sceneX;
-      out[i * 3 + 1] = st.sceneY;
-      out[i * 3 + 2] = st.sceneZ;
+      const pos = scaleMode === 'true-1to1' ? mapPos(st.xAU, st.yAU, st.zAU) : st;
+      out[i * 3] = pos.sceneX;
+      out[i * 3 + 1] = pos.sceneY;
+      out[i * 3 + 2] = pos.sceneZ;
     }
     return out;
   }
 
-  return sampleOrbitFromElements(el, jd, segments);
+  return sampleOrbitFromElements(el, jd, segments, scaleMode);
 }
 
 /**

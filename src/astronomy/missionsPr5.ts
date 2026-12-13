@@ -50,8 +50,8 @@ export const PR5_MISSIONS: Record<Pr5MissionSpec['id'], Pr5MissionSpec> = {
     name: 'Europa Clipper',
     operator: 'NASA / JPL-Caltech',
     glbUrl: '/models/europa_clipper.glb',
-    statusLabel: 'In cruise · Arrives Jupiter April 2030',
-    trajectoryDisclosure: 'Planned 2030+ Europa flyby tour',
+    statusLabel: 'In cruise · Arrives Jupiter April 11, 2030',
+    trajectoryDisclosure: 'Planned 2030+ tour (49 Europa flybys)',
     url: 'https://science.nasa.gov/missions/europa-clipper/europa-clipper-resources/europa-clipper-downloadable-3d-model/',
     accentColor: '#38BDF8',
   },
@@ -186,8 +186,8 @@ export function computeEuropaClipperCruiseState(jd: number): {
     rawFrac < 0
       ? 'Pre–Dec 2026 Earth flyby cruise'
       : rawFrac <= 1
-        ? 'In cruise · Arrives Jupiter April 2030'
-        : 'In Jupiter science orbit · Planned 2030+ Europa flyby tour';
+        ? 'In cruise · Arrives Jupiter April 11, 2030'
+        : 'In Jupiter science orbit · Planned 2030+ tour (49 Europa flybys)';
   return {
     statusLabel,
     cruiseFraction: frac,

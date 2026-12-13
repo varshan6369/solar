@@ -30,6 +30,7 @@ import {
   createVoidBoundaryWisps,
   UpdatableWebLayer,
 } from './cosmicWebShaders';
+import { createRealGalaxyLayer } from './realGalaxyLayer';
 
 export interface ExtragalacticStageHandles {
   root: THREE.Group;
@@ -1090,6 +1091,20 @@ export function createExtragalacticStage(
   cosmicWebRoot.add(cwSwarmLayer.group);
   disposables.push({ dispose: () => cwSwarmLayer.dispose() });
 
+  // Real-sky NED/CF4/2MRS extragalactic landmark catalog layers scaled to each tier's exact Mpc ratio
+  // (1 Mpc = 3.26156 Mly: Virgo 0.50 Mly/u -> 6.523 u/Mpc, Supercluster 2.0 Mly/u -> 1.631 u/Mpc, Cosmic Web 12 Mly/u -> 0.272 u/Mpc)
+  const vgRealGalaxies = createRealGalaxyLayer(6.523, 5.0);
+  virgoRoot.add(vgRealGalaxies.group);
+  disposables.push({ dispose: () => vgRealGalaxies.dispose() });
+
+  const scRealGalaxies = createRealGalaxyLayer(1.631, 4.4);
+  superclusterRoot.add(scRealGalaxies.group);
+  disposables.push({ dispose: () => scRealGalaxies.dispose() });
+
+  const cwRealGalaxies = createRealGalaxyLayer(0.272, 3.8);
+  cosmicWebRoot.add(cwRealGalaxies.group);
+  disposables.push({ dispose: () => cwRealGalaxies.dispose() });
+
   return {
     root,
     localGroupRoot,
@@ -1144,14 +1159,17 @@ export function createExtragalacticStage(
         lgStreamsLayer?.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         lgSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
       } else if (activeTier === 'virgo') {
+        vgRealGalaxies.group.visible = webSettings.showGalaxies;
         vgDeepField.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         vgWebLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         vgSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
       } else if (activeTier === 'supercluster') {
+        scRealGalaxies.group.visible = webSettings.showGalaxies;
         scGalCloud.visible = webSettings.showGalaxies;
         scWebLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         scSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
       } else if (activeTier === 'cosmicweb') {
+        cwRealGalaxies.group.visible = webSettings.showGalaxies;
         cwWebLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         cwSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         for (let i = 0; i < cwVoidWisps.length; i++) {

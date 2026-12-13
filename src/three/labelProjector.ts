@@ -639,15 +639,22 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
     const solarDetailAlpha = warpState.active ? 1.0 : 1.0 - bridgeVis;
     const showSolarDetails = labelsVis && solarDetailAlpha > 0.15;
 
+    const autoMarkersActive =
+      !propsRef.current.spaceship?.active && (propsRef.current.markerMode ?? 'auto') !== 'off';
     for (const id of BODY_ORDER) {
       getBodyWorldPos(id, scratch.vec2);
       const radius = CELESTIAL_BODIES[id].sceneRadius;
+      const showThisLabel = autoMarkersActive
+        ? false
+        : id === 'sun'
+          ? labelsVis
+          : showSolarDetails;
       projectLabel(
         id,
         scratch.vec2,
         id === 'sun' ? radius * solarDetailAlpha + 2.4 : radius + 0.85,
-        id === 'sun' ? labelsVis : showSolarDetails,
-        curSelected === id || hoveredId === id,
+        showThisLabel,
+        !autoMarkersActive && (curSelected === id || hoveredId === id),
         vw,
         vh
       );

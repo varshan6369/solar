@@ -234,4 +234,40 @@ export const TREK_LAYER_ALLOWLIST: Record<string, TrekLayerSpec> = {
     maxZoom: 5,
     mime: 'image/jpeg',
   },
+  // Runtime quadtree ID aliases mapped directly to verified NASA Trek WMTS layers
+  'moon-lro': {
+    body: 'Moon',
+    layer: 'LRO_WAC_Mosaic_Global_303ppd_v02',
+    ext: 'jpg',
+    maxZoom: 6,
+    mime: 'image/jpeg',
+  },
+  'mars-viking': {
+    body: 'Mars',
+    layer: 'Mars_Viking_MDIM21_ClrMosaic_global_232m',
+    ext: 'jpg',
+    maxZoom: 6,
+    mime: 'image/jpeg',
+  },
+  'mars-mola': {
+    body: 'Mars',
+    layer: 'Mars_MGS_MOLA_ClrShade_merge_global_463m',
+    ext: 'jpg',
+    maxZoom: 6,
+    mime: 'image/jpeg',
+  },
+  'ceres-dawn': {
+    body: 'Ceres',
+    layer: 'Ceres_Dawn_FC_HAMO_ClrShade_DLR_Global_60ppd_Oct2016',
+    ext: 'jpg',
+    maxZoom: 5,
+    mime: 'image/jpeg',
+  },
+  'vesta-dawn': {
+    body: 'Vesta',
+    layer: 'Vesta_Dawn_FC_HAMO_Mosaic_Global_74ppd',
+    ext: 'jpg',
+    maxZoom: 5,
+    mime: 'image/jpeg',
+  },
 };

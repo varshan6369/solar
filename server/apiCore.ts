@@ -8,6 +8,21 @@ import {
   TREK_LAYER_ALLOWLIST,
   TrekLayerSpec,
 } from './catalogData.ts';
+import {
+  HORIZONS_PLANET_NAIF_IDS,
+  parseHorizonsVectorWindow,
+} from '../src/astronomy/horizonsVectors.ts';
+import {
+  buildUpstreamHipsUrl,
+  HIPS_SURVEYS,
+  hipsTileCount,
+  type SkySurveyId,
+} from '../src/astronomy/healpix.ts';
+import {
+  LANDMARK_GALAXY_CATALOG,
+  parseVizieRTsvCatalog,
+  PLANCK_H0_KM_S_MPC,
+} from '../src/astronomy/galaxyCatalog.ts';
 
 const USER_AGENT = 'Helios-3D-Astronomy-Explorer/1.0 (https://lucifer-solar.vercel.app)';
 const AU_KM = 149_597_870.7;
@@ -27,6 +42,8 @@ const lastRefreshByKey = new Map<string, number>();
 
 const trekTileCache = new Map<string, { buf: Buffer; mime: string }>();
 const MAX_TREK_TILES = 180;
+const hipsTileCache = new Map<string, { buf: Buffer; mime: string }>();
+const MAX_HIPS_TILES = 160;
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const GENERAL_RATE_LIMIT_MAX = 120;
@@ -44,6 +61,7 @@ export function clearApiCachesForTest(): void {
   responseCache.clear();
   lastRefreshByKey.clear();
   trekTileCache.clear();
+  hipsTileCache.clear();
   ipHits.clear();
 }
 
@@ -350,8 +368,9 @@ export async function handleApiRequest(
     return;
   }
 
-  const isTrekRoute = pathname.startsWith('/api/trek/tile/');
-  const rl = checkRateLimit(req, isTrekRoute ? 'trek' : 'general');
+  const isTileRoute =
+    pathname.startsWith('/api/trek/tile/') || pathname.startsWith('/api/hips/');
+  const rl = checkRateLimit(req, isTileRoute ? 'trek' : 'general');
   res.setHeader('X-RateLimit-Remaining', String(rl.remaining));
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfterSec));
@@ -1129,6 +1148,224 @@ export async function handleApiRequest(
       res.end();
       return;
     }
+  }
+
+  // ── 9. JPL Horizons Windowed Planetary State Vectors ─────────────────────
+  if (pathname === '/api/jpl/vectors') {
+    const body = (url.searchParams.get('body') || 'earth').toLowerCase();
+    const naifId = HORIZONS_PLANET_NAIF_IDS[body];
+    if (!naifId) {
+      sendJson(res, 400, { error: 'Unknown body identifier.' }, 'no-store, max-age=0');
+      return;
+    }
+    const startRaw = url.searchParams.get('start') || new Date().toISOString().slice(0, 10);
+    const stopRaw =
+      url.searchParams.get('stop') ||
+      new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    const stepRaw = url.searchParams.get('step') || '1d';
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    const stepRe = /^\d{1,3}[dhm]$/i;
+    if (!dateRe.test(startRaw) || !dateRe.test(stopRaw) || !stepRe.test(stepRaw)) {
+      sendJson(res, 400, { error: 'Invalid date range or step size.' }, 'no-store, max-age=0');
+      return;
+    }
+
+    const centerParam = (url.searchParams.get('center') || 'helio').toLowerCase();
+    let centerFrame: 'heliocentric' | 'ssb';
+    let centerNaifId: string;
+    if (centerParam === 'helio' || centerParam === 'heliocentric') {
+      centerFrame = 'heliocentric';
+      centerNaifId = '500@10';
+    } else if (centerParam === 'ssb' || centerParam === 'barycentric') {
+      centerFrame = 'ssb';
+      centerNaifId = '500@0';
+    } else {
+      sendJson(res, 400, { error: 'Invalid center frame. Use helio or ssb.' }, 'no-store, max-age=0');
+      return;
+    }
+
+    const cacheKey = `horizons-vec:${centerFrame}:${body}:${startRaw}:${stopRaw}:${stepRaw}`;
+    const cached = getCached(cacheKey, bypass);
+    if (cached) {
+      sendJson(res, 200, cached, 'public, s-maxage=3600, max-age=1800');
+      return;
+    }
+
+    const qs = new URLSearchParams({
+      format: 'text',
+      COMMAND: `'${naifId}'`,
+      MAKE_EPHEM: 'YES',
+      EPHEM_TYPE: 'VECTORS',
+      CENTER: `'${centerNaifId}'`,
+      REF_PLANE: `'ECLIPTIC'`,
+      OUT_UNITS: `'AU-D'`,
+      VEC_TABLE: `'2'`,
+      CSV_FORMAT: `'YES'`,
+      START_TIME: `'${startRaw}'`,
+      STOP_TIME: `'${stopRaw}'`,
+      STEP_SIZE: `'${stepRaw}'`,
+    });
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const upstream = await fetchImpl(
+        `https://ssd.jpl.nasa.gov/api/horizons.api?${qs.toString()}`,
+        { headers: { 'User-Agent': USER_AGENT }, signal: controller.signal }
+      );
+      clearTimeout(timer);
+      if (upstream.ok) {
+        const text = await upstream.text();
+        const samples = parseHorizonsVectorWindow(text);
+        if (samples.length > 0) {
+          const payload = {
+            bodyId: body,
+            naifId,
+            centerFrame,
+            centerNaifId,
+            source: 'horizons-live' as const,
+            fetchedAtIso: new Date().toISOString(),
+            samples,
+          };
+          setCached(cacheKey, payload, 6 * 3600_000);
+          sendJson(res, 200, payload, 'public, s-maxage=3600, max-age=1800');
+          return;
+        }
+      }
+    } catch {
+      // Fall through to honest analytical fallback response
+    }
+
+    sendJson(
+      res,
+      200,
+      {
+        bodyId: body,
+        naifId,
+        centerFrame,
+        centerNaifId,
+        source: 'analytical-fallback' as const,
+        fetchedAtIso: new Date().toISOString(),
+        samples: [],
+      },
+      'no-store, max-age=0'
+    );
+    return;
+  }
+
+  // ── 10. HiPS / HEALPix All-Sky Survey Plate Proxy (DSS2 / 2MASS) ──────────
+  const hipsMatch = pathname.match(/^\/api\/hips\/([a-z0-9-]+)\/(\d)\/(\d{1,7})$/);
+  if (hipsMatch) {
+    const survey = hipsMatch[1] as Exclude<SkySurveyId, 'minimal-stars'>;
+    const order = Number(hipsMatch[2]);
+    const npix = Number(hipsMatch[3]);
+    const spec = HIPS_SURVEYS[survey];
+    if (!spec || !Number.isInteger(order) || order < 0 || order > spec.maxOrder) {
+      sendJson(res, 400, { error: 'Invalid HiPS survey or order.' }, 'no-store, max-age=0');
+      return;
+    }
+    const maxTiles = hipsTileCount(order);
+    if (!Number.isInteger(npix) || npix < 0 || npix >= maxTiles) {
+      sendJson(res, 400, { error: 'HEALPix index out of range.' }, 'no-store, max-age=0');
+      return;
+    }
+
+    const tileKey = `${survey}:${order}:${npix}`;
+    const hit = hipsTileCache.get(tileKey);
+    if (hit) {
+      hipsTileCache.delete(tileKey);
+      hipsTileCache.set(tileKey, hit);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', hit.mime);
+      res.setHeader('Cache-Control', 'public, s-maxage=86400, max-age=86400');
+      res.end(hit.buf);
+      return;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const upstream = await fetchImpl(buildUpstreamHipsUrl(survey, order, npix), {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!upstream.ok) {
+        res.statusCode = upstream.status === 404 ? 404 : 502;
+        res.setHeader('Cache-Control', 'no-store, max-age=0');
+        res.end();
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      const mime = spec.ext === 'png' ? 'image/png' : 'image/jpeg';
+      if (buf.length > 0 && buf.length < 3_000_000) {
+        if (hipsTileCache.size >= MAX_HIPS_TILES) {
+          const oldest = hipsTileCache.keys().next().value;
+          if (oldest) hipsTileCache.delete(oldest);
+        }
+        hipsTileCache.set(tileKey, { buf, mime });
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Cache-Control', 'public, s-maxage=86400, max-age=86400');
+      res.end(buf);
+      return;
+    } catch {
+      res.statusCode = 504;
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      res.end();
+      return;
+    }
+  }
+
+  // ── 11. CDS VizieR TAP Galaxy Catalogs (2MRS / Cosmicflows-4) ─────────────
+  const catMatch = pathname.match(/^\/api\/catalog\/(2mrs|cf4)$/);
+  if (catMatch) {
+    const catId = catMatch[1] as '2mrs' | 'cf4';
+    const limitParam = Number(url.searchParams.get('limit') || '1200');
+    const limit = Math.max(50, Math.min(3000, Number.isFinite(limitParam) ? Math.floor(limitParam) : 1200));
+    const cacheKey = `galaxy-cat:${catId}:${limit}`;
+    const cached = getCached(cacheKey, bypass);
+    if (cached) {
+      sendJson(res, 200, cached, 'public, s-maxage=86400, max-age=43200');
+      return;
+    }
+
+    const adql =
+      catId === '2mrs'
+        ? `SELECT TOP ${limit} ID, RAJ2000, DEJ2000, cz FROM "J/ApJS/199/26/table1" WHERE cz > 100 AND cz < 35000`
+        : `SELECT TOP ${limit} PGC, RAJ2000, DEJ2000, DM, Vcmb FROM "J/ApJ/944/94/table2" WHERE DM > 15 AND DM < 40`;
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      const tapUrl = `https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=tsv&QUERY=${encodeURIComponent(adql)}`;
+      const upstream = await fetchImpl(tapUrl, {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (upstream.ok) {
+        const tsv = await upstream.text();
+        const galaxies = parseVizieRTsvCatalog(tsv, catId, PLANCK_H0_KM_S_MPC);
+        if (galaxies.length >= 25) {
+          const payload = {
+            source: catId === '2mrs' ? ('2mrs-live' as const) : ('cf4-live' as const),
+            fetchedAtIso: new Date().toISOString(),
+            hubbleConstant: PLANCK_H0_KM_S_MPC,
+            galaxies,
+          };
+          setCached(cacheKey, payload, 24 * 3600_000);
+          sendJson(res, 200, payload, 'public, s-maxage=86400, max-age=43200');
+          return;
+        }
+      }
+    } catch {
+      // Fall through to honest curated landmark snapshot
+    }
+
+    sendJson(res, 200, LANDMARK_GALAXY_CATALOG, 'no-store, max-age=0');
+    return;
   }
 
   sendJson(res, 404, { error: 'API route not found.' }, 'no-store, max-age=0');

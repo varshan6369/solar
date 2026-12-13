@@ -16,8 +16,46 @@ export type ShipHullId =
   | 'parker'
   | 'voyager'
   | 'cassini'
-  | 'juno';
-export type ShipCameraView = 'chase' | 'cockpit';
+  | 'juno'
+  | 'valkyrie'
+  | 'solaris'
+  | 'hyperion'
+  | 'phantom'
+  | 'europa_clipper';
+
+export const SHIP_HULL_IDS: ReadonlyArray<ShipHullId> = [
+  'interceptor',
+  'cruiser',
+  'saturnv',
+  'starship',
+  'falcon',
+  'sentinel',
+  'hubble',
+  'jwst',
+  'iss',
+  'parker',
+  'voyager',
+  'cassini',
+  'juno',
+  'valkyrie',
+  'solaris',
+  'hyperion',
+  'phantom',
+  'europa_clipper',
+];
+export type ShipCameraView = 'chase' | 'cockpit' | 'wing' | 'top' | 'cinematic';
+
+export const SHIP_CAMERA_VIEWS: ReadonlyArray<{
+  id: ShipCameraView;
+  label: string;
+  short: string;
+}> = [
+  { id: 'chase', label: 'Chase', short: 'Chase' },
+  { id: 'cockpit', label: 'Cockpit', short: 'Cockpit' },
+  { id: 'wing', label: 'Wing Cam', short: 'Wing' },
+  { id: 'top', label: 'Tactical Top', short: 'Top' },
+  { id: 'cinematic', label: 'Front 3/4', short: 'Front' },
+];
 
 export const SHIP_HULL_CATALOG: ReadonlyArray<{
   id: ShipHullId;
@@ -83,12 +121,24 @@ export const SHIP_HULL_CATALOG: ReadonlyArray<{
     scale: 2.2,
     rot: [Math.PI * 0.5, 0, 0],
   },
+  {
+    id: 'europa_clipper',
+    label: 'Europa Clipper',
+    sub: 'NASA 3D · Dual-Wing Ocean-World Probe',
+    glbUrl: '/models/europa_clipper.glb',
+    scale: 2.1,
+    rot: [Math.PI * 0.5, 0, 0],
+  },
   { id: 'interceptor', label: 'Interceptor', sub: 'Aerospace Delta Craft' },
   { id: 'cruiser', label: 'Aether Cruiser', sub: 'Dual-Ring Deep-Space Ship' },
   { id: 'saturnv', label: 'Saturn V Rocket', sub: 'Apollo Heavy-Lift 3-Stage Rocket' },
   { id: 'starship', label: 'Heavy Starship', sub: 'Stainless Heatshield Rocket' },
   { id: 'falcon', label: 'Orbital Booster', sub: 'Reusable Two-Stage Rocket' },
   { id: 'sentinel', label: 'Comm Satellite', sub: 'Dual-Array Ka-Band Satellite' },
+  { id: 'valkyrie', label: 'Valkyrie X-Wing', sub: 'Forward-Swept Quad-Wing Fighter' },
+  { id: 'solaris', label: 'Solaris Sailer', sub: 'Golden Hex Solar-Sail Cruiser' },
+  { id: 'hyperion', label: 'Hyperion Corvette', sub: 'Twin-Nacelle Warp Explorer' },
+  { id: 'phantom', label: 'Phantom Needle', sub: 'Stealth Manta Recon Craft' },
 ];
 
 export interface SpaceshipControlState {
@@ -130,6 +180,17 @@ export interface SpaceshipTelemetry {
   boosting: boolean;
   warpActive: boolean;
   speedNorm: number;
+  nearestBodyId?: string;
+  nearestBodyName?: string;
+  altitudeKm?: number;
+  gravityAccelMs2?: number;
+  dragAccelMs2?: number;
+  atmosphereDensityKgM3?: number;
+  contactState?: 'clear' | 'atmosphere' | 'impact';
+  timeToImpactS?: number | null;
+  deltaVMs?: number;
+  progradeOffsetX?: number;
+  progradeOffsetY?: number;
 }
 
 export const UNIVERSE_TIERS: ReadonlyArray<{
@@ -1004,6 +1065,306 @@ export function createPlayerSpaceshipRig(
   shipPivot.add(sentinel);
 
   // =========================================================================
+  // HULL 7: VALKYRIE X-WING (forward-swept quad-wing delta fighter, faces -Z)
+  // =========================================================================
+  const matAccentViolet = new THREE.MeshStandardMaterial({
+    color: '#c084fc',
+    emissive: '#9333ea',
+    emissiveIntensity: 0.72,
+    metalness: 0.25,
+    roughness: 0.3,
+  });
+  const matSailGold = new THREE.MeshPhysicalMaterial({
+    color: '#d9a441',
+    emissive: '#6e450c',
+    emissiveIntensity: 0.22,
+    metalness: 0.78,
+    roughness: 0.22,
+    clearcoat: 0.6,
+    transparent: true,
+    opacity: 0.84,
+    side: THREE.DoubleSide,
+  });
+
+  const valkyrie = new THREE.Group();
+  valkyrie.name = 'ship-valkyrie';
+  valkyrie.visible = false;
+  {
+    const core = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.28, 2.1, 6),
+      matHullDark
+    );
+    core.rotation.x = Math.PI / 2;
+    core.scale.set(1.18, 0.68, 1.0);
+    valkyrie.add(core);
+
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.17, 1.05, 6), matHullSlate);
+    nose.rotation.x = -Math.PI / 2;
+    nose.scale.set(1.05, 0.62, 1.0);
+    nose.position.set(0, -0.02, -1.52);
+    valkyrie.add(nose);
+
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.21, 16, 12), matCanopy);
+    canopy.scale.set(0.86, 0.54, 1.95);
+    canopy.position.set(0, 0.14, -0.45);
+    valkyrie.add(canopy);
+
+    const dorsalSpine = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 1.35), matHullStainless);
+    dorsalSpine.position.set(0, 0.18, 0.42);
+    valkyrie.add(dorsalSpine);
+
+    // Quad X-canted forward-swept wings + wingtip plasma cannon pods
+    for (const sideX of [-1, 1] as const) {
+      for (const sideY of [-1, 1] as const) {
+        const wingPivot = new THREE.Group();
+        wingPivot.position.set(sideX * 0.18, sideY * 0.08, 0.36);
+        wingPivot.rotation.z = sideX * sideY * 0.38;
+
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.036, 0.52), matHullSlate);
+        wing.position.set(sideX * 0.78, 0, -0.22);
+        wing.rotation.y = sideX * 0.36;
+        wingPivot.add(wing);
+
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.042, 0.06), matAccentCyan);
+        trim.position.set(sideX * 0.78, 0, -0.46);
+        trim.rotation.y = sideX * 0.36;
+        wingPivot.add(trim);
+
+        const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.92, 8), matHullStainless);
+        pod.rotation.x = Math.PI / 2;
+        pod.position.set(sideX * 1.48, 0, -0.48);
+        wingPivot.add(pod);
+
+        const tip = new THREE.Mesh(
+          new THREE.SphereGeometry(0.032, 8, 8),
+          sideX < 0 ? matStrobeRed : matStrobeGreen
+        );
+        tip.position.set(sideX * 1.48, 0, -0.94);
+        wingPivot.add(tip);
+        if (sideY > 0) strobeMeshes.push(tip);
+
+        valkyrie.add(wingPivot);
+      }
+    }
+
+    // Triple rear plasma afterburners
+    for (const ox of [-0.26, 0, 0.26]) {
+      const oy = ox === 0 ? 0.04 : -0.02;
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.24, 12), matHullDark);
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.set(ox, oy, 1.12);
+      valkyrie.add(nozzle);
+      addPlume(valkyrie, ox, oy, 1.24, ox === 0 ? 0.105 : 0.08, ox === 0 ? 1.55 : 1.2);
+    }
+  }
+  shipPivot.add(valkyrie);
+
+  // =========================================================================
+  // HULL 8: SOLARIS SAILER (golden hexagonal gossamer solar-sail cruiser, -Z)
+  // =========================================================================
+  const solaris = new THREE.Group();
+  solaris.name = 'ship-solaris';
+  solaris.visible = false;
+  const solarisSailGroup = new THREE.Group();
+  {
+    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.24, 2.35, 8), matHullStainless);
+    spire.rotation.x = Math.PI / 2;
+    spire.position.z = -0.1;
+    solaris.add(spire);
+
+    const bowOrb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), matAccentGold);
+    bowOrb.position.set(0, 0, -1.32);
+    solaris.add(bowOrb);
+
+    const reactorBand = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.045, 10, 24), matAccentCyan);
+    reactorBand.position.set(0, 0, 0.92);
+    solaris.add(reactorBand);
+
+    const coreGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.42, 12), matAccentGold);
+    coreGlow.rotation.x = Math.PI / 2;
+    coreGlow.position.set(0, 0, 0.25);
+    solaris.add(coreGlow);
+
+    // 6 translucent hexagonal golden solar sail petals arranged radially
+    const petalShape = new THREE.Shape();
+    petalShape.moveTo(0, 0.24);
+    petalShape.lineTo(0.46, 0.72);
+    petalShape.lineTo(0.32, 1.92);
+    petalShape.lineTo(-0.32, 1.92);
+    petalShape.lineTo(-0.46, 0.72);
+    petalShape.closePath();
+    const petalGeo = new THREE.ShapeGeometry(petalShape);
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const arm = new THREE.Group();
+      arm.rotation.z = ang;
+
+      const spar = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.022, 1.98, 6), matHullStainless);
+      spar.position.set(0, 1.02, 0.22);
+      spar.rotation.x = 0.28;
+      arm.add(spar);
+
+      const sail = new THREE.Mesh(petalGeo, matSailGold);
+      sail.position.set(0, 0.06, 0.22);
+      sail.rotation.x = 0.28;
+      arm.add(sail);
+
+      solarisSailGroup.add(arm);
+    }
+    solaris.add(solarisSailGroup);
+
+    const xenonNozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.14, 0.22, 16), matHullDark);
+    xenonNozzle.rotation.x = Math.PI / 2;
+    xenonNozzle.position.z = 1.1;
+    solaris.add(xenonNozzle);
+    addPlume(solaris, 0, 0, 1.22, 0.14, 1.65);
+  }
+  shipPivot.add(solaris);
+
+  // =========================================================================
+  // HULL 9: HYPERION CORVETTE (heavy twin-nacelle warp explorer, faces -Z)
+  // =========================================================================
+  const hyperion = new THREE.Group();
+  hyperion.name = 'ship-hyperion';
+  hyperion.visible = false;
+  const hyperionRadar = new THREE.Group();
+  {
+    const prow = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.34, 1.75), matHullWhite);
+    prow.position.set(0, 0, -0.35);
+    hyperion.add(prow);
+
+    const prowBevel = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.85, 4), matHullSlate);
+    prowBevel.rotation.x = -Math.PI / 2;
+    prowBevel.rotation.z = Math.PI / 4;
+    prowBevel.scale.set(1.18, 0.52, 1.0);
+    prowBevel.position.set(0, 0, -1.62);
+    hyperion.add(prowBevel);
+
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.26, 0.68), matHullStainless);
+    bridge.position.set(0, 0.27, -0.2);
+    hyperion.add(bridge);
+
+    const bridgeWindow = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.07, 0.06), matAccentCyan);
+    bridgeWindow.position.set(0, 0.31, -0.54);
+    hyperion.add(bridgeWindow);
+
+    // Rotating dorsal sensor array
+    hyperionRadar.position.set(0, 0.48, -0.15);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.22, 8), matHullDark);
+    hyperionRadar.add(mast);
+    const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.04, 0.08, 16), matAccentGold);
+    dish.position.set(0, 0.14, 0);
+    dish.rotation.x = 0.5;
+    hyperionRadar.add(dish);
+    hyperion.add(hyperionRadar);
+
+    // Twin outboard warp nacelles + plasma rails + quad ion drives
+    for (const side of [-1, 1] as const) {
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.09, 0.36), matHullSlate);
+      pylon.position.set(side * 0.68, 0.04, 0.24);
+      pylon.rotation.z = side * 0.2;
+      hyperion.add(pylon);
+
+      const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 2.25, 12), matHullWhite);
+      nacelle.rotation.x = Math.PI / 2;
+      nacelle.position.set(side * 1.12, 0.14, 0.48);
+      hyperion.add(nacelle);
+
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.08, 1.92), matAccentCyan);
+      rail.position.set(side * 1.12, 0.29, 0.46);
+      hyperion.add(rail);
+
+      const ram = new THREE.Mesh(new THREE.SphereGeometry(0.165, 12, 10), matAccentGold);
+      ram.position.set(side * 1.12, 0.14, -0.64);
+      hyperion.add(ram);
+
+      const strobe = new THREE.Mesh(
+        new THREE.SphereGeometry(0.04, 8, 8),
+        side < 0 ? matStrobeRed : matStrobeGreen
+      );
+      strobe.position.set(side * 1.32, 0.14, 0.45);
+      hyperion.add(strobe);
+      strobeMeshes.push(strobe);
+
+      addPlume(hyperion, side * 1.12, 0.14, 1.62, 0.14, 1.6);
+      addPlume(hyperion, side * 0.28, -0.02, 0.85, 0.09, 1.15);
+    }
+
+    const aftBlock = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.3, 0.56), matHullDark);
+    aftBlock.position.set(0, 0, 0.56);
+    hyperion.add(aftBlock);
+  }
+  shipPivot.add(hyperion);
+
+  // =========================================================================
+  // HULL 10: PHANTOM NEEDLE (stealth manta-ray recon craft, faces -Z)
+  // =========================================================================
+  const phantom = new THREE.Group();
+  phantom.name = 'ship-phantom';
+  phantom.visible = false;
+  {
+    const mantaShape = new THREE.Shape();
+    mantaShape.moveTo(0, 1.85);
+    mantaShape.lineTo(0.32, 0.72);
+    mantaShape.lineTo(1.78, -0.58);
+    mantaShape.lineTo(1.22, -0.82);
+    mantaShape.lineTo(0.45, -0.52);
+    mantaShape.lineTo(0, -0.95);
+    mantaShape.lineTo(-0.45, -0.52);
+    mantaShape.lineTo(-1.22, -0.82);
+    mantaShape.lineTo(-1.78, -0.58);
+    mantaShape.lineTo(-0.32, 0.72);
+    mantaShape.closePath();
+
+    const mantaGeo = new THREE.ExtrudeGeometry(mantaShape, {
+      depth: 0.14,
+      bevelEnabled: true,
+      bevelThickness: 0.06,
+      bevelSize: 0.06,
+      bevelSegments: 2,
+    });
+    mantaGeo.rotateX(-Math.PI / 2);
+    mantaGeo.translate(0, -0.07, 0);
+    const mantaHull = new THREE.Mesh(mantaGeo, matHullDark);
+    phantom.add(mantaHull);
+
+    const visor = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 12), matCanopy);
+    visor.scale.set(1.05, 0.45, 2.2);
+    visor.position.set(0, 0.11, -0.62);
+    phantom.add(visor);
+
+    // Glowing violet stealth chevron trim
+    for (const side of [-1, 1] as const) {
+      const chevron = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.032, 0.055), matAccentViolet);
+      chevron.position.set(side * 0.72, 0.12, -0.15);
+      chevron.rotation.y = side * -0.74;
+      phantom.add(chevron);
+
+      const vTail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.46, 0.62), matHullSlate);
+      vTail.position.set(side * 0.56, 0.22, 0.64);
+      vTail.rotation.z = side * -0.55;
+      phantom.add(vTail);
+
+      const strobe = new THREE.Mesh(
+        new THREE.SphereGeometry(0.034, 8, 8),
+        side < 0 ? matStrobeRed : matStrobeGreen
+      );
+      strobe.position.set(side * 1.72, 0.02, 0.58);
+      phantom.add(strobe);
+      strobeMeshes.push(strobe);
+
+      addPlume(phantom, side * 0.28, 0.0, 0.92, 0.095, 1.48);
+    }
+
+    const pitot = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.022, 0.62, 6), matHullStainless);
+    pitot.rotation.x = Math.PI / 2;
+    pitot.position.set(0, -0.01, -2.08);
+    phantom.add(pitot);
+  }
+  shipPivot.add(phantom);
+
+  // =========================================================================
   // HULL 3: NASA CASSINI GLB (real free bundled NASA 3D model + fallback)
   // =========================================================================
   const cassini = new THREE.Group();
@@ -1203,15 +1564,19 @@ export function createPlayerSpaceshipRig(
     starship.visible = state.hull === 'starship';
     falcon.visible = state.hull === 'falcon';
     sentinel.visible = state.hull === 'sentinel';
+    valkyrie.visible = state.hull === 'valkyrie';
+    solaris.visible = state.hull === 'solaris';
+    hyperion.visible = state.hull === 'hyperion';
+    phantom.visible = state.hull === 'phantom';
     for (const [id, slot] of nasaSlots) {
       slot.group.visible = state.hull === id;
     }
     if (nasaSlots.has(state.hull)) ensureNasaHullGlb(state.hull);
 
-    root.visible = state.view === 'chase';
+    root.visible = state.view !== 'cockpit';
 
     const speed = velocity.length();
-    const refMaxSpeed = viewMode === 'neighborhood' ? 14 : 260;
+    const refMaxSpeed = viewMode === 'neighborhood' ? 32 : 260;
     const speedNorm = Math.min(1, speed / refMaxSpeed);
     const isBoosting = state.boosting || keyBoost;
 
@@ -1225,16 +1590,19 @@ export function createPlayerSpaceshipRig(
         (state.cruise ? state.throttle : 0) +
           (forwardInput > 0 ? 0.55 : forwardInput < 0 ? 0.05 : 0) +
           speedNorm * 0.45 +
-          (isBoosting ? 0.45 : 0)
+          (isBoosting ? 0.65 : 0)
       )
     );
     smoothThrust = THREE.MathUtils.damp(smoothThrust, targetThrust, 8.0, dt);
 
     const targetWarp = Math.min(
       1.0,
-      Math.max(warpBurstEnergy, isBoosting && (speedNorm > 0.06 || forwardInput > 0 || state.cruise) ? 0.78 : speedNorm > 0.65 ? (speedNorm - 0.65) * 1.4 : 0)
+      Math.max(
+        warpBurstEnergy,
+        isBoosting ? 0.88 : speedNorm > 0.55 ? (speedNorm - 0.55) * 1.65 : 0
+      )
     );
-    smoothWarp = THREE.MathUtils.damp(smoothWarp, targetWarp, 5.5, dt);
+    smoothWarp = THREE.MathUtils.damp(smoothWarp, targetWarp, 6.2, dt);
 
     // Dynamic chase FOV expansion on boost/warp
     const desiredFov = prefersReducedMotion ? baseFov : baseFov + smoothWarp * 15 + smoothThrust * 2.5;
@@ -1288,9 +1656,33 @@ export function createPlayerSpaceshipRig(
         ? 0
         : Math.sin(ambientTime * 2.1) * 0.01 * anchorDist;
 
-      const forwardDist = anchorDist + recoilZ * shipScale * 1.35;
-      const downDist = anchorDist * 0.145 - climbInput * shipScale * 0.2 - idleBob;
-      const sideShift = strafeInput * shipScale * 0.3 - yawOffset * shipScale * 0.85 + vib;
+      let forwardDist = anchorDist + recoilZ * shipScale * 1.35;
+      let downDist = anchorDist * 0.145 - climbInput * shipScale * 0.2 - idleBob;
+      let sideShift = strafeInput * shipScale * 0.3 - yawOffset * shipScale * 0.85 + vib;
+      let extraPitch = 0.04;
+      let extraYaw = 0;
+
+      if (state.view === 'wing') {
+        // Tight over-starboard-wing shoulder cam showing fuselage & thruster glow
+        forwardDist = anchorDist * 0.76 + recoilZ * shipScale * 0.9;
+        downDist = anchorDist * 0.06 - idleBob * 0.6;
+        sideShift = -anchorDist * 0.28 + vib;
+        extraPitch = 0.02;
+        extraYaw = -0.14;
+      } else if (state.view === 'top') {
+        // Elevated tactical overhead view looking down across wings & flight vector
+        forwardDist = anchorDist * 1.18 + recoilZ * shipScale * 1.0;
+        downDist = anchorDist * 0.38 - idleBob * 0.5;
+        sideShift = strafeInput * shipScale * 0.2 + vib;
+        extraPitch = 0.22;
+      } else if (state.view === 'cinematic') {
+        // Dramatic front-three-quarter hero angle looking back across prow & canopy
+        forwardDist = anchorDist * 1.12 + recoilZ * shipScale * 0.75;
+        downDist = anchorDist * 0.08 - idleBob * 0.8;
+        sideShift = anchorDist * 0.18 + vib;
+        extraPitch = -0.06;
+        extraYaw = Math.PI - 0.38;
+      }
 
       root.position
         .copy(camera.position)
@@ -1300,11 +1692,17 @@ export function createPlayerSpaceshipRig(
       root.quaternion.copy(camera.quaternion);
       root.scale.setScalar(shipScale);
 
-      shipPivot.rotation.set(pitchOffset + 0.04, yawOffset, bankRoll, 'YXZ');
+      shipPivot.rotation.set(pitchOffset + extraPitch, yawOffset + extraYaw, bankRoll, 'YXZ');
 
-      // Rotate cruiser habitat centrifuge ring
+      // Rotate cruiser habitat centrifuge ring & subtle new-hull animations
       if (cruiser.visible && !prefersReducedMotion) {
         centrifugeGroup.rotation.z += dt * (0.65 + smoothThrust * 0.9);
+      }
+      if (solaris.visible && !prefersReducedMotion) {
+        solarisSailGroup.rotation.z += dt * (0.14 + smoothThrust * 0.2);
+      }
+      if (hyperion.visible && !prefersReducedMotion) {
+        hyperionRadar.rotation.y += dt * 1.15;
       }
 
       // Update plasma exhaust plumes & glow lights
@@ -1427,7 +1825,12 @@ export function createRemotePeerShipMesh(colorHex: string, hullId?: string): THR
   fallbackGroup.name = 'peer-fallback';
 
   const isRocket = hullId === 'saturnv' || hullId === 'starship' || hullId === 'falcon';
-  const isSat = hullId === 'sentinel' || hullId === 'jwst' || hullId === 'iss' || hullId === 'hubble';
+  const isSat =
+    hullId === 'sentinel' ||
+    hullId === 'jwst' ||
+    hullId === 'iss' ||
+    hullId === 'hubble' ||
+    hullId === 'solaris';
 
   if (isRocket) {
     const stage = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 1.8, 12), matBody);

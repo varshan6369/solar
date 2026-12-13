@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeFrequencySplit,
+  decodePackedRg8Bilinear,
   decodePackedRg8Height,
   encodePackedRg8Height,
   estimateBodyReliefVram,
   evaluateReliefLodHysteresis,
+  getHeightTextureFilterMode,
+  GLSL_SAMPLE_PACKED_RG8_BILINEAR,
   isWithinNewReliefVramCap,
   MAX_NEW_RELIEF_VRAM_BYTES,
   PLANETARY_DEM_SPECS,
@@ -32,12 +35,30 @@ test('PR4: RG8 packed 16-bit encode/decode round-trip and Safari-safe format sel
   assert.equal(selectSafeHeightUploadFormat(false), 'RG8_PACKED');
   assert.equal(selectSafeHeightUploadFormat(true, true), 'RG8_PACKED');
   assert.equal(selectSafeHeightUploadFormat(true, false), 'R16F');
+  assert.equal(getHeightTextureFilterMode('RG8_PACKED'), 'nearest');
+  assert.equal(getHeightTextureFilterMode('R16F'), 'linear');
 
   for (const val of [0, 0.1234, 0.5, 0.8765, 1]) {
     const [hi, lo] = encodePackedRg8Height(val);
     const decoded = decodePackedRg8Height(hi, lo);
     assert.ok(Math.abs(decoded - val) < 1 / 65535 + 1e-6);
   }
+
+  // Across a byte wrap (hi=0,lo=255 -> 255/65535 and hi=1,lo=0 -> 256/65535),
+  // manual 4-tap bilinear decode yields ~255.5/65535 instead of corrupted hardware wrap.
+  const grid: Array<Array<[number, number]>> = [
+    [[0, 255], [1, 0]],
+    [[0, 255], [1, 0]],
+  ];
+  const interp = decodePackedRg8Bilinear(
+    (x, y) => grid[y][x],
+    0.5,
+    0.5,
+    2,
+    2
+  );
+  assert.ok(Math.abs(interp - 255.5 / 65535) < 1e-6);
+  assert.ok(GLSL_SAMPLE_PACKED_RG8_BILINEAR.includes('samplePackedRg8Bilinear'));
 });
 
 test('PR4: 18-texel frequency split, VRAM accounting <= 40MB cap, and Mars ~0.9% / Moon ~1.1% ratios', () => {

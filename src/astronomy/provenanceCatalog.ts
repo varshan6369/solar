@@ -241,7 +241,7 @@ export const BODY_PROVENANCE: Record<string, ProvenanceRecord> = {
     id: 'stephenson-218',
     label: 'Stephenson 2-18',
     modelSource: 'ALMA-Informed Convective Red Hypergiant Shader',
-    missionOrCatalog: 'Siebert et al. · DOI 10.48550/arXiv.2609.31362 · 10.1051/0004-6361/202555975',
+    missionOrCatalog: 'Siebert et al. · DOI 10.48550/arXiv.2609.31362 (model spectrum-fit estimate)',
     license: 'Open GLSL',
   },
 };

@@ -2,10 +2,13 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  linkWithPopup,
   onAuthStateChanged,
   signInAnonymously,
+  signInWithCredential,
   signInWithPopup,
   signOut,
+  type AuthCredential,
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
@@ -15,6 +18,23 @@ const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const googleProvider = new GoogleAuthProvider();
+
+// Optional Firebase App Check gated by VITE_RECAPTCHA_SITE_KEY (never hardcode keys).
+if (typeof window !== 'undefined') {
+  const recaptchaSiteKey = import.meta.env?.VITE_RECAPTCHA_SITE_KEY?.trim();
+  if (recaptchaSiteKey) {
+    void import('firebase/app-check')
+      .then(({ initializeAppCheck, ReCaptchaV3Provider }) => {
+        initializeAppCheck(app, {
+          provider: new ReCaptchaV3Provider(recaptchaSiteKey),
+          isTokenAutoRefreshEnabled: true,
+        });
+      })
+      .catch(() => {
+        // App Check optional until configured in Firebase Console.
+      });
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -82,5 +102,13 @@ if (typeof window !== 'undefined') {
   void testConnection();
 }
 
-export { onAuthStateChanged, signInAnonymously, signInWithPopup, signOut };
-export type { User };
+export {
+  GoogleAuthProvider,
+  linkWithPopup,
+  onAuthStateChanged,
+  signInAnonymously,
+  signInWithCredential,
+  signInWithPopup,
+  signOut,
+};
+export type { AuthCredential, User };

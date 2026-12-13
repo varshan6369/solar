@@ -122,8 +122,11 @@ export function createPr45Runtime(params: {
   }
 
   // ── 3. Feature-Flagged 2K DEM Relief LOD (Mars & Moon only, 11R/13R) ─────
-  const hasFloatLinear = Boolean(renderer.getContext().getExtension('OES_texture_float_linear'));
-  const heightFormat = selectSafeHeightUploadFormat(hasFloatLinear, true);
+  const gl = renderer.getContext();
+  const hasHalfFloatRenderTarget = Boolean(
+    gl.getExtension('EXT_color_buffer_half_float') || gl.getExtension('EXT_color_buffer_float')
+  );
+  const heightFormat = selectSafeHeightUploadFormat(hasHalfFloatRenderTarget, true);
   const demCache: Record<'mars' | 'moon', {
     requested: boolean;
     active: boolean;
@@ -150,8 +153,11 @@ export function createPr45Runtime(params: {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.generateMipmaps = false;
-      tex.minFilter = THREE.LinearFilter;
-      tex.magFilter = THREE.LinearFilter;
+      // Packed RG8 hi/lo bytes must use NearestFilter to avoid wrap artifacts during hardware filtering;
+      // shaders sample 4 nearest texels and decode before bilinear interpolation.
+      const filter = heightFormat === 'RG8_PACKED' ? THREE.NearestFilter : THREE.LinearFilter;
+      tex.minFilter = filter;
+      tex.magFilter = filter;
       entry.texture = tex;
       entry.origGeo = mesh.geometry;
       entry.highGeo = new THREE.SphereGeometry(1, LOWPASS_MESH_SEGS_W, LOWPASS_MESH_SEGS_H);

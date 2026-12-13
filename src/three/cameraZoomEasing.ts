@@ -51,6 +51,8 @@ export interface StepLogTransitionParams {
   baseDirLambda?: number;
   minRadius?: number;
   fallbackDir?: THREE.Vector3;
+  /** Optional ease-in velocity multiplier (0..1) applied early in a transition for zero-jerk start. */
+  easeScale?: number;
   scratch: LogTransitionScratch;
 }
 
@@ -78,6 +80,61 @@ export function smootherstep(edge0: number, edge1: number, x: number): number {
   if (edge0 === edge1) return x < edge0 ? 0 : 1;
   const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+/**
+ * Spherical linear interpolation (great-circle arc) between two unit direction vectors.
+ * Mutates `out` in place with zero heap allocation and guards antipodal (~180 deg) cases
+ * so orbiting across a planet or the Sun never dips inward along a straight chord.
+ */
+export function slerpUnitVectors(
+  from: THREE.Vector3,
+  to: THREE.Vector3,
+  t: number,
+  out: THREE.Vector3
+): THREE.Vector3 {
+  const alpha = THREE.MathUtils.clamp(t, 0, 1);
+  const dot = THREE.MathUtils.clamp(from.dot(to), -1, 1);
+
+  // Near-parallel vectors: fast normalized lerp avoids sin(theta) division precision loss
+  if (dot > 0.9995) {
+    out.lerpVectors(from, to, alpha);
+    return out.lengthSq() > 1e-8 ? out.normalize() : out.copy(to);
+  }
+
+  // Near-antipodal (~180 deg): build a deterministic perpendicular pivot axis to sweep smoothly
+  if (dot < -0.9995) {
+    const ax = Math.abs(from.x) < 0.9 ? 1 : 0;
+    const ay = Math.abs(from.x) < 0.9 ? 0 : 1;
+    // cross(from, refAxis)
+    let px = from.y * 0 - from.z * ay;
+    let py = from.z * ax - from.x * 0;
+    let pz = from.x * ay - from.y * ax;
+    const pLen = Math.hypot(px, py, pz) || 1;
+    px /= pLen;
+    py /= pLen;
+    pz /= pLen;
+    const angle = Math.PI * alpha;
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    out.set(
+      from.x * cosA + px * sinA,
+      from.y * cosA + py * sinA,
+      from.z * cosA + pz * sinA
+    );
+    return out.normalize();
+  }
+
+  const theta = Math.acos(dot);
+  const sinTheta = Math.sin(theta);
+  const wA = Math.sin((1 - alpha) * theta) / sinTheta;
+  const wB = Math.sin(alpha * theta) / sinTheta;
+  out.set(
+    from.x * wA + to.x * wB,
+    from.y * wA + to.y * wB,
+    from.z * wA + to.z * wB
+  );
+  return out.lengthSq() > 1e-8 ? out.normalize() : out.copy(to);
 }
 
 /**
@@ -395,10 +452,12 @@ export function stepLogarithmicCameraTransition(params: StepLogTransitionParams)
     baseDirLambda = 4.6,
     minRadius = 0.35,
     fallbackDir = DEFAULT_FALLBACK_DIR,
+    easeScale = 1.0,
     scratch,
   } = params;
 
   const safeDt = Math.max(0.001, Math.min(dt, 0.05));
+  const safeEase = THREE.MathUtils.clamp(Number.isFinite(easeScale) ? easeScale : 1.0, 0.12, 1.0);
   const { dir, targetDir, nextTarget } = scratch;
 
   dir.subVectors(cameraPosition, controlsTarget);
@@ -425,19 +484,15 @@ export function stepLogarithmicCameraTransition(params: StepLogTransitionParams)
   const distScale = 0.92 + smootherstep(0.0, 3.2, distLog) * 0.24;
   const spanScale = 1.0 / (1.0 + Math.min(1.6, logSpan) * 0.14);
 
-  const radialLambda = baseRadialLambda * distScale * spanScale;
-  const targetLambda = baseTargetLambda * distScale;
-  const dirLambda = baseDirLambda * distScale;
+  const radialLambda = baseRadialLambda * distScale * spanScale * safeEase;
+  const targetLambda = baseTargetLambda * distScale * safeEase;
+  const dirLambda = baseDirLambda * distScale * safeEase;
 
   const targetAlpha = 1 - Math.exp(-targetLambda * safeDt);
   const dirAlpha = 1 - Math.exp(-dirLambda * safeDt);
 
   nextTarget.copy(controlsTarget).lerp(desiredTarget, targetAlpha);
-  dir.lerp(targetDir, dirAlpha);
-  if (dir.lengthSq() < 1e-8) {
-    dir.copy(targetDir);
-  }
-  dir.normalize();
+  slerpUnitVectors(dir, targetDir, dirAlpha, dir);
 
   const nextLogR = THREE.MathUtils.damp(logCur, logDes, radialLambda, safeDt);
   const nextRadius = Math.exp(nextLogR);

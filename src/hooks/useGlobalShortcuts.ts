@@ -17,6 +17,10 @@ export interface UseGlobalShortcutsParams {
   setShowVectors: Dispatch<SetStateAction<boolean>>;
   setShowConstellations: Dispatch<SetStateAction<boolean>>;
   setDockCollapsed: Dispatch<SetStateAction<boolean>>;
+  zenMode?: boolean;
+  setZenMode?: Dispatch<SetStateAction<boolean>>;
+  onHistoryBack?: () => void;
+  onHistoryForward?: () => void;
   setActiveDrawer: Dispatch<
     SetStateAction<'none' | 'livefeeds' | 'exoplanets' | 'together' | 'bookmarks' | 'tools'>
   >;
@@ -44,6 +48,10 @@ export function useGlobalShortcuts({
   setShowVectors,
   setShowConstellations,
   setDockCollapsed,
+  zenMode = false,
+  setZenMode,
+  onHistoryBack,
+  onHistoryForward,
   setActiveDrawer,
   setSpaceship,
   setCameraMode,
@@ -62,6 +70,16 @@ export function useGlobalShortcuts({
         setQuickSearchOpen((v) => !v);
         return;
       }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft' && onHistoryBack) {
+        e.preventDefault();
+        onHistoryBack();
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowRight' && onHistoryForward) {
+        e.preventDefault();
+        onHistoryForward();
+        return;
+      }
       if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const tgt = e.target;
         const isEditable =
@@ -77,12 +95,17 @@ export function useGlobalShortcuts({
     };
     window.addEventListener('keydown', onGlobalSearchKey);
     return () => window.removeEventListener('keydown', onGlobalSearchKey);
-  }, [setQuickSearchOpen]);
+  }, [onHistoryBack, onHistoryForward, setQuickSearchOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
         return;
       }
       if (e.code === 'Space') {
@@ -108,6 +131,8 @@ export function useGlobalShortcuts({
         setShowVectors((v) => !v);
       } else if (e.key === 'c' || e.key === 'C') {
         setShowConstellations((v) => !v);
+      } else if ((e.key === 'z' || e.key === 'Z') && setZenMode) {
+        setZenMode((z) => !z);
       } else if (spaceshipActive && e.key >= '1' && e.key <= '8') {
         const idx = Number(e.key) - 1;
         const targetTier = UNIVERSE_TIERS[idx];
@@ -132,12 +157,21 @@ export function useGlobalShortcuts({
     setShowGravityWell,
     setShowSpacetimeMatrix,
     setShowVectors,
+    setZenMode,
     spaceshipActive,
     viewMode,
   ]);
 
   useEffect(() => {
     const cleanups: Array<() => void> = [];
+    if (zenMode && setZenMode) {
+      cleanups.push(
+        registerEscapeHandler('zen-mode-exit', ESCAPE_PRIORITY.POPOVER, () => {
+          setZenMode(false);
+          return true;
+        })
+      );
+    }
     if (activeDrawer !== 'none') {
       cleanups.push(
         registerEscapeHandler('active-drawer', ESCAPE_PRIORITY.DRAWER, () => {
@@ -186,6 +220,8 @@ export function useGlobalShortcuts({
     setCameraMode,
     setExoplanetMode,
     setSpaceship,
+    setZenMode,
     spaceshipActive,
+    zenMode,
   ]);
 }

@@ -1170,7 +1170,7 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     summary:
       'An isolated, rapidly spinning magnetized neutron star born in the 1054 AD Crab Nebula supernova (no companion detected). Positioned in Taurus along the galactic anticenter (l = 184.6°), sweeping twin synchrotron beams ~29.95 times per second.',
     highlights: [
-      '2023 VLBI parallax (0.53 ± 0.06 mas) places PSR B0531+21 at ~6,200 ly outward from Earth (Lin et al. 2023, doi:10.3847/1538-4357/acdc98).',
+      '2023 VLBI parallax (0.53 ± 0.06 mas) places PSR B0531+21 at ~6,200 (+720 / −590) ly (1.90 +0.22/−0.18 kpc) outward from Earth (Lin et al. 2023, doi:10.3847/1538-4357/acdc98).',
       'ATNF reference spin period P = 33.3924123 ms; current mass estimates span 1.5–2.5 M☉.',
       'Magnetic axis tilted ~30° drives a relativistic pulsar wind nebula; isolated remnant with no confirmed binary companion.',
     ],
@@ -1263,7 +1263,7 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     j2000CoordsLabel: '18h 39m 02s · −06° 02′',
     galacticCoordsLabel: 'l = 26.20° · b = −0.04°',
     massSolar: 22.0,
-    physicalRadiusKm: 1_280_000_000, // ~1,840 (+310 / -360) R_sun (~1,480-2,150 R_sun); Siebert et al. doi:10.48550/arXiv.2609.31362 & 10.1051/0004-6361/202555975
+    physicalRadiusKm: 1_280_000_000, // ~1,840 (+310 / -360) R_sun (~1,480-2,150 R_sun); Siebert et al. doi:10.48550/arXiv.2609.31362 (model spectrum-fit estimate)
     schwarzschildRadiusKm: 64.9,
     sizeLabel: '~1,840 (+310 / −360) R☉ (~1,480–2,150 R☉)',
     distanceFromEarthLy: 19_000,
@@ -1274,10 +1274,10 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     accentColor: '#FB7185',
     secondaryColor: '#F59E0B',
     summary:
-      'One of the largest candidate red supergiants known (direction of RSGC2 in Scutum–Centaurus). Siebert et al. (doi:10.48550/arXiv.2609.31362, 10.1051/0004-6361/202555975) report 321,000 ± 115,000 L☉ at ~3,200 K, implying ~1,840 (+310 / −360) R☉ (~1,480–2,150 R☉), though cluster membership remains disputed.',
+      'One of the largest candidate red supergiants known (direction of RSGC2 in Scutum–Centaurus). Siebert et al. (doi:10.48550/arXiv.2609.31362) report 321,000 ± 115,000 L☉ at ~3,200 K, implying ~1,840 (+310 / −360) R☉ (~1,480–2,150 R☉; model-dependent spectrum fit, cluster membership remains disputed).',
     highlights: [
       'J2000 position (18h 39m 02s, −06° 02′) lies along the line of sight to the RSGC2 cluster in Scutum–Centaurus.',
-      'Revised SED modeling (Siebert et al., doi:10.1051/0004-6361/202555975) implies ~1,840 (+310 / −360) R☉ and 321,000 ± 115,000 L☉ (no confirmed companion).',
+      'Revised circumstellar/SED modeling (Siebert et al., doi:10.48550/arXiv.2609.31362; spectrum-fit estimate, not direct interferometric radius) implies ~1,840 (+310 / −360) R☉ and 321,000 ± 115,000 L☉ (no confirmed companion).',
       'Multiple astrometric studies argue St2-18 may be a foreground/field supergiant rather than a true RSGC2 member.',
     ],
     galacticOrbit: {

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Compass, Globe, Rocket, Search, Sparkles, Star, X } from 'lucide-react';
+import { Compass, Globe, Rocket, Search, Sparkles, Star, X, Zap } from 'lucide-react';
 import {
   CELESTIAL_BODIES,
   CelestialBodyId,
@@ -18,12 +18,33 @@ import { UNIVERSE_TIERS } from '../three/playerSpaceship';
 import type { ViewMode } from '../three/solarTypes';
 import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
 
+export interface CommandPaletteAction {
+  id: string;
+  label: string;
+  sub: string;
+  shortcut?: string;
+  keywords?: string;
+  accent?: string;
+  run: () => void;
+}
+
 export interface SearchJumpResult {
   key: string;
   label: string;
   sub: string;
-  category: 'Tier' | 'Planet' | 'Moon' | 'Spacecraft' | 'Comet' | 'Star' | 'Exotic' | 'Galaxy';
+  category:
+    | 'Action'
+    | 'Tier'
+    | 'Planet'
+    | 'Moon'
+    | 'Spacecraft'
+    | 'Comet'
+    | 'Star'
+    | 'Exotic'
+    | 'Galaxy';
   accent: string;
+  shortcut?: string;
+  action?: () => void;
   tier?: ViewMode;
   bodyId?: CelestialBodyId;
   stellarId?: string;
@@ -33,6 +54,7 @@ export interface SearchJumpResult {
 
 interface QuickSearchModalProps {
   open: boolean;
+  actions?: CommandPaletteAction[];
   onClose: () => void;
   onJumpTier: (tier: ViewMode) => void;
   onSelectBody: (id: CelestialBodyId, tier: ViewMode) => void;
@@ -69,6 +91,7 @@ function fuzzyScore(query: string, label: string, blob: string): number {
 
 export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   open,
+  actions = [],
   onClose,
   onJumpTier,
   onSelectBody,
@@ -76,11 +99,25 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   onSelectExtragalactic,
 }) => {
   const [query, setQuery] = useState('');
+  const [filterTab, setFilterTab] = useState<'all' | 'actions' | 'objects'>('all');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const catalog = useMemo<SearchJumpResult[]>(() => {
     const items: SearchJumpResult[] = [];
+
+    for (const act of actions) {
+      items.push({
+        key: `action:${act.id}`,
+        label: act.label,
+        sub: act.sub,
+        category: 'Action',
+        accent: act.accent ?? '#38bdf8',
+        shortcut: act.shortcut,
+        action: act.run,
+        searchBlob: `${act.label} ${act.sub} ${act.keywords ?? ''} ${act.shortcut ?? ''} action command`.toLowerCase(),
+      });
+    }
 
     for (const t of UNIVERSE_TIERS) {
       items.push({
@@ -217,26 +254,32 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     }
 
     return items;
-  }, []);
+  }, [actions]);
 
   const results = useMemo(() => {
-    if (!query.trim()) return catalog.slice(0, 14);
-    return catalog
+    const filtered = catalog.filter((item) => {
+      if (filterTab === 'actions') return item.category === 'Action';
+      if (filterTab === 'objects') return item.category !== 'Action';
+      return true;
+    });
+    if (!query.trim()) return filtered.slice(0, 16);
+    return filtered
       .map((item) => ({ item, score: fuzzyScore(query, item.label, item.searchBlob) }))
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score)
-      .slice(0, 16)
+      .slice(0, 18)
       .map((entry) => entry.item);
-  }, [catalog, query]);
+  }, [catalog, filterTab, query]);
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [query, open]);
+  }, [query, filterTab, open]);
 
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery('');
+    setFilterTab('all');
     requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
     const offEsc = registerEscapeHandler('quick-search-modal', ESCAPE_PRIORITY.MODAL, () => {
       onClose();
@@ -250,7 +293,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
 
   const selectItem = (item: SearchJumpResult) => {
     onClose();
-    if (item.category === 'Tier' && item.tier) {
+    if (item.action) {
+      item.action();
+    } else if (item.category === 'Tier' && item.tier) {
       onJumpTier(item.tier);
     } else if (item.stellarId) {
       onSelectStar(item.stellarId);
@@ -267,8 +312,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Universal jump search"
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/65 backdrop-blur-sm"
+      aria-label="Command palette and universal jump search"
+      data-testid="command-palette-modal"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/65"
       onClick={onClose}
     >
       <div
@@ -294,42 +340,72 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to planet, star, galaxy, spacecraft, or tier 1–8…"
-            aria-label="Search universe objects"
+            placeholder="Run a command or jump to any planet, star, galaxy, or tier…"
+            aria-label="Search commands and universe objects"
             className="flex-1 bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close search"
+            aria-label="Close command palette"
             className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
+        {actions.length > 0 && (
+          <div className="flex items-center gap-1 px-3 py-2 border-b border-white/[0.07] bg-white/[0.015]">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'actions', label: 'Actions' },
+                { id: 'objects', label: 'Objects' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`palette-tab-${tab.id}`}
+                onClick={() => setFilterTab(tab.id)}
+                aria-pressed={filterTab === tab.id}
+                className={`px-2.5 py-1 rounded-[8px] text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                  filterTab === tab.id
+                    ? 'bg-sky-400/20 text-sky-100'
+                    : 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="max-h-[54vh] overflow-y-auto helios-scroll p-1.5">
           {results.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-slate-400">
-              No matching bodies or tiers for &ldquo;{query}&rdquo;.
+              No matching commands or objects for &ldquo;{query}&rdquo;.
             </div>
           ) : (
             results.map((item, idx) => {
               const active = idx === activeIndex;
               const Icon =
-                item.category === 'Tier'
-                  ? Compass
-                  : item.category === 'Spacecraft'
-                    ? Rocket
-                    : item.category === 'Star'
-                      ? Star
-                      : item.category === 'Exotic' || item.category === 'Galaxy'
-                        ? Sparkles
-                        : Globe;
+                item.category === 'Action'
+                  ? Zap
+                  : item.category === 'Tier'
+                    ? Compass
+                    : item.category === 'Spacecraft'
+                      ? Rocket
+                      : item.category === 'Star'
+                        ? Star
+                        : item.category === 'Exotic' || item.category === 'Galaxy'
+                          ? Sparkles
+                          : Globe;
               return (
                 <button
                   key={item.key}
                   type="button"
+                  data-testid={`palette-item-${item.key}`}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => selectItem(item)}
                   className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-left transition-colors cursor-pointer ${
@@ -344,12 +420,19 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                     />
                     <div className="min-w-0">
                       <div className="text-xs font-medium truncate">{item.label}</div>
-                      <div className="text-[10px] text-slate-400 truncate">{item.sub}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{item.sub}</div>
                     </div>
                   </div>
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-slate-400 shrink-0">
-                    {item.category}
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {item.shortcut && (
+                      <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/[0.07] border border-white/10 text-slate-300">
+                        {item.shortcut}
+                      </kbd>
+                    )}
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {item.category}
+                    </span>
+                  </div>
                 </button>
               );
             })
@@ -357,7 +440,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         </div>
 
         <div className="flex items-center justify-between px-4 py-2 border-t border-white/10 bg-white/[0.02] font-mono text-[10px] text-slate-400">
-          <span>↑↓ navigate · Enter warp · Esc close</span>
+          <span>↑↓ navigate · Enter run · Esc close</span>
           <span>Ctrl+K / /</span>
         </div>
       </div>

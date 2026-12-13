@@ -222,10 +222,119 @@ function buildOrbitalPlanetTextures(phys: ExoplanetDerivedPhysics): {
   return { albedo, bump, emissive, clouds };
 }
 
+interface ExoAtmoOptics {
+  rayleigh: THREE.Vector3; // Scaled scattering coeffs (x1e5)
+  mie: number; // Scaled aerosol scatter coeff (x1e5)
+  ozone: THREE.Vector3; // Scaled Chappuis absorption (x1e5)
+  hR: number; // Normalized Rayleigh scale height
+  hM: number; // Normalized Mie scale height
+  mieG: number; // Henyey-Greenstein anisotropy g
+  intensity: number; // Orbital shell intensity
+  sunsetTint: THREE.Color; // Peak low-elevation sunset/sunrise hue
+  beltOfVenus: THREE.Color; // Anti-solar twilight opposition tint
+  opticalDepthScale: number; // Surface airmass density multiplier
+}
+
+function getExoAtmoOptics(phys: ExoplanetDerivedPhysics): ExoAtmoOptics {
+  switch (phys.biome) {
+    case 'desert-rocky':
+      // Thin CO2 + suspended iron-oxide dust: warm butterscotch day, dusty blue-amber Mie sunset
+      return {
+        rayleigh: new THREE.Vector3(1.99, 1.35, 0.57),
+        mie: 4.4,
+        ozone: new THREE.Vector3(0.0, 0.0, 0.0),
+        hR: 0.28,
+        hM: 0.16,
+        mieG: 0.68,
+        intensity: 1.05,
+        sunsetTint: new THREE.Color('#d97736'),
+        beltOfVenus: new THREE.Color('#647fa3'),
+        opticalDepthScale: 0.85,
+      };
+    case 'lava-world':
+      // Volcanic SO2 / silicate haze: incandescent amber-crimson horizon scattering
+      return {
+        rayleigh: new THREE.Vector3(2.2, 0.92, 0.42),
+        mie: 5.2,
+        ozone: new THREE.Vector3(0.15, 0.05, 0.0),
+        hR: 0.24,
+        hM: 0.19,
+        mieG: 0.72,
+        intensity: 1.25,
+        sunsetTint: new THREE.Color('#ff5a1f'),
+        beltOfVenus: new THREE.Color('#4d2336'),
+        opticalDepthScale: 1.15,
+      };
+    case 'ice-world':
+      // Cold crisp nitrogen/methane haze: pale cyan-white day, rose-amber low sunset
+      return {
+        rayleigh: new THREE.Vector3(0.45, 1.28, 2.35),
+        mie: 1.6,
+        ozone: new THREE.Vector3(0.14, 0.36, 0.02),
+        hR: 0.2,
+        hM: 0.075,
+        mieG: 0.74,
+        intensity: 1.12,
+        sunsetTint: new THREE.Color('#f4a282'),
+        beltOfVenus: new THREE.Color('#7aa3d9'),
+        opticalDepthScale: 0.92,
+      };
+    case 'ocean-hycean':
+      // Thick H2O/N2/H2 maritime atmosphere: vivid cerulean sky, rich scarlet-gold sunset
+      return {
+        rayleigh: new THREE.Vector3(0.52, 1.38, 2.48),
+        mie: 2.35,
+        ozone: new THREE.Vector3(0.24, 0.54, 0.03),
+        hR: 0.24,
+        hM: 0.1,
+        mieG: 0.77,
+        intensity: 1.4,
+        sunsetTint: new THREE.Color('#ff7b3b'),
+        beltOfVenus: new THREE.Color('#b0729e'),
+        opticalDepthScale: 1.2,
+      };
+    case 'mini-neptune':
+    case 'gas-giant':
+      // Deep H2/He + ammonia/methane haze decks: heavy Mie forward scattering & golden rims
+      return {
+        rayleigh: new THREE.Vector3(0.38, 1.08, 2.1),
+        mie: 3.1,
+        ozone: new THREE.Vector3(0.12, 0.18, 0.0),
+        hR: 0.3,
+        hM: 0.18,
+        mieG: 0.73,
+        intensity: 1.22,
+        sunsetTint: new THREE.Color('#f59e56'),
+        beltOfVenus: new THREE.Color('#5a6fa8'),
+        opticalDepthScale: 1.35,
+      };
+    case 'temperate-rocky':
+    default:
+      // Earth-like N2/O2 + trace ozone: azure Rayleigh zenith, golden-crimson sunset & rose Belt of Venus
+      return {
+        rayleigh: new THREE.Vector3(0.55, 1.3, 2.24),
+        mie: 2.1,
+        ozone: new THREE.Vector3(0.204, 0.497, 0.0214),
+        hR: 0.22,
+        hM: 0.085,
+        mieG: 0.758,
+        intensity: 1.42,
+        sunsetTint: new THREE.Color('#ff7e3a'),
+        beltOfVenus: new THREE.Color('#c47c9b'),
+        opticalDepthScale: 1.05,
+      };
+  }
+}
+
 const _tmpVec = new THREE.Vector3();
 const _tmpTarget = new THREE.Vector3();
 const _sunDir = new THREE.Vector3();
 const _chaseDesired = new THREE.Vector3();
+const _dynSunColor = new THREE.Color();
+const _dynFogColor = new THREE.Color();
+const _dynHorizonDay = new THREE.Color();
+const _dynNightColor = new THREE.Color();
+const _dynRimColor = new THREE.Color();
 
 const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
   planet,
@@ -351,6 +460,8 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
     let cloudSeaMat: THREE.ShaderMaterial | null = null;
     let keyLight: THREE.DirectionalLight | null = null;
     let rimLight: THREE.DirectionalLight | null = null;
+    let hemiLight: THREE.HemisphereLight | null = null;
+    let atmoOptics: ExoAtmoOptics | null = null;
     let dustPoints: THREE.Points | null = null;
     let dustBaseY: Float32Array | null = null;
     let landerRig: LanderRig | null = null;
@@ -461,6 +572,9 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
       if (textures.emissive) disposables.push(textures.emissive);
       if (textures.clouds) disposables.push(textures.clouds);
 
+      const orbitOptics = getExoAtmoOptics(phys);
+      const orbitSunDir = new THREE.Vector3(110, 26, 65).normalize();
+
       const gGeo = new THREE.SphereGeometry(11.5, 72, 48);
       const gMat = new THREE.MeshStandardMaterial({
         map: textures.albedo,
@@ -472,6 +586,54 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
         emissiveMap: textures.emissive ?? undefined,
         emissiveIntensity: textures.emissive ? 1.65 : 0,
       });
+
+      // Physical Rayleigh/Mie terminator sunrise/sunset glow & aerial limb haze on planet surface
+      gMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uSurfSunDir = { value: orbitSunDir };
+        shader.uniforms.uSunsetTint = { value: orbitOptics.sunsetTint };
+        shader.uniforms.uAtmoZenith = { value: new THREE.Color(phys.skyZenithHex) };
+        shader.uniforms.uAtmoOpacity = { value: phys.atmosphereOpacity };
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+             varying vec3 vOrbitWorldPos;
+             varying vec3 vOrbitWorldNorm;`
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+             vec4 owp = modelMatrix * vec4(transformed, 1.0);
+             vOrbitWorldPos = owp.xyz;
+             vOrbitWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+             uniform vec3 uSurfSunDir;
+             uniform vec3 uSunsetTint;
+             uniform vec3 uAtmoZenith;
+             uniform float uAtmoOpacity;
+             varying vec3 vOrbitWorldPos;
+             varying vec3 vOrbitWorldNorm;`
+          )
+          .replace(
+            '#include <emissivemap_fragment>',
+            `#include <emissivemap_fragment>
+             vec3 oN = normalize(vOrbitWorldNorm);
+             vec3 oV = normalize(cameraPosition - vOrbitWorldPos);
+             float oNdotL = dot(oN, normalize(uSurfSunDir));
+             float oRim = pow(1.0 - max(0.0, dot(oN, oV)), 2.8);
+             float termBand = exp(-pow((oNdotL + 0.04) * 5.2, 2.0));
+             float dayMask = smoothstep(-0.22, 0.55, oNdotL);
+             // Warm Rayleigh-depleted sunrise/sunset fringe hugging the terminator
+             totalEmissiveRadiance += uSunsetTint * termBand * (0.14 + 0.36 * oRim) * uAtmoOpacity;
+             // Subtle blue Rayleigh aerial perspective wash along the sunlit planetary limb
+             totalEmissiveRadiance += uAtmoZenith * oRim * dayMask * 0.28 * uAtmoOpacity;`
+          );
+      };
+
       globeMesh = new THREE.Mesh(gGeo, gMat);
       scene.add(globeMesh);
       disposables.push(gGeo, gMat);
@@ -490,40 +652,127 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
         disposables.push(cGeo, cMat);
       }
 
-      const atmoGeo = new THREE.SphereGeometry(12.28, 64, 40);
-      const atmoColor = new THREE.Color(phys.skyHorizonHex);
+      // Single-scattering ray-marched Rayleigh + Henyey-Greenstein Mie + Ozone atmosphere shell
+      const atmoOuterR = 12.68;
+      const atmoGeo = new THREE.SphereGeometry(atmoOuterR, 64, 42);
+      const atmoSteps = isSoftwareGl ? 10 : 16;
+      const atmoLightSteps = isSoftwareGl ? 4 : 6;
       const atmoMat = new THREE.ShaderMaterial({
         uniforms: {
-          uAtmoColor: { value: atmoColor },
-          uSunDir: { value: new THREE.Vector3(110, 26, 65).normalize() },
-          uOpacity: { value: phys.atmosphereOpacity },
+          uSunDir: { value: orbitSunDir },
+          uStarColor: { value: starColor },
+          uPlanetRadius: { value: 11.48 },
+          uAtmosRadius: { value: atmoOuterR },
+          uRayleigh: { value: orbitOptics.rayleigh },
+          uMie: { value: orbitOptics.mie },
+          uOzone: { value: orbitOptics.ozone },
+          uHR: { value: orbitOptics.hR },
+          uHM: { value: orbitOptics.hM },
+          uG: { value: orbitOptics.mieG },
+          uIntensity: { value: orbitOptics.intensity * Math.max(0.45, phys.atmosphereOpacity) },
+          uPrimarySteps: { value: atmoSteps },
+          uSecondarySteps: { value: atmoLightSteps },
         },
         vertexShader: `
-          varying vec3 vWorldNormal;
-          varying vec3 vViewDir;
+          varying vec3 vWorldPos;
           void main() {
             vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldNormal = normalize(mat3(modelMatrix) * normal);
-            vViewDir = normalize(cameraPosition - wp.xyz);
+            vWorldPos = wp.xyz;
             gl_Position = projectionMatrix * viewMatrix * wp;
           }
         `,
         fragmentShader: `
-          uniform vec3 uAtmoColor;
+          // Derived from Dimev/atmosphere-shader (MIT) & wwwtyro/glsl-atmosphere (Unlicense)
           uniform vec3 uSunDir;
-          uniform float uOpacity;
-          varying vec3 vWorldNormal;
-          varying vec3 vViewDir;
+          uniform vec3 uStarColor;
+          uniform float uPlanetRadius;
+          uniform float uAtmosRadius;
+          uniform vec3 uRayleigh;
+          uniform float uMie;
+          uniform vec3 uOzone;
+          uniform float uHR;
+          uniform float uHM;
+          uniform float uG;
+          uniform float uIntensity;
+          uniform int uPrimarySteps;
+          uniform int uSecondarySteps;
+          varying vec3 vWorldPos;
+
+          const float PI = 3.14159265359;
+
+          vec2 raySphere(vec3 ro, vec3 rd, float r) {
+            float b = dot(ro, rd);
+            float c = dot(ro, ro) - r * r;
+            float d = b * b - c;
+            if (d < 0.0) return vec2(1e5, -1e5);
+            float s = sqrt(d);
+            return vec2(-b - s, -b + s);
+          }
+
           void main() {
-            float rim = 1.0 - max(0.0, dot(vWorldNormal, vViewDir));
-            float sunSide = smoothstep(-0.35, 0.75, dot(vWorldNormal, uSunDir));
-            float intensity = pow(rim, 3.0) * (0.28 + 0.95 * sunSide) * uOpacity;
-            gl_FragColor = vec4(uAtmoColor * 1.2, intensity);
+            vec3 ro = cameraPosition;
+            vec3 rd = normalize(vWorldPos - cameraPosition);
+            vec3 sunDir = normalize(uSunDir);
+
+            vec2 atmoHit = raySphere(ro, rd, uAtmosRadius);
+            if (atmoHit.x > atmoHit.y || atmoHit.y < 0.0) discard;
+            float tStart = max(atmoHit.x, 0.0);
+            float tEnd = atmoHit.y;
+
+            vec2 planetHit = raySphere(ro, rd, uPlanetRadius * 0.996);
+            if (planetHit.x > 0.0 && planetHit.x < tEnd) {
+              tEnd = planetHit.x;
+            }
+
+            float thickness = max(0.001, uAtmosRadius - uPlanetRadius);
+            float stepLen = (tEnd - tStart) / float(max(uPrimarySteps, 2));
+            float mu = dot(rd, sunDir);
+            float g2 = uG * uG;
+            float phaseR = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
+            float phaseM = 3.0 / (8.0 * PI) * ((1.0 - g2) * (1.0 + mu * mu)) /
+                           max(0.001, (2.0 + g2) * pow(max(0.0001, 1.0 + g2 - 2.0 * uG * mu), 1.5));
+
+            vec3 totalR = vec3(0.0);
+            vec3 totalM = vec3(0.0);
+            float odR = 0.0;
+            float odM = 0.0;
+
+            for (int i = 0; i < 16; i++) {
+              if (i >= uPrimarySteps) break;
+              float t = tStart + (float(i) + 0.5) * stepLen;
+              vec3 p = ro + rd * t;
+              float hNorm = clamp((length(p) - uPlanetRadius) / thickness, 0.0, 1.0);
+              float dR = exp(-hNorm / max(0.02, uHR)) * (stepLen / thickness);
+              float dM = exp(-hNorm / max(0.02, uHM)) * (stepLen / thickness);
+              odR += dR;
+              odM += dM;
+
+              vec2 sunHit = raySphere(p, sunDir, uAtmosRadius);
+              float jLen = max(0.0, sunHit.y) / float(max(uSecondarySteps, 1));
+              float lOdR = 0.0;
+              float lOdM = 0.0;
+              for (int j = 0; j < 6; j++) {
+                if (j >= uSecondarySteps) break;
+                vec3 lp = p + sunDir * (float(j) + 0.5) * jLen;
+                float lh = clamp((length(lp) - uPlanetRadius) / thickness, 0.0, 1.0);
+                lOdR += exp(-lh / max(0.02, uHR)) * (jLen / thickness);
+                lOdM += exp(-lh / max(0.02, uHM)) * (jLen / thickness);
+              }
+
+              vec3 tau = uRayleigh * (odR + lOdR) + vec3(uMie * 1.1) * (odM + lOdM) + uOzone * (odR + lOdR);
+              vec3 atten = exp(-clamp(tau, 0.0, 18.0));
+              totalR += dR * atten;
+              totalM += dM * atten;
+            }
+
+            vec3 scatterCol = uIntensity * uStarColor * (totalR * uRayleigh * phaseR + totalM * uMie * phaseM);
+            float alpha = clamp(length(scatterCol) * 1.35, 0.0, 0.96);
+            gl_FragColor = vec4(scatterCol, alpha);
           }
         `,
         transparent: true,
         blending: THREE.AdditiveBlending,
-        side: THREE.FrontSide,
+        side: THREE.BackSide,
         depthWrite: false,
       });
       scene.add(new THREE.Mesh(atmoGeo, atmoMat));
@@ -569,7 +818,10 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
       controls.maxDistance = phys.canLandSolid ? 58 : 90;
       controls.maxPolarAngle = phys.canLandSolid ? Math.PI * 0.49 : Math.PI * 0.56;
 
-      // Sky-Scattering Dome v2: Rayleigh + Mie + animated drifting cirrus clouds + twilight stars
+      // Physically inspired optical-depth Rayleigh + Henyey-Greenstein Mie + Ozone sky dome
+      // with authentic golden/crimson sunset/sunrise glow, Belt of Venus twilight opposition,
+      // sunlit drifting cirrus clouds, and twinkling twilight/night zenith stars.
+      atmoOptics = getExoAtmoOptics(phys);
       const skyGeo = new THREE.SphereGeometry(540, 56, 36);
       const apparentRad = THREE.MathUtils.clamp(
         ((phys.apparentStarDeg * Math.PI) / 180) * 0.65,
@@ -581,6 +833,13 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
           uZenith: { value: zenithCol },
           uHorizon: { value: horizonCol },
           uStarColor: { value: starColor },
+          uSunsetTint: { value: atmoOptics.sunsetTint.clone() },
+          uBeltOfVenus: { value: atmoOptics.beltOfVenus.clone() },
+          uRayleigh: { value: atmoOptics.rayleigh.clone() },
+          uMie: { value: atmoOptics.mie },
+          uOzone: { value: atmoOptics.ozone.clone() },
+          uMieG: { value: atmoOptics.mieG },
+          uOpticalScale: { value: atmoOptics.opticalDepthScale },
           uCloudTint: { value: new THREE.Color(phys.cloudTintHex) },
           uHasClouds: { value: phys.hasClouds ? 1.0 : 0.25 },
           uSunDir: { value: new THREE.Vector3(0.4, 0.35, -0.84).normalize() },
@@ -598,12 +857,21 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
           uniform vec3 uZenith;
           uniform vec3 uHorizon;
           uniform vec3 uStarColor;
+          uniform vec3 uSunsetTint;
+          uniform vec3 uBeltOfVenus;
+          uniform vec3 uRayleigh;
+          uniform float uMie;
+          uniform vec3 uOzone;
+          uniform float uMieG;
+          uniform float uOpticalScale;
           uniform vec3 uCloudTint;
           uniform float uHasClouds;
           uniform vec3 uSunDir;
           uniform float uStarAngularRad;
           uniform float uTime;
           varying vec3 vDir;
+
+          const float PI = 3.14159265359;
 
           float hash21(vec2 p) {
             p = fract(p * vec2(123.34, 456.21));
@@ -639,42 +907,94 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
             return fract((p.x + p.y) * p.z);
           }
 
+          // Kasten-Young style relative optical airmass approximation
+          float airmass(float cosZenith) {
+            float cz = max(0.02, cosZenith);
+            return min(18.0, 1.0 / (cz + 0.15 * pow(max(0.0, cz * 90.0 + 3.885), -1.253)));
+          }
+
           void main() {
             vec3 d = normalize(vDir);
-            float h = clamp(d.y, 0.0, 1.0);
-            float dayFactor = smoothstep(-0.18, 0.35, uSunDir.y);
-
-            vec3 nightZenith = uZenith * 0.14;
-            vec3 nightHorizon = uHorizon * 0.16;
-            vec3 sky = mix(
-              mix(nightHorizon, uHorizon, dayFactor),
-              mix(nightZenith, uZenith, dayFactor),
-              pow(h, 0.5)
-            );
-
-            // Mie forward-scattering halo around host star
             vec3 sunN = normalize(uSunDir);
+            float h = clamp(d.y, 0.0, 1.0);
+            float sunElev = sunN.y;
             float cosAng = dot(d, sunN);
             float ang = acos(clamp(cosAng, -1.0, 1.0));
-            float mie = exp(-ang * 4.0) * 0.58 + exp(-ang * 14.0) * 0.72;
-            sky += uStarColor * mie * smoothstep(-0.15, 0.08, d.y + 0.12) * (0.32 + 0.68 * dayFactor);
 
-            // Limb-darkened host star disc
+            float dayFactor = smoothstep(-0.14, 0.32, sunElev);
+            // Golden-hour / twilight peak centered around star elevation -4° to +16°
+            float sunsetFactor = exp(-pow((sunElev - 0.045) * 5.6, 2.0));
+            float civilTwilight = smoothstep(-0.24, 0.06, sunElev) * (1.0 - smoothstep(0.08, 0.34, sunElev));
+
+            // Optical-depth Rayleigh transmittance along solar path & view ray
+            float sunAir = airmass(max(0.02, sunElev + 0.08)) * uOpticalScale * 0.18;
+            float viewAir = airmass(max(0.02, h + 0.06)) * uOpticalScale * 0.16;
+            vec3 betaExt = uRayleigh + vec3(uMie * 0.18) + uOzone * 0.65;
+            vec3 sunTransmit = exp(-betaExt * sunAir * 0.85);
+            vec3 viewTransmit = exp(-betaExt * viewAir * 0.42);
+
+            // Rayleigh & Henyey-Greenstein Mie phase functions
+            float g = clamp(uMieG, 0.1, 0.92);
+            float g2 = g * g;
+            float phaseR = 3.0 / (16.0 * PI) * (1.0 + cosAng * cosAng);
+            float phaseM = (1.0 / (4.0 * PI)) * (1.0 - g2) /
+                           max(0.004, pow(max(0.001, 1.0 + g2 - 2.0 * g * cosAng), 1.5));
+
+            // Base Rayleigh sky gradient blended between night, twilight indigo, and biome day
+            vec3 nightZenith = uZenith * 0.08;
+            vec3 nightHorizon = uHorizon * 0.10;
+            vec3 twilightZenith = mix(nightZenith, vec3(0.06, 0.11, 0.28), 0.72);
+            vec3 baseZenith = mix(nightZenith, uZenith, dayFactor);
+            baseZenith = mix(baseZenith, twilightZenith, civilTwilight * 0.58);
+            vec3 baseHorizon = mix(nightHorizon, uHorizon, dayFactor);
+
+            vec3 sky = mix(baseHorizon, baseZenith, pow(h, 0.48));
+
+            // Physical Rayleigh wavelength scattering contribution modulated by solar transmittance
+            float rHeightMask = exp(-h * 2.2) * 0.72 + 0.28;
+            sky += (uRayleigh * 0.24) * phaseR * sunTransmit * uStarColor * rHeightMask * (0.25 + 0.75 * dayFactor);
+
+            // Horizon sunset / sunrise incandescent band (strongest near solar azimuth, wrapping full horizon)
+            float horizonBand = exp(-h * 6.4);
+            float sunAzGlow = pow(max(0.0, cosAng * 0.5 + 0.5), 2.4);
+            vec3 sunsetGrad = mix(uSunsetTint, uStarColor * sunTransmit * 1.45, 0.35 + 0.35 * pow(max(0.0, cosAng), 3.0));
+            sky += sunsetGrad * horizonBand * (0.22 + 1.05 * sunAzGlow) * sunsetFactor * (0.55 + 0.45 * uOpticalScale);
+
+            // Anti-solar "Belt of Venus" rose/violet twilight arch opposite the setting/rising star
+            float antiSolar = pow(max(0.0, -cosAng), 2.2);
+            float venusArch = exp(-pow((h - 0.12) * 7.8, 2.0));
+            sky += uBeltOfVenus * antiSolar * venusArch * civilTwilight * 0.58;
+
+            // Deep Earth-shadow twilight darkening hugging the very low anti-solar horizon
+            float earthShadow = antiSolar * exp(-h * 14.0) * civilTwilight;
+            sky *= (1.0 - earthShadow * 0.48);
+
+            // Mie forward-scattering solar aureole & low-elevation forward haze glow
+            float mieGlow = phaseM * (0.045 + 0.16 * uMie * 0.22) * (0.4 + 0.6 * viewTransmit.r);
+            float aureole = exp(-ang * 4.2) * 0.42 + exp(-ang * 15.0) * 0.68;
+            vec3 mieColor = mix(uStarColor * sunTransmit, uSunsetTint * 1.25, sunsetFactor * 0.55);
+            sky += mieColor * (mieGlow + aureole * 0.82) * smoothstep(-0.18, 0.06, d.y + 0.12) * smoothstep(-0.22, 0.08, sunElev);
+
+            // Limb-darkened & atmospherically reddened host star disc
             float disc = 1.0 - smoothstep(uStarAngularRad * 0.82, uStarAngularRad * 1.06, ang);
             float limb = clamp(1.0 - (ang / max(0.001, uStarAngularRad)), 0.0, 1.0);
-            sky = mix(sky, uStarColor * (1.4 + 0.9 * pow(limb, 0.42)), disc * smoothstep(-0.04, 0.02, d.y));
+            vec3 discCol = mix(uStarColor, uStarColor * sunTransmit * 1.35 + uSunsetTint * 0.35, sunsetFactor * 0.72);
+            sky = mix(sky, discCol * (1.35 + 0.95 * pow(limb, 0.42)), disc * smoothstep(-0.04, 0.02, d.y));
 
-            // Animated high-altitude cirrus cloud layer
+            // Animated high-altitude cirrus clouds under-lit by golden-crimson sunrise/sunset rays
             if (d.y > 0.03 && uHasClouds > 0.05) {
               vec2 cuv = d.xz / (d.y + 0.22) * 1.35 + vec2(uTime * 0.018, uTime * 0.006);
               float cn = fbmCloud(cuv);
               float cMask = smoothstep(0.48, 0.82, cn) * smoothstep(0.03, 0.26, d.y) * uHasClouds;
-              vec3 cLit = mix(uCloudTint * (0.28 + 0.72 * dayFactor), uStarColor * 1.25, pow(max(0.0, cosAng), 4.0) * 0.65);
-              sky = mix(sky, cLit, cMask * 0.46);
+              vec3 cDay = uCloudTint * (0.24 + 0.76 * dayFactor);
+              vec3 cSunset = mix(uSunsetTint * 1.35, uStarColor * 1.3, 0.25);
+              vec3 cLit = mix(cDay, cSunset, sunsetFactor * (0.42 + 0.58 * sunAzGlow));
+              cLit += uStarColor * pow(max(0.0, cosAng), 5.0) * 0.55 * smoothstep(-0.12, 0.12, sunElev);
+              sky = mix(sky, cLit, cMask * 0.50);
             }
 
             // Crisp twilight / night zenith stars
-            float starVis = smoothstep(0.14, 0.68, h) * (1.0 - dayFactor * 0.78);
+            float starVis = smoothstep(0.12, 0.65, h) * (1.0 - dayFactor * 0.82);
             if (starVis > 0.02) {
               vec3 cell = floor(d * 220.0);
               float rnd = hash31(cell);
@@ -748,8 +1068,8 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
       rimLight.position.set(-45, 22, 60);
       scene.add(rimLight);
 
-      const hemi = new THREE.HemisphereLight(phys.skyHorizonHex, phys.terrainPrimaryHex, 0.72);
-      scene.add(hemi);
+      hemiLight = new THREE.HemisphereLight(phys.skyHorizonHex, phys.terrainPrimaryHex, 0.72);
+      scene.add(hemiLight);
 
       if (phys.canLandSolid) {
         // High-detail procedural heightfield terrain with slope stratification & tileable PBR micro-detail
@@ -1231,16 +1551,45 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
             -Math.cos(elevRad) * Math.cos(az)
           )
           .normalize();
+        const sinElev = Math.sin(elevRad);
+        const dayF = THREE.MathUtils.smoothstep(sinElev, -0.14, 0.32);
+        const sunsetF = Math.exp(-Math.pow((sinElev - 0.045) * 5.6, 2));
+        if (atmoOptics) {
+          _dynHorizonDay.set(phys.skyHorizonHex);
+          _dynNightColor.copy(_dynHorizonDay).multiplyScalar(0.12);
+          _dynFogColor
+            .copy(_dynNightColor)
+            .lerp(_dynHorizonDay, dayF)
+            .lerp(atmoOptics.sunsetTint, sunsetF * 0.56);
+          if (scene.fog instanceof THREE.FogExp2) {
+            scene.fog.color.copy(_dynFogColor);
+          }
+          if (scene.background instanceof THREE.Color) {
+            scene.background.copy(_dynFogColor);
+          }
+          _dynSunColor
+            .copy(starColor)
+            .lerp(atmoOptics.sunsetTint, sunsetF * 0.65);
+          _dynRimColor
+            .copy(_dynHorizonDay)
+            .lerp(atmoOptics.beltOfVenus, sunsetF * 0.55);
+        }
         if (skyMat) {
           skyMat.uniforms.uSunDir.value.copy(_sunDir);
           skyMat.uniforms.uTime.value = simElapsed;
         }
         if (keyLight) {
           keyLight.position.copy(_sunDir).multiplyScalar(85);
-          keyLight.intensity = THREE.MathUtils.clamp(0.45 + Math.sin(elevRad) * 2.9, 0.3, 3.2);
+          keyLight.intensity = THREE.MathUtils.clamp(0.32 + dayF * 2.45 + sunsetF * 0.9, 0.25, 3.25);
+          if (atmoOptics) keyLight.color.copy(_dynSunColor);
         }
         if (rimLight) {
-          rimLight.intensity = THREE.MathUtils.clamp(0.25 + Math.sin(elevRad) * 0.45, 0.2, 0.65);
+          rimLight.intensity = THREE.MathUtils.clamp(0.22 + dayF * 0.35 + sunsetF * 0.28, 0.18, 0.72);
+          if (atmoOptics) rimLight.color.copy(_dynRimColor);
+        }
+        if (hemiLight && atmoOptics) {
+          hemiLight.color.copy(_dynFogColor);
+          hemiLight.intensity = THREE.MathUtils.clamp(0.24 + dayF * 0.5 + sunsetF * 0.18, 0.2, 0.85);
         }
         if (terrainTimeUniform) {
           terrainTimeUniform.value = simElapsed;
@@ -1248,6 +1597,10 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
         if (liquidMat) {
           liquidMat.uniforms.uTime.value = simElapsed;
           liquidMat.uniforms.uSunDir.value.copy(_sunDir);
+          if (atmoOptics) {
+            liquidMat.uniforms.uSkyColor.value.copy(_dynFogColor);
+            liquidMat.uniforms.uStarColor.value.copy(_dynSunColor);
+          }
         }
         if (cloudSeaMat) {
           cloudSeaMat.uniforms.uTime.value = simElapsed;

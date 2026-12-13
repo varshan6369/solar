@@ -26,7 +26,7 @@ import {
 } from '../astronomy/galactic';
 import {
   buildAllPlanetAssemblies,
-  createAsteroidBeltInstanced,
+  createAsteroidBeltWithPhysics,
   createDeepSpaceNebulaDome,
   createEclipticReferenceGroup,
   createGravityWellGrid,
@@ -53,6 +53,8 @@ import { detectAutoGpuTier } from '../astronomy/cosmicWebConfig';
 import { propagateMissionState } from '../astronomy/missionEphemeris';
 import { runStartupGpuProbe } from './frameBudget';
 import { createPr45Runtime, VIZ_FILL_DISCLOSURE, VIZ_FILL_INTENSITY } from './pr45Runtime';
+import { createHipsSkyDome } from './hipsSkyDome';
+import { createTrekTileRuntime } from './trekTileRuntime';
 import {
   CanvasRuntimeProps,
   HELICAL_TRAIL_LEN,
@@ -204,12 +206,18 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     transitionRef.current.active = false;
   });
 
-  // Global Cosmic Backdrop: True Vacuum Dome + Dynamic Multi-Depth Spectral Starfield
+  // Global Cosmic Backdrop: True Vacuum Dome + Progressive HiPS Survey Plates + Dynamic Spectral Starfield
   const nebulaDome = createDeepSpaceNebulaDome();
   scene.add(nebulaDome.mesh);
 
+  const hipsSkyDome = createHipsSkyDome(isSoftwareGl);
+  scene.add(hipsSkyDome.group);
+
+  const trekTileRuntime = createTrekTileRuntime(isSoftwareGl);
+
   const starfield = new DistantStarField(isMobileDevice ? 18_000 : 38_000);
   scene.add(starfield.points);
+  scene.add(starfield.warpLines);
 
   // =========================================================================
   // STAGE 1: SOLAR SYSTEM GROUP (Single solarLight HDR lighting discipline)
@@ -235,7 +243,8 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const solarWind = createSolarWindParticles(520);
   solarGroup.add(solarWind.points);
 
-  const asteroidBelt = createAsteroidBeltInstanced(760);
+  const asteroidBeltPhysics = createAsteroidBeltWithPhysics(760);
+  const asteroidBelt = asteroidBeltPhysics.group;
   solarGroup.add(asteroidBelt);
 
   const kuiperBelt = createKuiperBeltInstanced(520);
@@ -613,6 +622,8 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     canvas.removeEventListener('webglcontextlost', onContextLost);
     canvas.removeEventListener('webglcontextrestored', onContextRestored);
     controls.dispose();
+    hipsSkyDome.dispose();
+    trekTileRuntime.dispose();
     starfield.dispose();
     solarSkyBridge.dispose();
     neighborhoodStage?.dispose();
@@ -654,6 +665,8 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     bloomPass,
     controls,
     nebulaDome,
+    hipsSkyDome,
+    trekTileRuntime,
     starfield,
     solarGroup,
     solarLight,
@@ -661,6 +674,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     gravityWell,
     solarWind,
     asteroidBelt,
+    asteroidBeltPhysics,
     kuiperBelt,
     sun,
     solarFlares,

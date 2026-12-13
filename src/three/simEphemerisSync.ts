@@ -1,0 +1,144 @@
+/**
+ * Focused ephemeris & scale synchronization module extracted from simulationTick.
+ * Handles:
+ * - JPL Horizons live Float64 Hermite vector hydration per reference frame (heliocentric vs SSB)
+ * - Orbit path resampling when switching between 1:1 Spacing and Compact layout
+ * - Asteroid / Kuiper belt proportional scaling
+ * - Updating planet scene positions, ecliptic longitudes, and N-body mass inputs
+ */
+
+import * as THREE from 'three';
+import { CELESTIAL_BODIES, PLANET_ORDER, type CelestialBodyId } from '../astronomy/planetsData';
+import {
+  computePlanetState,
+  eclipticAuToScenePosition,
+  eclipticAuToTrueScalePosition,
+  sampleOrbitPath,
+  type HeliocentricState,
+} from '../astronomy/ephemeris';
+import {
+  ensureHorizonsPlanetVectorsHydrated,
+  sampleLivePlanetHorizons,
+} from '../astronomy/horizonsCache';
+import type { EphemerisFrame } from '../astronomy/horizonsVectors';
+import type { ScaleMode } from '../components/AutoMarkersOverlay';
+
+export interface EphemerisSyncState {
+  lastScaleMode: ScaleMode;
+  lastFrame: EphemerisFrame | null;
+}
+
+export function createEphemerisSyncState(): EphemerisSyncState {
+  return {
+    lastScaleMode: 'comparison',
+    lastFrame: null,
+  };
+}
+
+export function syncSolarEphemerisFrame(params: {
+  syncState: EphemerisSyncState;
+  simJd: number;
+  scaleMode: ScaleMode;
+  ephemerisFrame: EphemerisFrame;
+  planets: Record<string, { root?: THREE.Object3D; orbitLine?: THREE.Line } | undefined>;
+  asteroidBelt: THREE.Object3D;
+  kuiperBelt: THREE.Object3D;
+  latestStates: Partial<Record<CelestialBodyId, HeliocentricState>>;
+  massInputs: Array<{ x: number; z: number; massWeight: number }>;
+  planetMassWeights: Record<string, number>;
+}): { sunOffsetAU: { x: number; y: number; z: number } | null } {
+  const {
+    syncState,
+    simJd,
+    scaleMode,
+    ephemerisFrame,
+    planets,
+    asteroidBelt,
+    kuiperBelt,
+    latestStates,
+    massInputs,
+    planetMassWeights,
+  } = params;
+
+  if (syncState.lastFrame !== ephemerisFrame) {
+    syncState.lastFrame = ephemerisFrame;
+    ensureHorizonsPlanetVectorsHydrated(ephemerisFrame);
+  }
+
+  if (scaleMode !== syncState.lastScaleMode) {
+    syncState.lastScaleMode = scaleMode;
+    for (const id of PLANET_ORDER) {
+      const p = planets[id];
+      if (!p?.orbitLine) continue;
+      const nextPts = sampleOrbitPath(id, simJd, 200, scaleMode);
+      if (nextPts.length > 0) {
+        p.orbitLine.geometry.setAttribute('position', new THREE.BufferAttribute(nextPts, 3));
+        p.orbitLine.geometry.attributes.position.needsUpdate = true;
+        p.orbitLine.geometry.computeBoundingSphere();
+      }
+    }
+    const beltScale = scaleMode === 'true-1to1' ? 1.18 : 1.0;
+    asteroidBelt.scale.setScalar(beltScale);
+    kuiperBelt.scale.setScalar(scaleMode === 'true-1to1' ? 4.4 : 1.0);
+  }
+
+  // Optional live Solar System Barycenter offset of the Sun itself (`CENTER='500@0'`)
+  const liveSun =
+    ephemerisFrame === 'ssb' ? sampleLivePlanetHorizons('sun', simJd, 'ssb') : null;
+  const sunOffsetAU = liveSun
+    ? { x: liveSun.xAU, y: liveSun.yAU, z: liveSun.zAU }
+    : null;
+
+  massInputs.length = 0;
+  for (const id of PLANET_ORDER) {
+    const p = planets[id];
+    const st = computePlanetState(id, simJd);
+    if (!p?.root || !st || !CELESTIAL_BODIES[id]) continue;
+
+    const live = sampleLivePlanetHorizons(id, simJd, ephemerisFrame);
+    if (live) {
+      const distAU = Math.hypot(live.xAU, live.yAU, live.zAU);
+      st.xAU = live.xAU;
+      st.yAU = live.yAU;
+      st.zAU = live.zAU;
+      st.distanceAU = distAU;
+      st.distanceMillionKm = distAU * 149.5978707;
+      st.orbitalVelocityKmS = live.speedKmS;
+      st.eclipticLongitudeDeg = ((Math.atan2(live.yAU, live.xAU) * 180) / Math.PI + 360) % 360;
+    } else if (ephemerisFrame === 'ssb' && sunOffsetAU) {
+      // Maintain coherent frame if a planet temporarily falls back analytically while Sun SSB is live
+      st.xAU += sunOffsetAU.x;
+      st.yAU += sunOffsetAU.y;
+      st.zAU += sunOffsetAU.z;
+    }
+
+    if (scaleMode === 'true-1to1') {
+      const mapped = eclipticAuToTrueScalePosition(st.xAU, st.yAU, st.zAU);
+      st.sceneX = mapped.sceneX;
+      st.sceneY = mapped.sceneY;
+      st.sceneZ = mapped.sceneZ;
+    } else if (live || (ephemerisFrame === 'ssb' && sunOffsetAU)) {
+      const mapped = eclipticAuToScenePosition(st.xAU, st.yAU, st.zAU);
+      st.sceneX = mapped.sceneX;
+      st.sceneY = mapped.sceneY;
+      st.sceneZ = mapped.sceneZ;
+    }
+
+    if (
+      !Number.isFinite(st.sceneX) ||
+      !Number.isFinite(st.sceneY) ||
+      !Number.isFinite(st.sceneZ)
+    ) {
+      continue;
+    }
+    latestStates[id] = st;
+    p.root.position.set(st.sceneX, st.sceneY, st.sceneZ);
+    massInputs.push({
+      x: st.sceneX,
+      z: st.sceneZ,
+      massWeight: planetMassWeights[id] ?? 1,
+    });
+  }
+
+  return { sunOffsetAU };
+}

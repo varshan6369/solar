@@ -33,11 +33,11 @@ test('PR5: verified orbital elements & rotation parameters for 67P and Itokawa',
 
 test('PR5: Europa Clipper cruise state (Dec 2026) and Perseverance Jezero pin', () => {
   const clipper = PR5_MISSIONS['europa-clipper'];
-  assert.equal(clipper.statusLabel, 'In cruise · Arrives Jupiter April 2030');
-  assert.equal(clipper.trajectoryDisclosure, 'Planned 2030+ Europa flyby tour');
+  assert.equal(clipper.statusLabel, 'In cruise · Arrives Jupiter April 11, 2030');
+  assert.equal(clipper.trajectoryDisclosure, 'Planned 2030+ tour (49 Europa flybys)');
   // Dec 11, 2026 is JD ~2461385.5 (post–Dec 3, 2026 EGA)
   const cruise = computeEuropaClipperCruiseState(2461385.5);
-  assert.equal(cruise.statusLabel, 'In cruise · Arrives Jupiter April 2030');
+  assert.equal(cruise.statusLabel, 'In cruise · Arrives Jupiter April 11, 2030');
   assert.ok(cruise.estimatedAuFromSun > 1.0 && cruise.estimatedAuFromSun < 1.2);
 
   const persy = PR5_MISSIONS.perseverance;
@@ -79,4 +79,17 @@ test('PR4/PR5: measured lazy payload assets exist, have valid magic headers, and
 
   // Combined optional lazy payload must stay well under 9 MB ceiling
   assert.ok(totalBytes <= 9 * 1024 * 1024, `Total lazy payload ${totalBytes} exceeds 9 MB ceiling`);
+});
+
+test('PR5: mission and small-body labels contain no Cyrillic homoglyphs', () => {
+  const cyrillicRe = /[\u0400-\u04FF]/;
+  for (const m of Object.values(PR5_MISSIONS)) {
+    const text = `${m.name} ${m.operator} ${m.statusLabel} ${m.trajectoryDisclosure}`;
+    assert.ok(!cyrillicRe.test(text), `Mission ${m.id} contains unexpected Cyrillic characters`);
+    assert.ok(/^[\x20-\x7E·–—°]+$/.test(text), `Mission ${m.id} contains unexpected non-ASCII glyph in: ${text}`);
+  }
+  for (const b of Object.values(PR5_SMALL_BODIES)) {
+    const text = `${b.name} ${b.classification}`;
+    assert.ok(!cyrillicRe.test(text), `Small body ${b.id} contains unexpected Cyrillic characters`);
+  }
 });

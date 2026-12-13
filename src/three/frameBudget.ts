@@ -5,8 +5,8 @@ export type GpuQualityTier = 'high' | 'low-power' | 'fallback';
 export const FALLBACK_COOLDOWN_MS = 10_000;
 export const FRAME_EMA_TARGET_MS = 17.5;
 export const FRAME_P95_TARGET_MS = 20.0;
-export const STEP_UP_MAX_EMA_MS = 14.5;
 export const STEP_UP_MAX_P95_MS = 18.0;
+export const STEP_UP_MAX_FRAME_MS = 25.0;
 export const STEP_DOWN_HIGH_EMA_MS = 23.5;
 export const STEP_DOWN_LOW_EMA_MS = 31.0;
 
@@ -57,6 +57,7 @@ export interface FrameBudgetMachineState {
   maxSamples: number;
   emaMs: number;
   p95Ms: number;
+  maxFrameMs: number;
   tier: GpuQualityTier;
   cooldownUntilMs: number;
   slowAccumMs: number;
@@ -96,6 +97,7 @@ export function createFrameBudgetMachine(
     maxSamples: 120,
     emaMs: 16.7,
     p95Ms: 16.7,
+    maxFrameMs: 16.7,
     tier: initialTier,
     cooldownUntilMs: 0,
     slowAccumMs: 0,
@@ -115,7 +117,8 @@ export function recordWallClockSample(
   state: FrameBudgetMachineState,
   deltaMs: number,
   nowMs: number,
-  lockedSoftware = false
+  lockedSoftware = false,
+  gpuFrameMs?: number | null
 ): { changed: boolean; prevTier: GpuQualityTier; nextTier: GpuQualityTier; cooldownRemainingMs: number } {
   const clamped = Number.isFinite(deltaMs) ? Math.min(250, Math.max(1, deltaMs)) : 16.7;
   if (state.samples.length >= state.maxSamples) {
@@ -125,6 +128,11 @@ export function recordWallClockSample(
   const alpha = state.samples.length < 10 ? 0.2 : 0.08;
   state.emaMs = state.samples.length === 1 ? clamped : state.emaMs * (1 - alpha) + clamped * alpha;
   state.p95Ms = computePercentile95(state.samples);
+  let maxMs = 0;
+  for (let i = 0; i < state.samples.length; i++) {
+    if (state.samples[i] > maxMs) maxMs = state.samples[i];
+  }
+  state.maxFrameMs = maxMs;
 
   const prevTier = state.tier;
   if (lockedSoftware) {
@@ -156,9 +164,10 @@ export function recordWallClockSample(
     }
   } else if (state.tier !== 'high' && nowMs >= state.cooldownUntilMs) {
     state.slowAccumMs = 0;
-    if (state.emaMs < STEP_UP_MAX_EMA_MS && state.p95Ms < STEP_UP_MAX_P95_MS) {
+    const gpuOk = gpuFrameMs == null || !Number.isFinite(gpuFrameMs) || gpuFrameMs < STEP_UP_MAX_P95_MS;
+    if (state.p95Ms < STEP_UP_MAX_P95_MS && state.maxFrameMs < STEP_UP_MAX_FRAME_MS && gpuOk) {
       state.fastAccumMs += clamped;
-      // Require full 10s of sustained < 14.5ms headroom after cooldown expires before stepping up
+      // Require full 10s of sustained 60 Hz headroom (p95 < 18ms, max < 25ms) after cooldown before stepping up
       if (state.fastAccumMs >= FALLBACK_COOLDOWN_MS) {
         state.tier = state.tier === 'fallback' ? 'low-power' : 'high';
         state.fastAccumMs = 0;

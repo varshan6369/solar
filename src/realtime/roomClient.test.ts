@@ -50,7 +50,6 @@ describe('ExplorationRoomClient & Utilities', () => {
     };
     assert.equal(extrapolateSyncedJd(base, 3000), 2460004);
     assert.equal(extrapolateSyncedJd({ ...base, isPlaying: false }, 3000), 2460000);
-    // Clamped at 30 seconds elapsed
     assert.equal(extrapolateSyncedJd(base, 120_000), 2460060);
   });
 
@@ -58,21 +57,33 @@ describe('ExplorationRoomClient & Utilities', () => {
     const client = new ExplorationRoomClient();
     const snap = client.getSnapshot();
     assert.equal(snap.status, 'disconnected');
+    assert.equal(snap.pendingIntent, null);
     assert.equal(snap.transport, null);
     assert.equal(snap.diagnostic, null);
     assert.equal(snap.roomCode, null);
+    assert.equal(snap.authReady, false);
+    assert.equal(snap.authUser, null);
   });
 
-  it('rejects short room codes on client join with an explicit error snapshot', () => {
+  it('rejects invalid explicit room codes on createRoom and joinRoom', () => {
     const client = new ExplorationRoomClient();
-    client.join('ab', 'Pilot');
-    const snap = client.getSnapshot();
-    assert.equal(snap.status, 'error');
-    assert.match(snap.error ?? '', /4–10/);
+    client.createRoom({ roomCode: 'ab', callsign: 'Pilot' });
+    assert.equal(client.getSnapshot().status, 'error');
+    assert.equal(client.getSnapshot().errorKind, 'invalid_input');
+
+    client.joinRoom('ab', 'Pilot');
+    assert.equal(client.getSnapshot().status, 'error');
+    assert.equal(client.getSnapshot().errorKind, 'invalid_input');
+    assert.match(client.getSnapshot().error ?? '', /4–10/);
   });
 
-  it('clears state cleanly on leave()', () => {
+  it('clears state cleanly on cancelPending() and leave()', () => {
     const client = new ExplorationRoomClient();
+    client.joinRoom('ab', 'Pilot');
+    client.cancelPending();
+    assert.equal(client.getSnapshot().status, 'disconnected');
+    assert.equal(client.getSnapshot().pendingIntent, null);
+
     client.join('ab', 'Pilot');
     client.leave();
     const snap = client.getSnapshot();
@@ -109,11 +120,125 @@ describe('ExplorationRoomClient & Utilities', () => {
       }),
     });
 
-    const ok = await client.signInAsGuestForServerlessRooms();
+    const ok = await client.signInAsGuest();
     assert.equal(ok, true);
     const snap = client.getSnapshot();
+    assert.equal(snap.authUser?.uid, 'guest-uid-1');
+    assert.equal(snap.authUser?.isAnonymous, true);
     assert.equal(snap.error, null);
     assert.equal(snap.guestAuthDisabled, false);
+  });
+
+  it('upgrades guest to Google via linkWithPopup preserving UID', async () => {
+    const guestUser = { uid: 'same-uid-123', isAnonymous: true };
+    const authObj: { currentUser: { uid: string; isAnonymous?: boolean; email?: string | null } | null } = {
+      currentUser: guestUser,
+    };
+    let linkCalled = 0;
+    const client = new ExplorationRoomClient({
+      firebaseLoader: async () => ({
+        auth: authObj,
+        googleProvider: { id: 'google' },
+        onAuthStateChanged: () => () => {},
+        signInAnonymously: async () => ({ user: guestUser }),
+        signInWithPopup: async () => {
+          throw new Error('must use linkWithPopup instead of signInWithPopup');
+        },
+        linkWithPopup: async (user) => {
+          linkCalled += 1;
+          const upgraded = { uid: user.uid, isAnonymous: false, email: 'pilot@example.com' };
+          authObj.currentUser = upgraded;
+          return { user: upgraded };
+        },
+      }),
+    });
+
+    const ok = await client.upgradeGuestToGoogle();
+    assert.equal(ok, true);
+    assert.equal(linkCalled, 1);
+    assert.equal(client.getSnapshot().authUser?.uid, 'same-uid-123');
+    assert.equal(client.getSnapshot().authUser?.isAnonymous, false);
+    assert.equal(client.getSnapshot().authUser?.email, 'pilot@example.com');
+  });
+
+  it('handles auth/credential-already-in-use by saving credential and switching via signInWithCredential with zero second popup', async () => {
+    const guestUser = { uid: 'guest-uid-x', isAnonymous: true };
+    const authObj: { currentUser: { uid: string; isAnonymous?: boolean; email?: string | null } | null } = {
+      currentUser: guestUser,
+    };
+    const fakeCred = { providerId: 'google.com', token: 'saved-oauth-cred' };
+    let popupCount = 0;
+    let credSwitchCount = 0;
+    const client = new ExplorationRoomClient({
+      firebaseLoader: async () => ({
+        auth: authObj,
+        googleProvider: { id: 'google' },
+        GoogleAuthProvider: {
+          credentialFromError: () => fakeCred,
+        },
+        onAuthStateChanged: () => () => {},
+        signInAnonymously: async () => ({ user: guestUser }),
+        signInWithPopup: async () => {
+          popupCount += 1;
+          throw new Error('must not open second popup');
+        },
+        linkWithPopup: async () => {
+          popupCount += 1;
+          throw Object.assign(new Error('already in use'), { code: 'auth/credential-already-in-use' });
+        },
+        signInWithCredential: async (_auth, cred) => {
+          assert.equal(cred, fakeCred);
+          credSwitchCount += 1;
+          const switched = { uid: 'existing-google-uid', isAnonymous: false, email: 'linked@example.com' };
+          authObj.currentUser = switched;
+          return { user: switched };
+        },
+      }),
+    });
+
+    const upgradeOk = await client.upgradeGuestToGoogle();
+    assert.equal(upgradeOk, false);
+    assert.equal(popupCount, 1);
+    assert.equal(client.getSnapshot().hasPendingGoogleLink, true);
+
+    const switchedOk = await client.completePendingCredentialSwitch();
+    assert.equal(switchedOk, true);
+    assert.equal(popupCount, 1); // ZERO second popup!
+    assert.equal(credSwitchCount, 1);
+    assert.equal(client.getSnapshot().hasPendingGoogleLink, false);
+    assert.equal(client.getSnapshot().authUser?.uid, 'existing-google-uid');
+  });
+
+  it('clears pendingIntent without error on auth/popup-closed-by-user and supports signOutAccount', async () => {
+    let signedOut = 0;
+    const authObj: { currentUser: { uid: string; isAnonymous?: boolean } | null } = {
+      currentUser: { uid: 'u1', isAnonymous: false },
+    };
+    const client = new ExplorationRoomClient({
+      firebaseLoader: async () => ({
+        auth: authObj,
+        googleProvider: {},
+        onAuthStateChanged: () => () => {},
+        signInAnonymously: async () => ({ user: { uid: 'guest-2' } }),
+        signInWithPopup: async () => {
+          throw Object.assign(new Error('Closed'), { code: 'auth/popup-closed-by-user' });
+        },
+        signOut: async () => {
+          signedOut += 1;
+          authObj.currentUser = null;
+        },
+      }),
+    });
+
+    const ok = await client.signInWithGoogle();
+    assert.equal(ok, false);
+    assert.equal(client.getSnapshot().error, null);
+    assert.equal(client.getSnapshot().pendingIntent, null);
+
+    await client.signOutAccount();
+    assert.equal(signedOut, 1);
+    assert.equal(client.getSnapshot().authUser, null);
+    assert.equal(client.getSnapshot().diagnostic, 'auth_required');
   });
 
   it('surfaces disabled anonymous provider explanation on auth/operation-not-allowed while keeping Google sign-in working', async () => {
@@ -147,10 +272,9 @@ describe('ExplorationRoomClient & Utilities', () => {
 
     const guestOk = await client.signInAsGuestForServerlessRooms();
     assert.equal(guestOk, false);
-    const afterDisabled = client.getSnapshot();
-    assert.equal(afterDisabled.guestAuthDisabled, true);
-    assert.match(afterDisabled.error ?? '', /Anonymous/i);
-    assert.match(afterDisabled.error ?? '', /Google/i);
+    assert.equal(client.getSnapshot().guestAuthDisabled, true);
+    assert.match(client.getSnapshot().error ?? '', /Anonymous/i);
+    assert.match(client.getSnapshot().error ?? '', /Google/i);
 
     const googleOk = await client.signInForServerlessRooms();
     assert.equal(googleOk, true);

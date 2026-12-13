@@ -223,6 +223,9 @@ export class DistantStarField {
   public readonly geometry: THREE.BufferGeometry;
   public readonly material: THREE.ShaderMaterial;
   public readonly points: THREE.Points;
+  public readonly warpGeometry: THREE.BufferGeometry;
+  public readonly warpMaterial: THREE.ShaderMaterial;
+  public readonly warpLines: THREE.LineSegments;
 
   private readonly _parallaxDelta = new THREE.Vector3();
   private readonly spatialIndex: StarSpatialIndex;
@@ -557,6 +560,171 @@ export class DistantStarField {
     );
     this.spatialIndex = spatialIndex;
 
+    // True 3D real-star relativistic aberration streak layer (`LineSegments`) locked to the
+    // actual brightest 2,200 catalog stars sitting in front of the camera (zero fake 2D lines).
+    const WARP_STAR_CAP = Math.min(2200, starCount);
+    const warpPositions = new Float32Array(WARP_STAR_CAP * 2 * 3);
+    const warpColors = new Float32Array(WARP_STAR_CAP * 2 * 3);
+    const warpMags = new Float32Array(WARP_STAR_CAP * 2);
+    const warpEnds = new Float32Array(WARP_STAR_CAP * 2); // 0 = aberrated real star head, 1 = Lorentz tail
+    const warpPms = new Float32Array(WARP_STAR_CAP * 2 * 3);
+    const warpDepths = new Float32Array(WARP_STAR_CAP * 2);
+
+    const fillWarpLines = (catalogLen: number) => {
+      // Prioritize real J2000 bright stars first, then stride evenly through the galactic/field layer
+      let outSlot = 0;
+      const pushStarLine = (srcIdx: number) => {
+        if (outSlot >= WARP_STAR_CAP) return;
+        const s3 = srcIdx * 3;
+        const d0 = outSlot * 2;
+        const d1 = d0 + 1;
+        for (let k = 0; k < 2; k++) {
+          const dst = d0 + k;
+          const dst3 = dst * 3;
+          warpPositions[dst3] = positions[s3];
+          warpPositions[dst3 + 1] = positions[s3 + 1];
+          warpPositions[dst3 + 2] = positions[s3 + 2];
+          warpColors[dst3] = colors[s3];
+          warpColors[dst3 + 1] = colors[s3 + 1];
+          warpColors[dst3 + 2] = colors[s3 + 2];
+          warpPms[dst3] = properMotions[s3];
+          warpPms[dst3 + 1] = properMotions[s3 + 1];
+          warpPms[dst3 + 2] = properMotions[s3 + 2];
+          warpMags[dst] = Math.min(1.8, magnitudes[srcIdx]);
+          warpDepths[dst] = depths[srcIdx];
+        }
+        warpEnds[d0] = 0.0; // real star head
+        warpEnds[d1] = 1.0; // relativistic aberration tail
+        outSlot++;
+      };
+
+      const headCat = Math.min(catalogLen, Math.floor(WARP_STAR_CAP * 0.62));
+      for (let i = 0; i < headCat; i++) pushStarLine(i);
+      const remain = WARP_STAR_CAP - outSlot;
+      const poolStart = Math.min(catalogLen, starCount - 1);
+      const stride = Math.max(1, Math.floor((starCount - poolStart) / Math.max(1, remain)));
+      for (let i = poolStart; i < starCount && outSlot < WARP_STAR_CAP; i += stride) {
+        pushStarLine(i);
+      }
+      if (this.warpGeometry) {
+        this.warpGeometry.setDrawRange(0, outSlot * 2);
+      }
+    };
+
+    this.warpGeometry = new THREE.BufferGeometry();
+    const wPosAttr = new THREE.BufferAttribute(warpPositions, 3);
+    const wColAttr = new THREE.BufferAttribute(warpColors, 3);
+    const wMagAttr = new THREE.BufferAttribute(warpMags, 1);
+    const wEndAttr = new THREE.BufferAttribute(warpEnds, 1);
+    const wPmAttr = new THREE.BufferAttribute(warpPms, 3);
+    const wDepthAttr = new THREE.BufferAttribute(warpDepths, 1);
+    this.warpGeometry.setAttribute('position', wPosAttr);
+    this.warpGeometry.setAttribute('aColor', wColAttr);
+    this.warpGeometry.setAttribute('aMag', wMagAttr);
+    this.warpGeometry.setAttribute('aEnd', wEndAttr);
+    this.warpGeometry.setAttribute('aProperMotion', wPmAttr);
+    this.warpGeometry.setAttribute('aDepth', wDepthAttr);
+    fillWarpLines(initialCatalogCount);
+
+    this.warpMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uParallaxDelta: { value: new THREE.Vector3() },
+        uParallaxScale: { value: 0.0 },
+        uRelBeta: { value: 0.0 },
+        uTravelDir: { value: new THREE.Vector3(0, 0, -1) },
+        uEpochDeltaCenturies: { value: 0.0 },
+        uExtragalacticMix: { value: 0.0 },
+        uGlobalOpacity: { value: 1.0 },
+      },
+      vertexShader: /* glsl */ `
+        attribute vec3 aColor;
+        attribute float aMag;
+        attribute float aEnd;
+        attribute vec3 aProperMotion;
+        attribute float aDepth;
+
+        uniform vec3 uParallaxDelta;
+        uniform float uParallaxScale;
+        uniform float uRelBeta;
+        uniform vec3 uTravelDir;
+        uniform float uEpochDeltaCenturies;
+        uniform float uExtragalacticMix;
+        uniform float uGlobalOpacity;
+
+        varying vec3 vColor;
+        varying float vAlpha;
+
+        vec3 applyDoppler(vec3 baseCol, float doppler) {
+          float shift = clamp(log2(max(0.2, doppler)), -1.8, 1.8);
+          if (shift >= 0.0) {
+            return mix(baseCol, vec3(0.66, 0.86, 1.0), clamp(shift * 0.58, 0.0, 0.78));
+          }
+          return mix(baseCol, vec3(1.0, 0.56, 0.28), clamp(-shift * 0.62, 0.0, 0.75));
+        }
+
+        void main() {
+          float beta = clamp(uRelBeta, 0.0, 0.90);
+          float rawShiftMag = length(uParallaxDelta);
+          vec3 boundedDelta = rawShiftMag > 1e-4
+            ? uParallaxDelta * (260.0 / (rawShiftMag + 260.0))
+            : vec3(0.0);
+          vec3 basePos =
+            position + aProperMotion * uEpochDeltaCenturies - boundedDelta * (1.0 - aDepth) * uParallaxScale;
+
+          float distR = max(1e-3, length(basePos));
+          vec3 dHat = basePos / distR;
+          vec3 vHat = normalize(uTravelDir);
+          float cosT = clamp(dot(dHat, vHat), -1.0, 1.0);
+
+          // Exact Lorentz stellar aberration: head stays on the real star, tail trails at lower beta
+          // so every streak coincides strictly with the actual 3D star in front of your ship.
+          float streakRamp = smoothstep(0.08, 0.82, beta);
+          float streakSpan = streakRamp * (0.14 + 0.34 * beta);
+          float effBeta = aEnd > 0.5 ? max(0.0, beta - streakSpan) : beta;
+          float denom = max(0.08, 1.0 + effBeta * cosT);
+          float cosTp = clamp((cosT + effBeta) / denom, -1.0, 1.0);
+          float sinTp = sqrt(max(0.0, 1.0 - cosTp * cosTp));
+          vec3 perp = dHat - vHat * cosT;
+          float perpLen = length(perp);
+          vec3 warpedDir = perpLen > 1e-5 ? (vHat * cosTp + (perp / perpLen) * sinTp) : dHat;
+
+          float gamma = inversesqrt(max(0.04, 1.0 - beta * beta));
+          float doppler = gamma * max(0.08, 1.0 + beta * cosT);
+          // Tail fades cleanly to zero so streaks taper organically from the bright star head
+          float headFade = aEnd > 0.5 ? 0.0 : 1.0;
+          float magVis = clamp(0.32 + aMag * 0.72, 0.25, 1.0);
+          float sinWeight = smoothstep(0.03, 0.32, sinTp);
+          vAlpha = streakRamp * headFade * magVis * sinWeight * (1.0 - uExtragalacticMix * 0.85) * uGlobalOpacity;
+          vColor = applyDoppler(aColor, doppler) * (1.15 + 0.45 * streakRamp);
+
+          vec4 mvPos = modelViewMatrix * vec4(warpedDir * distR, 1.0);
+          vec4 clipPos = projectionMatrix * mvPos;
+          if (mvPos.z < 0.0) {
+            clipPos.z = clipPos.w * 0.9997;
+          }
+          gl_Position = clipPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          if (vAlpha <= 0.005) discard;
+          gl_FragColor = vec4(vColor * vAlpha, clamp(vAlpha, 0.0, 0.92));
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+    });
+
+    this.warpLines = new THREE.LineSegments(this.warpGeometry, this.warpMaterial);
+    this.warpLines.name = 'true-star-warp-streaks';
+    this.warpLines.frustumCulled = false;
+    this.warpLines.visible = false;
+    this.warpLines.renderOrder = -4;
+
     // Load real J2000 Hipparcos / HYG star catalog (~13,144 stars) via shared singleton cache
     void (async () => {
       try {
@@ -593,6 +761,13 @@ export class DistantStarField {
         scintAttr.needsUpdate = true;
         kindAttr.needsUpdate = true;
         pmAttr.needsUpdate = true;
+        fillWarpLines(maxCatalog);
+        wPosAttr.needsUpdate = true;
+        wColAttr.needsUpdate = true;
+        wMagAttr.needsUpdate = true;
+        wEndAttr.needsUpdate = true;
+        wPmAttr.needsUpdate = true;
+        wDepthAttr.needsUpdate = true;
         spatialIndex.rebuild(maxCatalog);
       } catch {
         // Keep built-in J2000 anchor stars + galactic background cleanly
@@ -896,10 +1071,24 @@ export class DistantStarField {
     this.material.uniforms.uExtragalacticMix.value = extragalacticMix;
     this.material.uniforms.uGlobalOpacity.value = globalOpacity;
     this.material.uniforms.uDensityBoost.value = densityBoost;
-    this.material.uniforms.uRelBeta.value = THREE.MathUtils.clamp(relBeta, 0, 0.90);
+    const clampedBeta = THREE.MathUtils.clamp(relBeta, 0, 0.90);
+    this.material.uniforms.uRelBeta.value = clampedBeta;
     this.material.uniforms.uEpochDeltaCenturies.value = epochDeltaCenturies;
     if (travelDir && travelDir.lengthSq() > 1e-6) {
       this.material.uniforms.uTravelDir.value.copy(travelDir).normalize();
+      this.warpMaterial.uniforms.uTravelDir.value.copy(this.material.uniforms.uTravelDir.value);
+    }
+
+    // Keep true 3D star-aligned Lorentz warp streaks locked to the exact same star origin
+    this.warpLines.position.copy(cameraWorldPos);
+    this.warpLines.visible = this.points.visible && clampedBeta > 0.085 && globalOpacity > 0.06;
+    if (this.warpLines.visible) {
+      this.warpMaterial.uniforms.uParallaxDelta.value.copy(this._parallaxDelta);
+      this.warpMaterial.uniforms.uParallaxScale.value = 0.30 * parallaxGain;
+      this.warpMaterial.uniforms.uRelBeta.value = clampedBeta;
+      this.warpMaterial.uniforms.uEpochDeltaCenturies.value = epochDeltaCenturies;
+      this.warpMaterial.uniforms.uExtragalacticMix.value = extragalacticMix;
+      this.warpMaterial.uniforms.uGlobalOpacity.value = globalOpacity;
     }
   }
 
@@ -918,5 +1107,7 @@ export class DistantStarField {
     this.disposed = true;
     this.geometry.dispose();
     this.material.dispose();
+    this.warpGeometry.dispose();
+    this.warpMaterial.dispose();
   }
 }

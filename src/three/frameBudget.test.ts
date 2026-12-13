@@ -69,11 +69,11 @@ test('PR2: fallback step-down enforces 10s cooldown hysteresis before stepping b
     assert.equal(m.tier, 'low-power', 'Must remain locked during 10s cooldown');
   }
 
-  // After cooldown expires + sustained 10s fast headroom (<14.5ms), step-up back to high is allowed
+  // After cooldown expires + sustained 10s 60 Hz headroom (16.67ms, p95 < 18, max < 25), step-up back to high is allowed
   let steppedBackUp = false;
-  for (let i = 0; i < 1200; i++) {
-    now += 10;
-    const res = recordWallClockSample(m, 10, now, false);
+  for (let i = 0; i < 900; i++) {
+    now += 16.67;
+    const res = recordWallClockSample(m, 16.67, now, false);
     if (res.changed && res.nextTier === 'high') {
       steppedBackUp = true;
       break;
@@ -81,6 +81,21 @@ test('PR2: fallback step-down enforces 10s cooldown hysteresis before stepping b
   }
   assert.equal(steppedBackUp, true);
   assert.equal(m.tier, 'high');
+});
+
+test('PR2: 60 Hz step-up resets when a >=25ms spike occurs inside the recovery window', () => {
+  const m = createFrameBudgetMachine('low-power');
+  m.cooldownUntilMs = 0;
+  let now = 5_000;
+  for (let i = 0; i < 200; i++) {
+    now += 16.67;
+    recordWallClockSample(m, 16.67, now, false);
+  }
+  assert.ok(m.fastAccumMs > 0);
+  now += 26;
+  recordWallClockSample(m, 26, now, false);
+  assert.equal(m.fastAccumMs, 0);
+  assert.equal(m.tier, 'low-power');
 });
 
 test('PR2: EXT_disjoint_timer_query_webgl2 probe degrades gracefully when null/unsupported', () => {

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "node --import tsx --test src/astronomy/*.test.ts src/realtime/*.test.ts server/*.test.ts src/three/*.test.ts src/hooks/*.test.ts"
+    "test": "node --import tsx --test src/astronomy/*.test.ts src/physics/*.test.ts src/realtime/*.test.ts server/*.test.ts src/three/*.test.ts src/hooks/*.test.ts src/utils/*.test.ts",
+    "test:rules": "node --import tsx --test firestore.rules.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
@@ -32,6 +33,7 @@
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

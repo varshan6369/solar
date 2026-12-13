@@ -22,8 +22,9 @@ test('PR3: creditsRegistry includes mandatory attributions, MIT notices, DOIs, a
     'volumetric',
     'Fictional artist surface texture (Solar System Scope)',
     '10.3847/1538-4357/acdc98',
+    '~6,200 (+720 / −590) ly',
     '10.48550/arXiv.2609.31362',
-    '10.1051/0004-6361/202555975',
+    '49 Europa flybys',
     'Single-epoch virial estimate (factor-of-several uncertainty)',
     'Visualization fill light — not physical illumination',
   ];
@@ -31,6 +32,7 @@ test('PR3: creditsRegistry includes mandatory attributions, MIT notices, DOIs, a
   for (const req of requiredSubstrings) {
     assert.ok(allText.includes(req), `Missing required credit/disclosure substring: ${req}`);
   }
+  assert.ok(!allText.includes('10.1051/0004-6361/202555975'), 'Wrong Stephenson 2-18 DOI must remain removed');
 
   for (const entry of UNIFIED_CREDITS_REGISTRY) {
     assert.ok(entry.url.startsWith('https://'), `Credit ${entry.id} must have a valid https URL`);
@@ -42,6 +44,7 @@ test('PR3: ASSETS.md stays synchronized with key creditsRegistry URLs and disclo
   assert.ok(assetsMd.includes('Dimev/atmosphere-shader'));
   assert.ok(assetsMd.includes('svs.gsfc.nasa.gov/4851'));
   assert.ok(assetsMd.includes('10.3847/1538-4357/acdc98'));
-  assert.ok(assetsMd.includes('10.1051/0004-6361/202555975'));
+  assert.ok(assetsMd.includes('10.48550/arXiv.2609.31362'));
+  assert.ok(!assetsMd.includes('10.1051/0004-6361/202555975'));
   assert.ok(assetsMd.includes('Fictional artist surface texture (Solar System Scope)'));
 });

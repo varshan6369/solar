@@ -286,14 +286,15 @@ export function createCometAssembly(
   const nucleusMesh = new THREE.Mesh(nucleusGeo, nucleusMat);
   root.add(nucleusMesh);
 
-  // Hot-swap comet nucleus with real NASA OSIRIS-REx asteroid shape model (/models/bennu.glb)
-  void loadNormalizedGltfParts('/models/bennu.glb')
+  // Hot-swap comet nucleus with real ESA/Rosetta 67P bilobed comet nucleus (/models/67p.glb), falling back to /models/bennu.glb
+  void loadNormalizedGltfParts('/models/67p.glb')
+    .then((asset) => asset ?? loadNormalizedGltfParts('/models/bennu.glb'))
     .then((asset) => {
       const part = asset?.parts[0];
       if (!part) return;
       const prevGeo = nucleusMesh.geometry;
       const clonedGeo = part.geometry.clone();
-      clonedGeo.scale(0.28, 0.22, 0.34);
+      clonedGeo.scale(0.32, 0.25, 0.38);
       nucleusMesh.geometry = clonedGeo;
       if (part.normalMap) {
         nucleusMat.normalMap = part.normalMap;

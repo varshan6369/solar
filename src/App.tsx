@@ -26,6 +26,19 @@ import { HeaderBar } from './components/HeaderBar';
 import { ControlDock } from './components/ControlDock';
 import { ViewportHandles } from './components/ViewportHandles';
 import { CosmicScaleBar, CosmicTourState } from './components/CosmicScaleBar';
+import { PeerPresenceIndicators } from './components/PeerPresenceIndicators';
+import { ObservatoryProvenanceStrip } from './components/ObservatoryProvenanceStrip';
+import {
+  type AutoMarkersDomController,
+  AutoMarkersOverlay,
+  type MarkerMode,
+  type MarsLayerMode,
+  type ScaleMode,
+} from './components/AutoMarkersOverlay';
+import type { EphemerisFrame, EphemerisProvenance } from './astronomy/horizonsVectors';
+import { subscribeHorizonsCache } from './astronomy/horizonsCache';
+import type { SkySurveyId } from './astronomy/healpix';
+import type { CommandPaletteAction } from './components/QuickSearchModal';
 import {
   DEFAULT_SPACESHIP_STATE,
   SpaceshipControlState,
@@ -36,6 +49,10 @@ import { ExoplanetRecord, fetchExoplanets } from './astronomy/exoplanets';
 import { explorationRoomClient } from './realtime/roomClient';
 import { useRoomSync } from './hooks/useRoomSync';
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
+import { useCameraHistory } from './hooks/useCameraHistory';
+import { buildShareableViewUrl, parseViewState } from './utils/viewDeepLink';
+import type { CameraHistoryEntry } from './utils/cameraHistory';
+import type { AstronomicalTimelineEvent } from './astronomy/eventTimeline';
 import { CosmicCheckpoint, ExtragalacticTier } from './astronomy/extragalacticCatalog';
 import {
   CosmicWebSettings,
@@ -62,6 +79,12 @@ const TogetherDrawer = lazy(() =>
 );
 const QuickSearchModal = lazy(() =>
   import('./components/QuickSearchModal').then((m) => ({ default: m.QuickSearchModal }))
+);
+const ScaleCompareModal = lazy(() =>
+  import('./components/ScaleCompareModal').then((m) => ({ default: m.ScaleCompareModal }))
+);
+const EventTimelineStrip = lazy(() =>
+  import('./components/EventTimelineStrip').then((m) => ({ default: m.EventTimelineStrip }))
 );
 const LiveFeedsDrawer = lazy(() =>
   import('./components/LiveFeedsDrawer').then((m) => ({ default: m.LiveFeedsDrawer }))
@@ -199,7 +222,24 @@ export default function App() {
   const [showConstellations, setShowConstellations] = useState<boolean>(true);
   const [showSolarFlares, setShowSolarFlares] = useState<boolean>(true);
   const [trueScalePlanets, setTrueScalePlanets] = useState<boolean>(false);
+  const [scaleMode, setScaleMode] = useState<ScaleMode>('true-1to1');
+  const [markerMode, setMarkerMode] = useState<MarkerMode>('auto');
+  const [skySurvey, setSkySurvey] = useState<SkySurveyId>('dss2-color');
+  const [marsLayer, setMarsLayer] = useState<MarsLayerMode>('mars-viking');
+  const [ephemerisFrame, setEphemerisFrame] = useState<EphemerisFrame>('heliocentric');
+  const [ephemerisSource, setEphemerisSource] = useState<EphemerisProvenance>('analytical-fallback');
+  const autoMarkersControllerRef = useRef<AutoMarkersDomController | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
+  const [zenMode, setZenMode] = useState<boolean>(false);
+  const [eventTimelineOpen, setEventTimelineOpen] = useState<boolean>(false);
+  const [scaleCompareOpen, setScaleCompareOpen] = useState<boolean>(false);
+
+  // Subscribe to live JPL Horizons 60-day state-vector cache (auto-updates as planets hydrate)
+  useEffect(() => {
+    return subscribeHorizonsCache((source) => {
+      setEphemerisSource(source);
+    });
+  }, []);
   const [showCredits, setShowCredits] = useState<boolean>(false);
   const [activeDrawer, setActiveDrawer] = useState<
     'none' | 'livefeeds' | 'exoplanets' | 'together' | 'bookmarks' | 'tools'
@@ -519,6 +559,60 @@ export default function App() {
     }
   }, [handlePlayCustomTour]);
 
+  // One-time deep-link restore for ?view=&target=&jd=&mode=&exo=&exomode=
+  const deepLinkAppliedRef = useRef(false);
+  useEffect(() => {
+    if (deepLinkAppliedRef.current) return;
+    deepLinkAppliedRef.current = true;
+    try {
+      const parsed = parseViewState(window.location.search, VALID_VIEW_MODES);
+      if (parsed.cameraMode === 'free') {
+        setCameraMode('free');
+      }
+      if (typeof parsed.epochJd === 'number') {
+        setIsPlaying(false);
+        setEpochJumpRequest((prev) => ({ jd: parsed.epochJd!, nonce: (prev?.nonce ?? 0) + 1 }));
+      }
+      if (parsed.exoplanetName) {
+        const mode = parsed.exoplanetMode ?? 'orbit';
+        const solarMatch = Object.values(SOLAR_SURFACE_PRESETS).find(
+          (r) => r && r.name.toLowerCase() === parsed.exoplanetName?.toLowerCase()
+        );
+        if (solarMatch) {
+          setActiveExoplanet(solarMatch);
+          setExoplanetMode(mode);
+        } else {
+          void openExoplanetByName(parsed.exoplanetName, mode);
+        }
+        return;
+      }
+      if (parsed.viewMode) {
+        setViewMode(parsed.viewMode);
+      }
+      if (parsed.targetId) {
+        const effectiveView = parsed.viewMode ?? viewMode;
+        if (effectiveView === 'neighborhood') {
+          setSelectedStellarId(parsed.targetId);
+          setNeighborhoodFlyNonce((n) => n + 1);
+        } else if (
+          effectiveView === 'localgroup' ||
+          effectiveView === 'virgo' ||
+          effectiveView === 'supercluster' ||
+          effectiveView === 'cosmicweb' ||
+          effectiveView === 'universe'
+        ) {
+          setSelectedExtragalacticId(parsed.targetId);
+          setExtragalacticFocusNonce((n) => n + 1);
+        } else {
+          setSelectedId(parsed.targetId as CelestialBodyId);
+          setFlyToNonce((n) => n + 1);
+        }
+      }
+    } catch {
+      // Ignore malformed deep-link query params
+    }
+  }, [openExoplanetByName, viewMode]);
+
   const currentLocationLabel = useMemo(() => {
     if (activeExoplanet) {
       return `${activeExoplanet.name} · ${exoplanetMode === 'surface' ? 'Surface' : 'Orbit'}`;
@@ -540,6 +634,7 @@ export default function App() {
     peerWarpRequest,
     remoteLeaderCameraPose,
     handleBroadcastCameraPose,
+    handleCreateRoom,
     handleJoinRoom,
     handleLeaveRoom,
     handleJumpToPeer,
@@ -940,6 +1035,374 @@ export default function App() {
     [handleSelectLocalBody, selectedStellarId]
   );
 
+  const handleSelectTimelineEvent = useCallback((event: AstronomicalTimelineEvent) => {
+    setActiveExoplanet(null);
+    setPickedSkyStar(null);
+    setViewMode('solar');
+    setSelectedId(event.focusBodyId);
+    setSpeedDaysPerSec(event.recommendedSpeedDaysPerSec);
+    setIsPlaying(event.category !== 'eclipse');
+    setEpochJumpRequest((prev) => ({ jd: event.epochJd, nonce: (prev?.nonce ?? 0) + 1 }));
+    setFlyToNonce((n) => n + 1);
+    setBoundaryCue(`${event.label.toUpperCase()} · ${event.dateLabel.toUpperCase()}`);
+  }, []);
+
+  const handleCopyViewLink = useCallback(() => {
+    const targetId =
+      viewMode === 'neighborhood'
+        ? selectedStellarId
+        : viewMode === 'localgroup' ||
+            viewMode === 'virgo' ||
+            viewMode === 'supercluster' ||
+            viewMode === 'cosmicweb' ||
+            viewMode === 'universe'
+          ? selectedExtragalacticId
+          : selectedId;
+    const shareUrl = buildShareableViewUrl(
+      {
+        viewMode,
+        targetId,
+        epochJd: snapshot.julianDate,
+        cameraMode,
+        exoplanetName: activeExoplanet?.name ?? null,
+        exoplanetMode: activeExoplanet ? exoplanetMode : null,
+      },
+      window.location.href
+    );
+    try {
+      window.history.replaceState({}, '', shareUrl);
+    } catch {
+      // Ignore history restrictions
+    }
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      void navigator.clipboard
+        .writeText(shareUrl)
+        .then(() => setBoundaryCue('SHAREABLE VIEW LINK COPIED'))
+        .catch(() => setBoundaryCue('VIEW LINK UPDATED IN ADDRESS BAR'));
+    } else {
+      setBoundaryCue('VIEW LINK UPDATED IN ADDRESS BAR');
+    }
+  }, [
+    activeExoplanet,
+    cameraMode,
+    exoplanetMode,
+    selectedExtragalacticId,
+    selectedId,
+    selectedStellarId,
+    snapshot.julianDate,
+    viewMode,
+  ]);
+
+  const currentHistoryEntry = useMemo<CameraHistoryEntry>(
+    () => ({
+      viewMode,
+      targetId:
+        viewMode === 'neighborhood'
+          ? selectedStellarId
+          : viewMode === 'localgroup' ||
+              viewMode === 'virgo' ||
+              viewMode === 'supercluster' ||
+              viewMode === 'cosmicweb' ||
+              viewMode === 'universe'
+            ? selectedExtragalacticId
+            : selectedId,
+      exoplanetName: activeExoplanet?.name ?? null,
+      exoplanetMode: activeExoplanet ? exoplanetMode : null,
+      label: currentLocationLabel,
+    }),
+    [
+      activeExoplanet,
+      currentLocationLabel,
+      exoplanetMode,
+      selectedExtragalacticId,
+      selectedId,
+      selectedStellarId,
+      viewMode,
+    ]
+  );
+
+  const handleRestoreHistoryEntry = useCallback(
+    (entry: CameraHistoryEntry) => {
+      setPickedSkyStar(null);
+      if (entry.exoplanetName) {
+        const mode = entry.exoplanetMode ?? 'orbit';
+        const solarMatch = Object.values(SOLAR_SURFACE_PRESETS).find(
+          (r) => r && r.name.toLowerCase() === entry.exoplanetName?.toLowerCase()
+        );
+        if (solarMatch) {
+          setActiveExoplanet(solarMatch);
+          setExoplanetMode(mode);
+        } else {
+          void openExoplanetByName(entry.exoplanetName, mode);
+        }
+        return;
+      }
+      setActiveExoplanet(null);
+      setViewMode(entry.viewMode);
+      if (entry.viewMode === 'neighborhood') {
+        setSelectedId(null);
+        setSelectedExtragalacticId(null);
+        setSelectedStellarId(entry.targetId);
+        setNeighborhoodFlyNonce((n) => n + 1);
+      } else if (
+        entry.viewMode === 'localgroup' ||
+        entry.viewMode === 'virgo' ||
+        entry.viewMode === 'supercluster' ||
+        entry.viewMode === 'cosmicweb' ||
+        entry.viewMode === 'universe'
+      ) {
+        setSelectedId(null);
+        setSelectedStellarId(null);
+        setSelectedExtragalacticId(entry.targetId);
+        if (entry.targetId) setExtragalacticFocusNonce((n) => n + 1);
+      } else {
+        setSelectedStellarId(null);
+        setSelectedExtragalacticId(null);
+        setSelectedId(entry.targetId as CelestialBodyId | null);
+        if (entry.targetId) setFlyToNonce((n) => n + 1);
+        else setOverviewNonce((n) => n + 1);
+      }
+    },
+    [openExoplanetByName]
+  );
+
+  const cameraHistory = useCameraHistory({
+    current: currentHistoryEntry,
+    onRestore: handleRestoreHistoryEntry,
+  });
+
+  const handleToggleEventTimeline = useCallback(() => {
+    setEventTimelineOpen((v) => !v);
+  }, []);
+  const handleOpenScaleCompare = useCallback(() => {
+    setScaleCompareOpen(true);
+  }, []);
+  const handleEnterZenMode = useCallback(() => {
+    setZenMode(true);
+  }, []);
+
+  const commandPaletteActions = useMemo<CommandPaletteAction[]>(() => {
+    const list: CommandPaletteAction[] = [
+      {
+        id: 'zen-mode',
+        label: zenMode ? 'Exit Zen Mode' : 'Enter Zen Mode',
+        sub: 'Hide or restore all interface chrome for unobstructed viewing',
+        shortcut: 'Z',
+        keywords: 'hide ui clean screenshot cinema fullscreen',
+        accent: '#38bdf8',
+        run: () => setZenMode((z) => !z),
+      },
+      {
+        id: 'scale-compare',
+        label: 'Open Scale Compare',
+        sub: 'Compare planet and moon diameters & volumes side-by-side',
+        keywords: 'size ratio diameter volume earth jupiter sun compare',
+        accent: '#f59e0b',
+        run: () => setScaleCompareOpen(true),
+      },
+      {
+        id: 'event-timeline',
+        label: eventTimelineOpen ? 'Hide Event Timeline' : 'Show Event Timeline',
+        sub: 'Jump to eclipses, Europa Clipper EGA/arrival, and 67P perihelion',
+        keywords: 'eclipse europa clipper comet 67p dates events',
+        accent: '#38bdf8',
+        run: () => setEventTimelineOpen((v) => !v),
+      },
+      {
+        id: 'copy-view-link',
+        label: 'Copy Shareable View Link',
+        sub: 'Copy deep link including target, epoch JD, and camera mode',
+        keywords: 'share url permalink deep link copy',
+        accent: '#2dd4bf',
+        run: handleCopyViewLink,
+      },
+      {
+        id: 'play-pause',
+        label: isPlaying ? 'Pause Simulation' : 'Resume Simulation',
+        sub: 'Freeze or resume orbital motion and epoch clock',
+        shortcut: 'Space',
+        keywords: 'time clock stop start',
+        run: handleTogglePlay,
+      },
+      {
+        id: 'sync-live',
+        label: 'Sync to Live UTC Now',
+        sub: 'Reset simulation clock to current real-world date & 1× speed',
+        keywords: 'now today reset clock real time',
+        run: handleSyncLive,
+      },
+      {
+        id: 'camera-mode',
+        label: cameraMode === 'orbit' ? 'Switch to Free Fly Camera' : 'Switch to Orbit Camera',
+        sub: 'Toggle between target orbit and WASD free flight',
+        shortcut: 'F',
+        keywords: 'fly controls wasd',
+        run: handleToggleCameraMode,
+      },
+      {
+        id: 'spaceship',
+        label: spaceship.active ? 'Exit Spaceship Pilot' : 'Launch Spaceship Pilot',
+        sub: 'Pilot a 3D spacecraft across all 8 cosmic scale tiers',
+        shortcut: 'P',
+        keywords: 'ship fly pilot cockpit warp',
+        run: handleToggleSpaceship,
+      },
+      {
+        id: 'toggle-orbits',
+        label: showOrbits ? 'Hide Orbit Lines' : 'Show Orbit Lines',
+        sub: 'Toggle Keplerian/VSOP87 orbital paths',
+        keywords: 'paths rings trajectories',
+        run: handleToggleOrbits,
+      },
+      {
+        id: 'toggle-labels',
+        label: showLabels ? 'Hide Object Labels' : 'Show Object Labels',
+        sub: 'Toggle body and landmark name tags',
+        keywords: 'names text tags',
+        run: handleToggleLabels,
+      },
+      {
+        id: 'toggle-gravity-well',
+        label: showGravityWell ? 'Hide Gravity Well' : 'Show Gravity Well',
+        sub: 'Toggle spacetime curvature funnel in Solar System',
+        shortcut: 'G',
+        keywords: 'relativity einstein mesh',
+        run: handleToggleGravityWell,
+      },
+      {
+        id: 'toggle-spacetime-matrix',
+        label: showSpacetimeMatrix ? 'Hide 3D Spacetime Matrix' : 'Show 3D Spacetime Matrix',
+        sub: 'Toggle volumetric tensor curvature field',
+        shortcut: 'X',
+        keywords: 'tensor lattice warp',
+        run: handleToggleSpacetimeMatrix,
+      },
+      {
+        id: 'toggle-vectors',
+        label: showVectors ? 'Hide Velocity Vectors' : 'Show Velocity Vectors',
+        sub: 'Toggle orbital velocity and gravity arrows',
+        shortcut: 'V',
+        keywords: 'arrows physics',
+        run: handleToggleVectors,
+      },
+      {
+        id: 'toggle-constellations',
+        label: showConstellations ? 'Hide Constellations' : 'Show Constellations',
+        sub: 'Toggle star constellation stick figures',
+        shortcut: 'C',
+        keywords: 'stars sky lines',
+        run: handleToggleConstellations,
+      },
+      {
+        id: 'cycle-theme',
+        label: `Cycle Color Profile (${graphicsTheme})`,
+        sub: 'Switch between Vibrant, Natural, and Spectral rendering palettes',
+        keywords: 'theme palette color look',
+        run: handleCycleTheme,
+      },
+      {
+        id: 'toggle-audio',
+        label: audioMuted ? 'Unmute Soundscape' : 'Mute Soundscape',
+        sub: 'Toggle ambient deep-space audio synthesis',
+        keywords: 'sound volume quiet',
+        run: handleToggleAudioMute,
+      },
+      {
+        id: 'open-together',
+        label: 'Open Together / Multiplayer Rooms',
+        sub: 'Create, join, or browse open shared exploration rooms',
+        keywords: 'multiplayer friend room party join create',
+        accent: '#f59e0b',
+        run: () => setActiveDrawer('together'),
+      },
+      {
+        id: 'open-exoplanets',
+        label: 'Open Exoplanet Archive',
+        sub: 'Browse NASA exoplanets and land on procedural worlds',
+        keywords: 'kepler trappist surface land',
+        run: () => setActiveDrawer('exoplanets'),
+      },
+      {
+        id: 'open-tools',
+        label: 'Open Observatory Tools',
+        sub: 'Mission planner, NASA Trek tiles, Gaia DR3 & profiles',
+        keywords: 'planner mission tiles gaia',
+        run: () => setActiveDrawer('tools'),
+      },
+      {
+        id: 'open-bookmarks',
+        label: 'Open Saved Bookmarks & Tours',
+        sub: 'Jump to saved views or play custom multi-stop tours',
+        keywords: 'saved tour bookmark',
+        run: () => setActiveDrawer('bookmarks'),
+      },
+      {
+        id: 'open-live-feeds',
+        label: 'Open Live NASA Feeds',
+        sub: 'View live spacecraft telemetry and NASA media feeds',
+        keywords: 'nasa feed live telemetry',
+        run: () => setActiveDrawer('livefeeds'),
+      },
+    ];
+
+    if (cameraHistory.canGoBack) {
+      list.unshift({
+        id: 'history-back',
+        label: `Back to ${cameraHistory.previousEntry?.label ?? 'Previous View'}`,
+        sub: 'Step backward in camera navigation history',
+        shortcut: 'Alt+←',
+        keywords: 'undo previous back history',
+        accent: '#a78bfa',
+        run: cameraHistory.goBack,
+      });
+    }
+    if (cameraHistory.canGoForward) {
+      list.unshift({
+        id: 'history-forward',
+        label: `Forward to ${cameraHistory.nextEntry?.label ?? 'Next View'}`,
+        sub: 'Step forward in camera navigation history',
+        shortcut: 'Alt+→',
+        keywords: 'redo next forward history',
+        accent: '#a78bfa',
+        run: cameraHistory.goForward,
+      });
+    }
+    return list;
+  }, [
+    audioMuted,
+    cameraHistory.canGoBack,
+    cameraHistory.canGoForward,
+    cameraHistory.goBack,
+    cameraHistory.goForward,
+    cameraHistory.nextEntry?.label,
+    cameraHistory.previousEntry?.label,
+    cameraMode,
+    eventTimelineOpen,
+    graphicsTheme,
+    handleCopyViewLink,
+    handleCycleTheme,
+    handleSyncLive,
+    handleToggleAudioMute,
+    handleToggleCameraMode,
+    handleToggleConstellations,
+    handleToggleGravityWell,
+    handleToggleLabels,
+    handleToggleOrbits,
+    handleTogglePlay,
+    handleToggleSpacetimeMatrix,
+    handleToggleSpaceship,
+    handleToggleVectors,
+    isPlaying,
+    showConstellations,
+    showGravityWell,
+    showLabels,
+    showOrbits,
+    showSpacetimeMatrix,
+    showVectors,
+    spaceship.active,
+    zenMode,
+  ]);
+
   useGlobalShortcuts({
     viewMode,
     activeDrawer,
@@ -953,6 +1416,10 @@ export default function App() {
     setShowVectors,
     setShowConstellations,
     setDockCollapsed,
+    zenMode,
+    setZenMode,
+    onHistoryBack: cameraHistory.goBack,
+    onHistoryForward: cameraHistory.goForward,
     setActiveDrawer,
     setSpaceship,
     setCameraMode,
@@ -982,6 +1449,7 @@ export default function App() {
     document.body.dataset.solarFlares = String(showSolarFlares);
     document.body.dataset.exposureMode = exposureMode;
     document.body.dataset.audioMuted = String(audioMuted);
+    document.body.dataset.zenMode = String(zenMode);
   }, [
     isPlaying,
     selectedId,
@@ -999,6 +1467,7 @@ export default function App() {
     showSolarFlares,
     exposureMode,
     audioMuted,
+    zenMode,
   ]);
 
   const fromInfo = STAGE_LABELS[warpStatus.fromStage] ?? STAGE_LABELS.solar;
@@ -1032,6 +1501,12 @@ export default function App() {
         neighborhoodWaypoint={neighborhoodWaypoint}
         exportPngNonce={exportPngNonce}
         trueScalePlanets={trueScalePlanets}
+        scaleMode={scaleMode}
+        markerMode={markerMode}
+        skySurvey={skySurvey}
+        marsLayer={marsLayer}
+        ephemerisFrame={ephemerisFrame}
+        autoMarkersControllerRef={autoMarkersControllerRef}
         isPlaying={isPlaying}
         speedDaysPerSec={speedDaysPerSec}
         showOrbits={showOrbits}
@@ -1126,8 +1601,39 @@ export default function App() {
         </div>
       )}
 
-      {!spaceship.active && (
-        <HeaderBar
+      {!spaceship.active && !zenMode && (
+        <>
+          {viewMode === 'solar' && !activeExoplanet && (
+            <AutoMarkersOverlay
+              controllerRef={autoMarkersControllerRef}
+              markerMode={markerMode}
+              onSelectMarker={(id) => handleSelectBody(id as CelestialBodyId)}
+            />
+          )}
+          <div className="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-20">
+            <ObservatoryProvenanceStrip
+              ephemerisSource={ephemerisSource}
+              ephemerisFrame={ephemerisFrame}
+              scaleMode={scaleMode}
+              markerMode={markerMode}
+              skySurvey={skySurvey}
+              marsLayer={marsLayer}
+              onToggleScaleMode={() =>
+                setScaleMode((m) => (m === 'true-1to1' ? 'comparison' : 'true-1to1'))
+              }
+              onCycleMarkerMode={() =>
+                setMarkerMode((m) => (m === 'auto' ? 'always' : m === 'always' ? 'off' : 'auto'))
+              }
+              onChangeSkySurvey={setSkySurvey}
+              onToggleMarsLayer={() =>
+                setMarsLayer((l) => (l === 'mars-viking' ? 'mars-mola' : 'mars-viking'))
+              }
+              onToggleEphemerisFrame={() =>
+                setEphemerisFrame((f) => (f === 'heliocentric' ? 'ssb' : 'heliocentric'))
+              }
+            />
+          </div>
+          <HeaderBar
         isLiveMode={isLiveMode}
         viewMode={viewMode}
         cameraMode={cameraMode}
@@ -1193,10 +1699,21 @@ export default function App() {
         onSyncLive={handleSyncLive}
         onOpenCredits={handleOpenCredits}
       />
+        </>
       )}
 
-      {!activeExoplanet && (
+      {!activeExoplanet && !zenMode && (
         <>
+      {!spaceship.active && roomSnap.status === 'connected' && (
+        <PeerPresenceIndicators
+          peers={roomSnap.peers}
+          selfId={roomSnap.selfId}
+          currentTier={viewMode}
+          onJumpToPeer={handleJumpToPeer}
+          onOpenRoomDrawer={() => setActiveDrawer('together')}
+        />
+      )}
+
       {!isNeighborhood && !isExtragalactic && !spaceship.active && (
         <ViewportHandles
           viewMode={viewMode}
@@ -1426,6 +1943,17 @@ export default function App() {
           </Suspense>
         )}
 
+      {!isNeighborhood && !isExtragalactic && !spaceship.active && viewMode === 'solar' && eventTimelineOpen && (
+        <Suspense fallback={null}>
+          <EventTimelineStrip
+            open={eventTimelineOpen}
+            currentJulianDate={snapshot.julianDate}
+            onSelectEvent={handleSelectTimelineEvent}
+            onClose={() => setEventTimelineOpen(false)}
+          />
+        </Suspense>
+      )}
+
       {!isNeighborhood && !isExtragalactic && !spaceship.active && (
         <ControlDock
           viewMode={viewMode}
@@ -1457,6 +1985,15 @@ export default function App() {
           onSelectPreset={handlePreset}
           onTriggerDestinationWarp={handleLaunchDeepSpaceWarp}
           onChangeViewMode={handleChangeViewMode}
+          canGoBack={cameraHistory.canGoBack}
+          canGoForward={cameraHistory.canGoForward}
+          onHistoryBack={cameraHistory.goBack}
+          onHistoryForward={cameraHistory.goForward}
+          eventTimelineOpen={eventTimelineOpen}
+          onToggleEventTimeline={handleToggleEventTimeline}
+          onOpenScaleCompare={handleOpenScaleCompare}
+          onCopyViewLink={handleCopyViewLink}
+          onEnterZenMode={handleEnterZenMode}
         />
       )}
 
@@ -1533,7 +2070,7 @@ export default function App() {
         </>
       )}
 
-      {!activeExoplanet && !spaceship.active && (
+      {!activeExoplanet && !spaceship.active && !zenMode && (
         <CosmicScaleBar
           viewMode={viewMode}
           cameraDistanceUnits={snapshot.cameraDistanceUnits}
@@ -1546,6 +2083,27 @@ export default function App() {
           onSeekLogU={handleSeekCosmicLogU}
           onSelectCheckpoint={handleSelectCosmicCheckpoint}
         />
+      )}
+
+      {zenMode && (
+        <button
+          type="button"
+          data-testid="exit-zen-mode-btn"
+          onClick={() => setZenMode(false)}
+          aria-label="Exit Zen Mode"
+          className="fixed bottom-4 right-4 z-40 px-3 py-1.5 rounded-xl glass-panel text-[11px] font-mono text-slate-200 opacity-50 hover:opacity-100 transition-opacity cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+        >
+          Exit Zen · Z
+        </button>
+      )}
+
+      {zenMode && boundaryCue && (
+        <div
+          data-testid="zen-boundary-banner"
+          className="pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 z-40 px-4 py-1.5 rounded-2xl glass-panel-elevated text-[11px] font-mono tracking-wide text-sky-200 whitespace-nowrap"
+        >
+          {boundaryCue}
+        </div>
       )}
 
       {showExoplanets && (
@@ -1621,6 +2179,7 @@ export default function App() {
             followLeader={followLeader}
             currentLocationLabel={currentLocationLabel}
             onClose={() => setActiveDrawer('none')}
+            onCreateRoom={handleCreateRoom}
             onJoinRoom={handleJoinRoom}
             onLeaveRoom={handleLeaveRoom}
             onRename={(name) => explorationRoomClient.rename(name)}
@@ -1691,10 +2250,27 @@ export default function App() {
         </Suspense>
       )}
 
+      {scaleCompareOpen && (
+        <Suspense fallback={null}>
+          <ScaleCompareModal
+            open={scaleCompareOpen}
+            initialLeftId={selectedId}
+            onClose={() => setScaleCompareOpen(false)}
+            onFocusBody={(id) => {
+              setActiveExoplanet(null);
+              if (viewMode !== 'solar') handleChangeViewMode('solar');
+              setSelectedId(id);
+              setFlyToNonce((n) => n + 1);
+            }}
+          />
+        </Suspense>
+      )}
+
       {quickSearchOpen && (
         <Suspense fallback={null}>
           <QuickSearchModal
             open={quickSearchOpen}
+            actions={commandPaletteActions}
             onClose={() => setQuickSearchOpen(false)}
             onJumpTier={(tier) => {
               setActiveExoplanet(null);

@@ -1,17 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Box,
   CalendarClock,
   ChevronDown,
   ChevronUp,
   Compass,
+  Eye,
   Flame,
   Gauge,
   Globe2,
+  Link2,
   Pause,
   Play,
   Satellite,
+  Scale,
   SlidersHorizontal,
   Sun,
   X,
@@ -96,6 +100,15 @@ interface ControlDockProps {
   onSelectPreset: (preset: CameraPresetKind) => void;
   onTriggerDestinationWarp: (stage: DeepSpaceStage) => void;
   onChangeViewMode: (mode: ViewMode) => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onHistoryBack?: () => void;
+  onHistoryForward?: () => void;
+  eventTimelineOpen?: boolean;
+  onToggleEventTimeline?: () => void;
+  onOpenScaleCompare?: () => void;
+  onCopyViewLink?: () => void;
+  onEnterZenMode?: () => void;
 }
 
 const REALTIME_DAYS_PER_SEC = 1 / 86400;
@@ -174,6 +187,15 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
   onSelectPreset,
   onTriggerDestinationWarp,
   onChangeViewMode,
+  canGoBack = false,
+  canGoForward = false,
+  onHistoryBack,
+  onHistoryForward,
+  eventTimelineOpen = false,
+  onToggleEventTimeline,
+  onOpenScaleCompare,
+  onCopyViewLink,
+  onEnterZenMode,
 }) => {
   const [openPopover, setOpenPopover] = useState<ActivePopover>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -929,15 +951,88 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
           <span className="hidden sm:inline">Optics</span>
         </button>
 
-        {isSolar && (
+        {isSolar && onToggleEventTimeline && (
           <button
             type="button"
-            onClick={() => togglePop('time')}
-            title="Scrub epoch date (2000–2050)"
-            aria-label="Open epoch date scrubber"
-            className="hidden md:inline-flex w-8 h-8 rounded-[10px] items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer"
+            data-testid="dock-events-btn"
+            onClick={onToggleEventTimeline}
+            aria-pressed={eventTimelineOpen}
+            title="Astronomical event timeline (eclipses, Europa Clipper, 67P)"
+            aria-label="Toggle event timeline"
+            className={`h-8 px-2.5 rounded-[10px] inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              eventTimelineOpen
+                ? 'glass-control-active'
+                : 'glass-control text-slate-300 hover:text-white'
+            }`}
           >
             <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden lg:inline">Events</span>
+          </button>
+        )}
+
+        {onOpenScaleCompare && (
+          <button
+            type="button"
+            data-testid="dock-compare-btn"
+            onClick={onOpenScaleCompare}
+            title="Compare planet & moon diameters side-by-side"
+            aria-label="Open scale compare"
+            className="w-8 h-8 rounded-[10px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+          >
+            <Scale className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
+
+        {(onHistoryBack || onHistoryForward) && (
+          <div className="hidden sm:flex items-center gap-0.5">
+            <button
+              type="button"
+              data-testid="dock-history-back-btn"
+              onClick={onHistoryBack}
+              disabled={!canGoBack}
+              title="Previous view (Alt+←)"
+              aria-label="Previous camera view"
+              className="w-7 h-8 rounded-[9px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              data-testid="dock-history-forward-btn"
+              onClick={onHistoryForward}
+              disabled={!canGoForward}
+              title="Next view (Alt+→)"
+              aria-label="Next camera view"
+              className="w-7 h-8 rounded-[9px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+            >
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {onCopyViewLink && (
+          <button
+            type="button"
+            data-testid="dock-copy-link-btn"
+            onClick={onCopyViewLink}
+            title="Copy shareable deep link to this view & epoch"
+            aria-label="Copy shareable view link"
+            className="w-8 h-8 rounded-[10px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+          >
+            <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
+
+        {onEnterZenMode && (
+          <button
+            type="button"
+            data-testid="dock-zen-btn"
+            onClick={onEnterZenMode}
+            title="Zen Mode — hide all UI (Z)"
+            aria-label="Enter Zen Mode"
+            className="w-8 h-8 rounded-[10px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+          >
+            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         )}
 

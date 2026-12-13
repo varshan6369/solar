@@ -40,6 +40,16 @@ import type { ExtragalacticStageHandles } from './extragalacticModels';
 import type { CosmicWebSettings } from '../astronomy/cosmicWebConfig';
 import type { SpaceshipControlState, SpaceshipTelemetry } from './playerSpaceship';
 import type { PickedSkyStar } from '../astronomy/starSpatialIndex';
+import type {
+  AutoMarkersDomController,
+  MarkerMode,
+  MarsLayerMode,
+  ScaleMode,
+} from '../components/AutoMarkersOverlay';
+import type { EphemerisFrame } from '../astronomy/horizonsVectors';
+import type { SkySurveyId } from '../astronomy/healpix';
+import type { HipsSkyDomeHandle } from './hipsSkyDome';
+import type { TrekTileRuntimeHandle } from './trekTileRuntime';
 
 export type DeepSpaceStage = ExoticBodyId | 'ton618';
 export type ViewMode =
@@ -152,6 +162,12 @@ export interface SolarSystemCanvasProps {
   showConstellations: boolean;
   showSolarFlares: boolean;
   trueScalePlanets?: boolean;
+  scaleMode?: ScaleMode;
+  markerMode?: MarkerMode;
+  skySurvey?: SkySurveyId;
+  marsLayer?: MarsLayerMode;
+  ephemerisFrame?: EphemerisFrame;
+  autoMarkersControllerRef?: React.MutableRefObject<AutoMarkersDomController | null>;
   overviewNonce: number;
   flyToNonce: number;
   syncLiveNonce: number;
@@ -246,6 +262,12 @@ export interface CanvasRuntimeProps {
   showConstellations: boolean;
   showSolarFlares: boolean;
   trueScalePlanets?: boolean;
+  scaleMode?: ScaleMode;
+  markerMode?: MarkerMode;
+  skySurvey?: SkySurveyId;
+  marsLayer?: MarsLayerMode;
+  ephemerisFrame?: EphemerisFrame;
+  autoMarkersControllerRef?: React.MutableRefObject<AutoMarkersDomController | null>;
   onSelectBody: (id: CelestialBodyId | null) => void;
   onSelectStellarId: (id: string | null) => void;
   onSelectLocalBody: (localBodyId: string | null, parentStellarId?: string | null) => void;
@@ -339,6 +361,8 @@ export interface SolarSceneHandles {
     mesh: THREE.Mesh;
     material: THREE.ShaderMaterial;
   };
+  hipsSkyDome: HipsSkyDomeHandle;
+  trekTileRuntime: TrekTileRuntimeHandle;
   starfield: DistantStarField;
   solarGroup: THREE.Group;
   solarLight: THREE.PointLight;
@@ -346,6 +370,17 @@ export interface SolarSceneHandles {
   gravityWell: GravityWellAssembly;
   solarWind: SolarWindAssembly;
   asteroidBelt: THREE.Group;
+  asteroidBeltPhysics: {
+    group: THREE.Group;
+    step: (params: {
+      dt: number;
+      shipActive: boolean;
+      shipSolarPos: THREE.Vector3;
+      shipSolarVel: THREE.Vector3;
+      outShipRecoil: THREE.Vector3;
+      shipRadius?: number;
+    }) => number;
+  };
   kuiperBelt: THREE.Group;
   sun: SunAssembly;
   solarFlares: SolarFlaresAssembly;

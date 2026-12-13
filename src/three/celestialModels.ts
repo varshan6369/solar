@@ -4,6 +4,16 @@ import { auToSceneRadius, sampleOrbitPath } from '../astronomy/ephemeris';
 import { createMoonTextures, createPlanetTextures, createSoftGlowSpriteTexture } from './proceduralTextures';
 import { GLSL_SIMPLEX_NOISE_3D, GLSL_VORONOI_3D } from './glslNoise';
 import { loadFirstAvailableTexture, loadNormalizedGltfParts, loadRepoTexture } from './repoAssets';
+import {
+  AsteroidPhysicsState,
+  createAsteroidPhysicsState,
+  registerAsteroidBody,
+  stepAsteroidCollisionPhysics,
+} from './asteroidPhysics';
+import {
+  createSpatialHashBuffers,
+  stepAsteroidMutualCollisions,
+} from '../physics/asteroidSpatialCollisions';
 export { DistantStarField } from './distantStarField';
 
 /**
@@ -587,6 +597,7 @@ export function createDeepSpaceNebulaDome(): {
       uIntensity: { value: 1.0 },
       uTintShift: { value: 0.0 },
       uTime: { value: 0.0 },
+      uExtragalacticMix: { value: 0.0 },
     },
     vertexShader: `
       varying vec3 vDir;
@@ -600,6 +611,7 @@ export function createDeepSpaceNebulaDome(): {
       uniform float uIntensity;
       uniform float uTintShift;
       uniform float uTime;
+      uniform float uExtragalacticMix;
       varying vec3 vDir;
 
       float hash(vec3 p) {
@@ -632,59 +644,195 @@ export function createDeepSpaceNebulaDome(): {
         return v;
       }
 
+      // Renders distant unresolved background galaxies (ellipticals, spirals, dwarf smudges)
+      // on the celestial sphere for a scientifically accurate intergalactic deep-field view.
+      vec3 sampleDeepFieldGalaxies(vec3 d, float gridScale, float probThresh, float brightness) {
+        vec3 p = d * gridScale;
+        vec3 cell = floor(p);
+        float rnd = hash(cell);
+        if (rnd < probThresh) return vec3(0.0);
+
+        vec3 local = fract(p) - 0.5;
+        vec3 jit = vec3(
+          hash(cell + vec3(1.7, 0.3, 2.1)),
+          hash(cell + vec3(3.1, 1.9, 0.7)),
+          hash(cell + vec3(0.5, 4.3, 1.3))
+        ) - 0.5;
+        vec3 delta = local - jit * 0.38;
+
+        // Random orientation axis per background galaxy so disks read tilted/edge-on/face-on
+        vec3 axis = normalize(vec3(
+          hash(cell + vec3(7.1, 0.0, 0.0)) - 0.5,
+          hash(cell + vec3(0.0, 8.3, 0.0)) - 0.5,
+          hash(cell + vec3(0.0, 0.0, 9.7)) - 0.5
+        ) + vec3(0.001));
+        float axial = dot(delta, axis);
+        float radial2 = max(0.0, dot(delta, delta) - axial * axial);
+        float flatten = 2.4 + hash(cell + vec3(2.9, 5.1, 1.1)) * 4.5;
+        float dist2 = radial2 * 22.0 + axial * axial * 22.0 * flatten;
+        float core = exp(-dist2 * 5.2);
+        float disk = exp(-sqrt(max(0.0, dist2)) * 2.4) * 0.42;
+        float shape = (core + disk) * smoothstep(probThresh, 1.0, rnd);
+
+        // Authentic extragalactic color mix: warm golden ellipticals, blue-white spirals, redshifted dwarfs
+        float pop = hash(cell + vec3(4.4, 2.2, 6.6));
+        vec3 galCol = pop < 0.42
+          ? mix(vec3(1.0, 0.84, 0.62), vec3(0.98, 0.72, 0.48), pop * 2.3)
+          : pop < 0.80
+            ? mix(vec3(0.68, 0.82, 1.0), vec3(0.88, 0.92, 1.0), (pop - 0.42) * 2.6)
+            : vec3(0.95, 0.62, 0.44);
+
+        return galCol * shape * brightness;
+      }
+
       void main() {
-        // Tilt Milky Way galactic plane ~60.2 deg relative to Solar ecliptic
-        vec3 tilted = vec3(
-          vDir.x * 0.866 - vDir.y * 0.5,
-          vDir.x * 0.5 + vDir.y * 0.866,
-          vDir.z
-        );
-        float band = exp(-abs(tilted.y) * 9.5);
-        vec3 mwBandCol = vec3(0.0);
-        float darkRift = 1.0;
+        vec3 d = normalize(vDir);
+        float innerWeight = clamp(1.0 - uExtragalacticMix, 0.0, 1.0);
+        float outerWeight = clamp(uExtragalacticMix, 0.0, 1.0);
 
-        // Skip expensive 3D fbm noise outside the visible Milky Way band (~75% of screen pixels)
-        if (band > 0.004) {
-          float bulgeMask = exp(-pow(length(tilted.xz - vec2(0.85, 0.25)) * 1.9, 2.0)) * exp(-abs(tilted.y) * 5.0);
-          float starCloudA = fbm(tilted * 4.5 + vec3(1.2, 0.4, -0.8));
-          float starCloudB = noise(tilted * 11.0 + vec3(4.0, -2.0, 1.5)) * 0.65
-            + noise(tilted * 22.8 + vec3(7.1, -0.3, 6.7)) * 0.35;
+        vec3 finalCol = vec3(0.0);
 
-          // Dark Great Rift interstellar dust filaments slicing the Milky Way midplane
-          float riftNoise = fbm(tilted * vec3(5.5, 18.0, 5.5));
-          darkRift = 1.0 - smoothstep(0.42, 0.68, riftNoise) * exp(-abs(tilted.y) * 16.0) * 0.88;
+        // ── INTERIOR VIEW (Solar / Neighborhood / inside disk): Tilted 60.2° Milky Way Band ──
+        if (innerWeight > 0.005) {
+          vec3 tilted = vec3(
+            d.x * 0.866 - d.y * 0.5,
+            d.x * 0.5 + d.y * 0.866,
+            d.z
+          );
+          float absY = abs(tilted.y);
+          float band = exp(-absY * 5.2);
+          float haloBand = exp(-absY * 2.15);
+          vec3 mwBandCol = vec3(0.0);
+          float darkRift = 1.0;
 
-          vec3 outerStarHaze = vec3(0.012, 0.015, 0.022);
-          vec3 bulgeStarHaze = vec3(0.036, 0.028, 0.018);
-          mwBandCol = mix(outerStarHaze, bulgeStarHaze, clamp(bulgeMask * 1.4, 0.0, 1.0));
-          mwBandCol *= (0.45 + 0.65 * starCloudA * 0.7 + 0.35 * starCloudB);
+          if (haloBand > 0.015) {
+            float bulgeDist = length(tilted.xz - vec2(0.82, 0.28));
+            float bulgeMask = exp(-pow(bulgeDist * 1.45, 2.0)) * exp(-absY * 3.8);
+            float antiCenter = exp(-pow(length(tilted.xz + vec2(0.82, 0.28)) * 1.2, 2.0)) * band;
 
-          if (uTintShift > 0.5) {
-            mwBandCol *= vec3(0.9, 1.02, 1.16);
+            float starCloudA = fbm(tilted * 3.8 + vec3(1.2, 0.4, -0.8));
+            float starCloudB = noise(tilted * 9.5 + vec3(4.0, -2.0, 1.5)) * 0.62
+              + noise(tilted * 21.0 + vec3(7.1, -0.3, 6.7)) * 0.38;
+            float cloudMod = 0.48 + 0.72 * (starCloudA * 0.68 + starCloudB * 0.32);
+
+            float riftNoise = fbm(tilted * vec3(4.8, 14.0, 4.8) + vec3(0.6, -1.1, 2.4));
+            float riftDetail = noise(tilted * vec3(12.5, 26.0, 12.5));
+            float riftStrength = smoothstep(0.38, 0.66, riftNoise * 0.74 + riftDetail * 0.26);
+            darkRift = 1.0 - riftStrength * exp(-absY * 11.5) * 0.82;
+
+            vec3 outerStarHaze = vec3(0.052, 0.078, 0.132);
+            vec3 innerArmGlow = vec3(0.115, 0.128, 0.168);
+            vec3 bulgeStarHaze = vec3(0.285, 0.192, 0.105);
+            vec3 h2KnotColor = vec3(0.165, 0.062, 0.108);
+
+            float coreMix = clamp(bulgeMask * 1.45, 0.0, 1.0);
+            vec3 bandBase = mix(outerStarHaze, innerArmGlow, band * 0.75);
+            bandBase = mix(bandBase, bulgeStarHaze, coreMix);
+            bandBase += outerStarHaze * antiCenter * 0.35;
+
+            float h2Mask = smoothstep(0.64, 0.86, starCloudA * 0.65 + starCloudB * 0.35)
+              * exp(-absY * 9.0) * (0.4 + 0.6 * coreMix);
+            bandBase += h2KnotColor * h2Mask * 0.65;
+
+            mwBandCol = bandBase * cloudMod * (band * 0.88 + haloBand * 0.22);
+            if (uTintShift > 0.5) {
+              mwBandCol *= vec3(0.86, 1.02, 1.24);
+            }
           }
+
+          vec3 cellA = d * 195.0;
+          vec3 starCellA = floor(cellA);
+          float starProbA = hash(starCellA);
+          float microStar = 0.0;
+          vec3 starTint = vec3(0.90, 0.93, 1.0);
+          if (starProbA > 0.935) {
+            vec3 localA = fract(cellA) - 0.5;
+            vec3 jitA = vec3(
+              hash(starCellA + vec3(1.3, 0.0, 0.0)) - 0.5,
+              hash(starCellA + vec3(0.0, 2.7, 0.0)) - 0.5,
+              hash(starCellA + vec3(0.0, 0.0, 4.1)) - 0.5
+            ) * 0.44;
+            vec3 dA = localA - jitA;
+            float pinA = exp(-dot(dA, dA) * 36.0);
+            float twA = 0.80 + 0.20 * sin(uTime * 1.9 + starProbA * 62.8);
+            microStar += smoothstep(0.935, 0.999, starProbA) * pinA * (0.28 + 0.95 * band) * twA;
+            float tempSeed = hash(starCellA + vec3(5.2, 1.9, 3.3));
+            starTint = mix(vec3(0.76, 0.86, 1.0), vec3(1.0, 0.88, 0.72), tempSeed);
+          }
+
+          vec3 cellB = d * 95.0 + vec3(13.7, -4.2, 8.9);
+          vec3 starCellB = floor(cellB);
+          float starProbB = hash(starCellB);
+          if (starProbB > 0.968) {
+            vec3 localB = fract(cellB) - 0.5;
+            vec3 jitB = vec3(
+              hash(starCellB + vec3(2.1, 0.0, 0.0)) - 0.5,
+              hash(starCellB + vec3(0.0, 3.4, 0.0)) - 0.5,
+              hash(starCellB + vec3(0.0, 0.0, 1.7)) - 0.5
+            ) * 0.42;
+            vec3 dB = localB - jitB;
+            float pinB = exp(-dot(dB, dB) * 44.0);
+            microStar += smoothstep(0.968, 0.9995, starProbB) * pinB * (0.35 + 0.85 * haloBand);
+          }
+
+          vec3 innerCol = mwBandCol * darkRift
+            + starTint * microStar * (0.38 + 0.62 * darkRift) * 0.95;
+          finalCol += innerCol * innerWeight;
         }
 
-        // Ultra-fine unresolved Milky Way pinpoint background stars (skip jitter hashes for non-star cells)
-        vec3 cellCoord = vDir * 240.0;
-        vec3 starCell = floor(cellCoord);
-        float starProb = hash(starCell);
-        float microStar = 0.0;
-        if (starProb > 0.962) {
-          vec3 cellLocal = fract(cellCoord) - 0.5;
-          vec3 jitter = vec3(
-            hash(starCell + vec3(1.3, 0.0, 0.0)) - 0.5,
-            hash(starCell + vec3(0.0, 2.7, 0.0)) - 0.5,
-            hash(starCell + vec3(0.0, 0.0, 4.1)) - 0.5
-          ) * 0.42;
-          vec3 delta = cellLocal - jitter;
-          float radialPinpoint = exp(-dot(delta, delta) * 38.0);
-          float microTwinkle = 0.72 + 0.28 * sin(uTime * 2.1 + starProb * 62.8);
-          microStar = smoothstep(0.962, 0.9995, starProb) * radialPinpoint * (0.22 + 0.88 * band) * microTwinkle;
+        // ── EXTERIOR VIEW (Outside Milky Way / Intergalactic Space): Deep-Field Background ──
+        if (outerWeight > 0.005) {
+          // Ultra-deep extragalactic cosmic floor (subtle EBL + dark slate-indigo gradient anisotropy)
+          float lgGlow = exp(-pow(length(d - normalize(vec3(-0.48, 0.32, -0.81))) * 1.9, 2.0));
+          float virgoGlow = exp(-pow(length(d - normalize(vec3(0.62, 0.44, 0.65))) * 2.4, 2.0));
+          float webWisp = fbm(d * 2.6 + vec3(3.2, -1.7, 5.1));
+          vec3 egVoid = vec3(0.006, 0.009, 0.017)
+            + vec3(0.016, 0.020, 0.036) * webWisp * 0.55
+            + vec3(0.028, 0.022, 0.032) * lgGlow * 0.38
+            + vec3(0.022, 0.026, 0.044) * virgoGlow * 0.32;
+
+          // Subtle Andromeda (M31) distant tilted spiral smudge in the Local Group direction
+          vec3 m31Dir = normalize(vec3(0.54, 0.28, -0.79));
+          float m31Dot = dot(d, m31Dir);
+          vec3 m31Col = vec3(0.0);
+          if (m31Dot > 0.92) {
+            vec3 off = d - m31Dir;
+            vec3 ax = normalize(vec3(0.6, -0.7, 0.2));
+            float major = dot(off, normalize(cross(m31Dir, ax)));
+            float minor = dot(off, ax);
+            float e = major * major * 220.0 + minor * minor * 1850.0;
+            m31Col = mix(vec3(1.0, 0.88, 0.68), vec3(0.72, 0.84, 1.0), smoothstep(0.15, 1.1, e))
+              * (exp(-e * 4.5) * 0.42 + exp(-e * 1.4) * 0.14);
+          }
+
+          // Multi-scale Hubble/JWST-style distant background galaxy field
+          vec3 deepGals = sampleDeepFieldGalaxies(d, 26.0, 0.945, 0.72)
+            + sampleDeepFieldGalaxies(d + vec3(5.3, -2.1, 7.7), 58.0, 0.925, 0.48)
+            + sampleDeepFieldGalaxies(d + vec3(-4.1, 6.2, -3.5), 108.0, 0.915, 0.26);
+
+          // Crisp sparse distant pinpoint foreground/halo stars
+          vec3 egCell = d * 145.0 + vec3(-7.4, 3.8, 11.2);
+          vec3 egId = floor(egCell);
+          float egProb = hash(egId);
+          vec3 egStar = vec3(0.0);
+          if (egProb > 0.972) {
+            vec3 el = fract(egCell) - 0.5;
+            vec3 ej = vec3(
+              hash(egId + vec3(1.9, 0.2, 0.5)) - 0.5,
+              hash(egId + vec3(0.4, 2.8, 1.1)) - 0.5,
+              hash(egId + vec3(0.8, 0.9, 3.7)) - 0.5
+            ) * 0.42;
+            vec3 ed = el - ej;
+            float pin = exp(-dot(ed, ed) * 48.0);
+            float temp = hash(egId + vec3(3.3, 1.1, 4.4));
+            vec3 st = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.90, 0.74), temp);
+            egStar = st * smoothstep(0.972, 0.9995, egProb) * pin * 0.85;
+          }
+
+          finalCol += (egVoid + m31Col + deepGals + egStar) * outerWeight;
         }
 
-        vec3 finalCol = mwBandCol * band * darkRift * (0.65 + 0.35 * uIntensity)
-          + vec3(0.88, 0.91, 0.98) * microStar * darkRift * 0.75 * uIntensity;
-        gl_FragColor = vec4(finalCol, 1.0);
+        gl_FragColor = vec4(finalCol * uIntensity, 1.0);
       }
     `,
     side: THREE.BackSide,
@@ -2164,15 +2312,30 @@ export function createPlanetAssembly(
   };
 }
 
+export interface AsteroidBeltPhysicsHandle {
+  group: THREE.Group;
+  state: AsteroidPhysicsState;
+  /** Advances belt collision impulses against player vehicle in solarGroup-local coordinates. */
+  step: (params: {
+    dt: number;
+    shipActive: boolean;
+    shipSolarPos: THREE.Vector3;
+    shipSolarVel: THREE.Vector3;
+    outShipRecoil: THREE.Vector3;
+    shipRadius?: number;
+  }) => number;
+}
+
 /**
- * Builds the Main Asteroid Belt (2.15 - 3.30 AU) as a Group of instanced rocky meshes,
- * rendering immediately with sculpted fallback rocks and upgrading seamlessly to
- * multi-variant 3D rock geometries from `/models/asteroidPack.glb`.
+ * Builds the Main Asteroid Belt (2.15 - 3.30 AU) as a Group of instanced rocky meshes
+ * with live typed-array collision physics, angular tumble, drag damping, and impact sparks.
+ * Works identically on the sculpted fallback dodecahedra and upgraded GLB rock packs.
  */
-export function createAsteroidBeltInstanced(count = 760): THREE.Group {
+export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsHandle {
   const group = new THREE.Group();
   group.name = 'asteroid-belt';
 
+  const state = createAsteroidPhysicsState(count);
   const fallbackGeo = new THREE.DodecahedronGeometry(0.088, 0);
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -2195,12 +2358,22 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
     const rScene = auToSceneRadius(rAU);
     const angle = rand() * Math.PI * 2;
     const spreadY = (rand() - 0.5) * 1.6;
+    const px = Math.cos(angle) * rScene;
+    const py = spreadY;
+    const pz = Math.sin(angle) * rScene;
+    const rx = rand() * Math.PI;
+    const ry = rand() * Math.PI;
+    const rz = rand() * Math.PI;
+    const sx = 0.6 + rand() * 0.85;
+    const sy = 0.5 + rand() * 0.75;
+    const sz = 0.6 + rand() * 0.85;
 
-    dummy.position.set(Math.cos(angle) * rScene, spreadY, Math.sin(angle) * rScene);
-    dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
-    dummy.scale.set(0.6 + rand() * 0.85, 0.5 + rand() * 0.75, 0.6 + rand() * 0.85);
+    dummy.position.set(px, py, pz);
+    dummy.rotation.set(rx, ry, rz);
+    dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
     matrices.push(dummy.matrix.clone());
+    registerAsteroidBody(state, i, px, py, pz, rx, ry, rz, sx, sy, sz, 0.115);
 
     const baseColor = new THREE.Color();
     const typeRoll = rand();
@@ -2228,6 +2401,206 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
   fallbackMesh.frustumCulled = false;
   group.add(fallbackMesh);
 
+  // Active instanced buckets: starts with [fallbackMesh], swapped seamlessly when GLBs load
+  let activeMeshes: THREE.InstancedMesh[] = [fallbackMesh];
+  let bucketScaleFactor = 1.0; // GLB parts are scaled by 0.118 to match fallback asteroid size
+  const dirtyIndices: number[] = [];
+  const dirtyBuckets = new Uint8Array(12);
+  const recoilScratch = { dvx: 0, dvy: 0, dvz: 0 };
+  const updateDummy = new THREE.Object3D();
+  const spatialHash = createSpatialHashBuffers(count, 1.4, 4096);
+  const onMutualImpact = (ev: {
+    x: number;
+    y: number;
+    z: number;
+    nx: number;
+    ny: number;
+    nz: number;
+    speed: number;
+  }) => {
+    spawnSparks(ev.x, ev.y, ev.z, ev.nx, ev.ny, ev.nz, ev.speed);
+  };
+
+  // Pre-allocated impact spark particle pool (96 sparks, zero GC)
+  const sparkCount = 96;
+  const sparkPositions = new Float32Array(sparkCount * 3);
+  const sparkVelocities = new Float32Array(sparkCount * 3);
+  const sparkLives = new Float32Array(sparkCount);
+  sparkPositions.fill(-99999);
+  let sparkCursor = 0;
+
+  const sparkGeo = new THREE.BufferGeometry();
+  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3));
+  const sparkTex = createSoftGlowSpriteTexture(32, 2.5);
+  const sparkMat = new THREE.PointsMaterial({
+    size: 0.42,
+    map: sparkTex,
+    color: new THREE.Color('#ffd38a'),
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+  const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
+  sparkPoints.name = 'asteroid-impact-sparks';
+  sparkPoints.frustumCulled = false;
+  group.add(sparkPoints);
+
+  const spawnSparks = (
+    x: number,
+    y: number,
+    z: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    speed: number
+  ) => {
+    const burst = Math.min(18, Math.max(8, Math.round(6 + speed * 0.85)));
+    for (let k = 0; k < burst; k++) {
+      const idx = sparkCursor % sparkCount;
+      sparkCursor++;
+      const i3 = idx * 3;
+      sparkPositions[i3] = x;
+      sparkPositions[i3 + 1] = y;
+      sparkPositions[i3 + 2] = z;
+      // Pseudo-random spray centered along impact normal (zero Math.random allocation overhead)
+      const h1 = Math.sin(idx * 12.9898 + sparkCursor * 78.233) * 43758.5453;
+      const h2 = Math.sin(idx * 39.3468 + sparkCursor * 11.135) * 24634.6345;
+      const h3 = Math.sin(idx * 73.156 + sparkCursor * 52.235) * 65123.1234;
+      const r1 = (h1 - Math.floor(h1)) * 2 - 1;
+      const r2 = (h2 - Math.floor(h2)) * 2 - 1;
+      const r3 = (h3 - Math.floor(h3)) * 2 - 1;
+      const jet = 2.5 + Math.min(10, speed * 0.55);
+      sparkVelocities[i3] = nx * jet * 0.85 + r1 * jet * 0.65;
+      sparkVelocities[i3 + 1] = ny * jet * 0.85 + r2 * jet * 0.65;
+      sparkVelocities[i3 + 2] = nz * jet * 0.85 + r3 * jet * 0.65;
+      sparkLives[idx] = 0.55 + Math.abs(r1) * 0.45;
+    }
+    sparkGeo.attributes.position.needsUpdate = true;
+  };
+
+  const step: AsteroidBeltPhysicsHandle['step'] = ({
+    dt,
+    shipActive,
+    shipSolarPos,
+    shipSolarVel,
+    outShipRecoil,
+    shipRadius = 1.15,
+  }) => {
+    const safeDt = Math.max(0.001, Math.min(dt, 0.05));
+    const rotY = group.rotation.y;
+    const cosR = Math.cos(-rotY);
+    const sinR = Math.sin(-rotY);
+
+    // Transform ship position & velocity from solarGroup-local space into rotating belt-local space
+    const sx = shipSolarPos.x * cosR + shipSolarPos.z * sinR;
+    const sy = shipSolarPos.y;
+    const sz = -shipSolarPos.x * sinR + shipSolarPos.z * cosR;
+    const svx = shipSolarVel.x * cosR + shipSolarVel.z * sinR;
+    const svy = shipSolarVel.y;
+    const svz = -shipSolarVel.x * sinR + shipSolarVel.z * cosR;
+
+    const impacts = stepAsteroidCollisionPhysics({
+      state,
+      dt: safeDt,
+      shipActive,
+      shipLocalX: sx,
+      shipLocalY: sy,
+      shipLocalZ: sz,
+      shipLocalVx: svx,
+      shipLocalVy: svy,
+      shipLocalVz: svz,
+      shipRadius,
+      shipMass: 3.4,
+      restitution: 0.72,
+      outShipRecoil: recoilScratch,
+      onImpact: spawnSparks,
+      outDirtyIndices: dirtyIndices,
+      outDirtyBuckets: dirtyBuckets,
+    });
+
+    // Run O(n) spatial-hash mutual asteroid-asteroid collisions whenever any rock is disturbed
+    if (impacts > 0 || dirtyIndices.length > 0) {
+      stepAsteroidMutualCollisions({
+        state,
+        hash: spatialHash,
+        dt: safeDt,
+        restitution: 0.68,
+        onlyActivePairs: false,
+        onImpact: onMutualImpact,
+        outDirtyBuckets: dirtyBuckets,
+      });
+    }
+
+    // Rotate recoil back from belt-local space to solarGroup/world space
+    if (impacts > 0) {
+      const cosW = Math.cos(rotY);
+      const sinW = Math.sin(rotY);
+      outShipRecoil.set(
+        recoilScratch.dvx * cosW + recoilScratch.dvz * sinW,
+        recoilScratch.dvy,
+        -recoilScratch.dvx * sinW + recoilScratch.dvz * cosW
+      );
+    } else {
+      outShipRecoil.set(0, 0, 0);
+    }
+
+    // Update only disturbed asteroid instance matrices (zero idle GPU upload cost)
+    if (dirtyIndices.length > 0) {
+      for (let d = 0; d < dirtyIndices.length; d++) {
+        const i = dirtyIndices[d];
+        const i3 = i * 3;
+        const b = state.bucketIdx[i];
+        const local = state.localIdx[i];
+        const mesh = activeMeshes[b];
+        if (!mesh) continue;
+        updateDummy.position.set(state.pos[i3], state.pos[i3 + 1], state.pos[i3 + 2]);
+        updateDummy.rotation.set(state.rot[i3], state.rot[i3 + 1], state.rot[i3 + 2]);
+        updateDummy.scale.set(
+          state.scale[i3] * bucketScaleFactor,
+          state.scale[i3 + 1] * bucketScaleFactor,
+          state.scale[i3 + 2] * bucketScaleFactor
+        );
+        updateDummy.updateMatrix();
+        mesh.setMatrixAt(local, updateDummy.matrix);
+      }
+      for (let b = 0; b < activeMeshes.length; b++) {
+        if (dirtyBuckets[b] === 1 && activeMeshes[b]) {
+          activeMeshes[b].instanceMatrix.needsUpdate = true;
+        }
+      }
+    }
+
+    // Advance impact spark pool
+    let anySparkAlive = false;
+    for (let s = 0; s < sparkCount; s++) {
+      if (sparkLives[s] <= 0) continue;
+      anySparkAlive = true;
+      sparkLives[s] -= safeDt * 1.45;
+      const i3 = s * 3;
+      if (sparkLives[s] <= 0) {
+        sparkLives[s] = 0;
+        sparkPositions[i3] = -99999;
+        sparkPositions[i3 + 1] = -99999;
+        sparkPositions[i3 + 2] = -99999;
+      } else {
+        sparkPositions[i3] += sparkVelocities[i3] * safeDt;
+        sparkPositions[i3 + 1] += sparkVelocities[i3 + 1] * safeDt;
+        sparkPositions[i3 + 2] += sparkVelocities[i3 + 2] * safeDt;
+        const sd = Math.exp(-2.4 * safeDt);
+        sparkVelocities[i3] *= sd;
+        sparkVelocities[i3 + 1] *= sd;
+        sparkVelocities[i3 + 2] *= sd;
+      }
+    }
+    if (anySparkAlive) {
+      sparkGeo.attributes.position.needsUpdate = true;
+    }
+
+    return impacts;
+  };
+
   Promise.all([
     loadNormalizedGltfParts('/models/bennu.glb'),
     loadNormalizedGltfParts('/models/phobos.glb'),
@@ -2250,8 +2623,8 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
     group.remove(fallbackMesh);
     fallbackGeo.dispose();
 
-    const scaleMat = new THREE.Matrix4().makeScale(0.118, 0.118, 0.118);
-    const composed = new THREE.Matrix4();
+    const upgradedMeshes: THREE.InstancedMesh[] = [];
+    const glbScale = 0.118;
 
     for (let v = 0; v < variantCount; v++) {
       const part = combinedParts[v];
@@ -2267,7 +2640,7 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
         normalMap: part.normalMap,
         bumpMap: part.bumpMap,
         bumpScale: part.bumpMap ? 0.035 : 0,
-        roughness: 0.90,
+        roughness: 0.9,
         metalness: 0.08,
         envMapIntensity: 0.06,
       });
@@ -2275,8 +2648,18 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
       const inst = new THREE.InstancedMesh(part.geometry, vMat, indices.length);
       for (let k = 0; k < indices.length; k++) {
         const srcIdx = indices[k];
-        composed.multiplyMatrices(matrices[srcIdx], scaleMat);
-        inst.setMatrixAt(k, composed);
+        const i3 = srcIdx * 3;
+        state.bucketIdx[srcIdx] = v;
+        state.localIdx[srcIdx] = k;
+        updateDummy.position.set(state.pos[i3], state.pos[i3 + 1], state.pos[i3 + 2]);
+        updateDummy.rotation.set(state.rot[i3], state.rot[i3 + 1], state.rot[i3 + 2]);
+        updateDummy.scale.set(
+          state.scale[i3] * glbScale,
+          state.scale[i3 + 1] * glbScale,
+          state.scale[i3 + 2] * glbScale
+        );
+        updateDummy.updateMatrix();
+        inst.setMatrixAt(k, updateDummy.matrix);
         inst.setColorAt(k, colors[srcIdx]);
       }
       inst.instanceMatrix.needsUpdate = true;
@@ -2284,10 +2667,21 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
       inst.computeBoundingSphere();
       inst.frustumCulled = false;
       group.add(inst);
+      upgradedMeshes.push(inst);
     }
+
+    activeMeshes = upgradedMeshes;
+    bucketScaleFactor = glbScale;
   });
 
-  return group;
+  return { group, state, step };
+}
+
+/**
+ * Builds the Main Asteroid Belt (2.15 - 3.30 AU) as a Group of instanced rocky meshes.
+ */
+export function createAsteroidBeltInstanced(count = 760): THREE.Group {
+  return createAsteroidBeltWithPhysics(count).group;
 }
 
 /**

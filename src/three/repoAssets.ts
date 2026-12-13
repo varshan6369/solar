@@ -435,11 +435,14 @@ export async function loadNormalizedGltfScene(url: string): Promise<THREE.Group 
             if (std.roughnessMap) std.roughnessMap.colorSpace = THREE.NoColorSpace;
             if (std.metalnessMap) std.metalnessMap.colorSpace = THREE.NoColorSpace;
             if (typeof std.envMapIntensity === 'number') {
-              std.envMapIntensity = Math.max(std.envMapIntensity, std.metalness > 0.35 ? 1.35 : 0.95);
+              std.envMapIntensity = Math.max(
+                std.envMapIntensity,
+                std.metalness > 0.45 ? 1.85 : std.metalness > 0.2 ? 1.35 : 1.05
+              );
             }
             if (std.emissive && std.emissive.getHex() === 0 && !std.emissiveMap) {
-              // Subtle ambient bounce so dark MLI foils remain visible in outer-system shadow
-              std.emissive.setRGB(0.06, 0.07, 0.09);
+              // Subtle cool starlight bounce preserves deep shadow contrast without washing out MLI/carbon panels
+              std.emissive.setRGB(0.025, 0.032, 0.045);
               std.emissiveIntensity = 1.0;
             }
             std.needsUpdate = true;
