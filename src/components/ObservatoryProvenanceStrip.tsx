@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { EphemerisFrame, EphemerisProvenance } from '../astronomy/horizonsVectors';
 import type { SkySurveyId } from '../astronomy/healpix';
 import type { MarkerMode, MarsLayerMode, ScaleMode } from './AutoMarkersOverlay';
+import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
 
 interface ObservatoryProvenanceStripProps {
   ephemerisSource: EphemerisProvenance;
@@ -55,18 +56,18 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
 
   useEffect(() => {
     if (!guideOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setGuideOpen(false);
-    };
+    const offEsc = registerEscapeHandler('provenance-guide-popover', ESCAPE_PRIORITY.POPOVER, () => {
+      setGuideOpen(false);
+      return true;
+    });
     const onPointerDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setGuideOpen(false);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('mousedown', onPointerDown);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      offEsc();
       window.removeEventListener('mousedown', onPointerDown);
     };
   }, [guideOpen]);

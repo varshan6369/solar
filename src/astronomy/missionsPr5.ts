@@ -90,7 +90,7 @@ export const PR5_SMALL_BODIES: Record<Pr5SmallBodySpec['id'], Pr5SmallBodySpec> 
     meanAnomalyEpochDeg: 45.0,
     accentColor: '#94A3B8',
     url: 'https://github.com/nasa/NASA-3D-Resources',
-    notes: 'Compact bilobed contact-binary GLB (< 400 KB), replacing archival 132M-facet CNES scan.',
+    notes: 'Compact bilobed contact-binary GLB (procedural PBR reconstruction via Helios Asset Builder; replaces archival 132M-facet CNES scan).',
   },
   itokawa: {
     id: 'itokawa',
@@ -108,7 +108,7 @@ export const PR5_SMALL_BODIES: Record<Pr5SmallBodySpec['id'], Pr5SmallBodySpec> 
     meanAnomalyEpochDeg: 118.0,
     accentColor: '#D6B89C',
     url: 'https://science.nasa.gov/3d-resources/',
-    notes: 'JAXA Hayabusa target; elongated rubble-pile morphology with 12.132h retrograde spin (−89°).',
+    notes: 'JAXA Hayabusa target; elongated procedural PBR reconstruction (Helios Asset Builder) with 12.132h retrograde spin (−89°).',
   },
 };
 

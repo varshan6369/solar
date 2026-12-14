@@ -7,22 +7,22 @@ import {
   NormalizedExoplanet,
   TREK_LAYER_ALLOWLIST,
   TrekLayerSpec,
-} from './catalogData.ts';
+} from './catalogData.js';
 import {
   HORIZONS_PLANET_NAIF_IDS,
   parseHorizonsVectorWindow,
-} from '../src/astronomy/horizonsVectors.ts';
+} from '../src/astronomy/horizonsVectors.js';
 import {
   buildUpstreamHipsUrl,
   HIPS_SURVEYS,
   hipsTileCount,
   type SkySurveyId,
-} from '../src/astronomy/healpix.ts';
+} from '../src/astronomy/healpix.js';
 import {
   LANDMARK_GALAXY_CATALOG,
   parseVizieRTsvCatalog,
   PLANCK_H0_KM_S_MPC,
-} from '../src/astronomy/galaxyCatalog.ts';
+} from '../src/astronomy/galaxyCatalog.js';
 
 const USER_AGENT = 'Helios-3D-Astronomy-Explorer/1.0 (https://lucifer-solar.vercel.app)';
 const AU_KM = 149_597_870.7;

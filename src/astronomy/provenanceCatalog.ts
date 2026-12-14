@@ -156,9 +156,9 @@ export const BODY_PROVENANCE: Record<string, ProvenanceRecord> = {
   comet: {
     id: 'comet',
     label: 'Comet / 67P Shape',
-    modelSource: 'Rosetta OSIRIS / Sculpted Contact-Binary Nucleus',
-    missionOrCatalog: 'ESA Rosetta / PDS Small Bodies Node',
-    license: 'CC BY-SA / Public Domain',
+    modelSource: 'Procedural PBR reconstruction (Helios Asset Builder · ESA Rosetta ref)',
+    missionOrCatalog: 'ESA Rosetta / PDS Small Bodies Node (orbital & shape reference)',
+    license: 'Procedural (Ref: ESA / NASA PDS)',
   },
   iss: {
     id: 'iss',

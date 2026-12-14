@@ -154,14 +154,14 @@ Synced verbatim with `src/astronomy/creditsRegistry.ts` and the in-app Credits m
 - **Surface Landing Mode**: Macro 2K global DEM (`~10.4 km/px` Mars, `~5.3 km/px` Moon) blended with procedural centimeter-to-meter regolith detail normal & roughness.
 - **Solar System Scope Dwarf Maps (`ceres.jpg`, `haumea.jpg`, `makemake.jpg`, `eris.jpg`)**: **Fictional artist surface texture (Solar System Scope)** (CC BY 4.0, <https://www.solarsystemscope.com/textures/>, mirror <https://commons.wikimedia.org/wiki/Category:Solar_System_Scope>).
 
-### PR 5 Missions & Small-Body GLBs (`public/models/`, All `< 400 KB`)
-- **Europa Clipper** (`public/models/europa_clipper.glb`, measured **28,220 bytes**): <https://science.nasa.gov/missions/europa-clipper/europa-clipper-resources/europa-clipper-downloadable-3d-model/> — `"In cruise · Arrives Jupiter April 11, 2030"` (post–Dec 3, 2026 Earth gravity assist) + dashed `"Planned 2030+ tour (49 Europa flybys)"`.
-- **Mars 2020 Perseverance Rover** (`public/models/perseverance.glb`, measured **31,236 bytes**): <https://science.nasa.gov/3d-resources/> — `"Jezero Crater — Octavia E. Butler Landing Site"` (`18.4447° N, 77.4508° E`) + optional planned crater-delta traverse.
-- **Comet 67P/Churyumov–Gerasimenko** (`public/models/67p.glb`, measured **100,028 bytes**): <https://github.com/nasa/NASA-3D-Resources> (`a=3.463 AU, e=0.641, i=7.04°`, `6.44 yr`, `12.4h`, `52°`, replacing 132M-facet CNES scan).
-- **25143 Itokawa** (`public/models/itokawa.glb`, measured **76,696 bytes**): <https://science.nasa.gov/3d-resources/> (`a=1.324 AU, e=0.280, i=1.62°`, `12.132h`, retrograde `−89°`).
+### PR 5 Missions & Small-Body GLBs (`public/models/`, All `< 400 KB` — Procedural PBR Reconstructions)
+- **Europa Clipper** (`public/models/europa_clipper.glb`, measured **28,220 bytes**, **Procedural PBR reconstruction — Helios Asset Builder**): design/mission ref <https://science.nasa.gov/missions/europa-clipper/europa-clipper-resources/europa-clipper-downloadable-3d-model/> — `"In cruise · Arrives Jupiter April 11, 2030"` (post–Dec 3, 2026 Earth gravity assist) + dashed `"Planned 2030+ tour (49 Europa flybys)"`.
+- **Mars 2020 Perseverance Rover** (`public/models/perseverance.glb`, measured **31,236 bytes**, **Procedural PBR reconstruction — Helios Asset Builder**): design/landing ref <https://science.nasa.gov/3d-resources/> — `"Jezero Crater — Octavia E. Butler Landing Site"` (`18.4447° N, 77.4508° E`) + optional planned crater-delta traverse.
+- **Comet 67P/Churyumov–Gerasimenko** (`public/models/67p.glb`, measured **100,028 bytes**, **Procedural PBR reconstruction — Helios Asset Builder**): orbital/shape ref <https://github.com/nasa/NASA-3D-Resources> (`a=3.463 AU, e=0.641, i=7.04°`, `6.44 yr`, `12.4h`, `52°`, replacing 132M-facet CNES scan).
+- **25143 Itokawa** (`public/models/itokawa.glb`, measured **76,696 bytes**, **Procedural PBR reconstruction — Helios Asset Builder**): orbital/shape ref <https://science.nasa.gov/3d-resources/> (`a=1.324 AU, e=0.280, i=1.62°`, `12.132h`, retrograde `−89°`).
 
 ### Human Credits, Remnant Disclosures & Peer-Reviewed DOIs
-- **Astrophysical Visualization Contributors**: Bonne & Krawczyk · Sal Orlando (INAF / Vela MHD) · Crawford & Hustak (STScI) · Alan MacRobert / Roger Sinnott / Richard Tresch Fienberg (Sky & Telescope).
+- **Astrophysical Visualization Contributors**: Bonne & Krawczyk (Tactile Universe) · Sal Orlando (INAF / Vela MHD) · Crawford & Hustak (STScI) · Alan MacRobert / Roger Sinnott / Richard Tresch Fienberg (Sky & Telescope).
 - **Chandra 3D Remnants**: Explicitly distinguishes **volumetric** 3D MHD simulations (Vela, Cas A) from **intensity-relief** projections.
 - **Crab Pulsar (`PSR B0531+21`)**: *Lin et al. (2023)* — DOI `10.3847/1538-4357/acdc98` (`0.53 ± 0.06 mas`, `~6,200 (+720 / −590) ly`, `1.90 +0.22/−0.18 kpc`, `33.3924123 ms` ATNF).
 - **Stephenson 2-18 (`RSGC2-18`)**: *Siebert et al.* — DOI `10.48550/arXiv.2609.31362` (`321,000 ± 115,000 L☉` at `~3,200 K`, implying `~1,840 (+310 / −360) R☉`; spectrum-fit estimate).

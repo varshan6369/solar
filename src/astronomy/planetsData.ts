@@ -1164,7 +1164,7 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     galactocentricDistanceLy: 32_830,
     spinOrTempLabel: '33.3924 ms spin (29.95 Hz · ATNF)',
     gravityOrLuminosityLabel: 'B ≈ 3.8 × 10¹² G',
-    escapeVelocityLabel: '~0.69 c (~206,000 km/s)',
+    escapeVelocityLabel: '~0.73 c (~219,000 km/s)',
     accentColor: '#38BDF8',
     secondaryColor: '#A78BFA',
     summary:
