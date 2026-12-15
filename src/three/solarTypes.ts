@@ -462,6 +462,7 @@ export interface SolarSceneHandles {
   getExtragalacticStage: () => ExtragalacticStageHandles | null;
   ensureExtragalacticStage: () => ExtragalacticStageHandles;
   setHdrMsaaSamplesZero: () => void;
+  restoreHdrMsaaSamples: () => void;
   pr45Runtime: import('./pr45Runtime').Pr45RuntimeHandle;
   disposeScene: () => void;
 }

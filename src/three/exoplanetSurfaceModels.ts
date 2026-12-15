@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { ExoplanetDerivedPhysics } from '../astronomy/exoplanets';
 import { loadNormalizedGltfParts, loadNormalizedGltfScene } from './repoAssets';
+import { createSoftGlowSpriteTexture } from './proceduralTextures';
+
+let _sharedSoftDotTex: THREE.CanvasTexture | null = null;
+function getSharedSoftDotTex(): THREE.CanvasTexture {
+  if (!_sharedSoftDotTex) {
+    _sharedSoftDotTex = createSoftGlowSpriteTexture(48, 2.4);
+  }
+  return _sharedSoftDotTex;
+}
 
 // ── Deterministic Fast Seeded Noise ──────────────────────────────────────────
 export function hash2(ix: number, iz: number, seed: number): number {
@@ -561,9 +570,11 @@ export function buildAutonomousRover(phys: ExoplanetDerivedPhysics): RoverRig {
   wakeGeo.setAttribute('position', new THREE.BufferAttribute(wakePos, 3));
   const wakeMat = new THREE.PointsMaterial({
     color: phys.biome === 'ice-world' ? '#e2f2fc' : phys.terrainAccentHex,
-    size: 0.42,
+    map: getSharedSoftDotTex(),
+    size: 0.48,
     transparent: true,
     opacity: 0.35,
+    alphaTest: 0.01,
     depthWrite: false,
   });
   const wakePts = new THREE.Points(wakeGeo, wakeMat);
@@ -764,9 +775,11 @@ export function buildBiomeAnimatedFx(phys: ExoplanetDerivedPhysics): {
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const mat = new THREE.PointsMaterial({
       color: isLava ? '#ff7b24' : '#dff2ff',
-      size: isLava ? 0.65 : 1.15,
+      map: getSharedSoftDotTex(),
+      size: isLava ? 0.72 : 1.25,
       transparent: true,
       opacity: isLava ? 0.85 : 0.42,
+      alphaTest: 0.01,
       blending: isLava ? THREE.AdditiveBlending : THREE.NormalBlending,
       depthWrite: false,
     });
@@ -809,9 +822,11 @@ export function buildBiomeAnimatedFx(phys: ExoplanetDerivedPhysics): {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const mat = new THREE.PointsMaterial({
       color: '#e6b88a',
-      size: 1.35,
+      map: getSharedSoftDotTex(),
+      size: 1.45,
       transparent: true,
       opacity: 0.34,
+      alphaTest: 0.01,
       depthWrite: false,
     });
     const pts = new THREE.Points(geo, mat);

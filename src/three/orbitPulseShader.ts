@@ -134,33 +134,40 @@ export function createKeplerianOrbitMaterial(
       const float TAU = 6.28318530718;
 
       void main() {
-        // Ultra-realistic observatory ephemeris track: crisp hairline ellipse with natural prograde trailing wake
-        float baseTrack = mix(0.28, 0.52, uEmphasis);
+        // Crisp observatory ephemeris track with both live trailing wake and animated prograde pulse wave
+        float baseTrack = mix(0.46, 0.72, uEmphasis);
         float wake = 0.0;
         float headHighlight = 0.0;
+
+        // Animated prograde pulse wave flowing smoothly forward along the orbit
+        float flowCoord = fract(vArc - uTime * uFlowSpeed + uPhaseOffset);
+        float flowPulse = pow(0.5 + 0.5 * cos(TAU * flowCoord), 4.0) * 0.42;
+        float fineWave = pow(0.5 + 0.5 * cos(TAU * (vArc * 2.0 - uTime * uPulseSpeed * 1.1 + uPhaseOffset)), 6.0) * 0.24;
 
         if (uBodyArc >= 0.0) {
           // Distance trailing behind the live orbiting body (0 right behind planet -> 1 just ahead of it)
           float behind = fract(uBodyArc - vArc);
-          // Smooth exponential trailing comet fade across ~215° of the past orbit
-          wake = exp(-behind * 3.85) * (1.0 - smoothstep(0.62, 0.94, behind));
+          // Smooth exponential trailing comet fade across ~230° of the past orbit
+          wake = exp(-behind * 3.1) * (1.0 - smoothstep(0.66, 0.96, behind));
           // Razor-sharp highlight directly behind the body's live osculating position
-          headHighlight = exp(-behind * 36.0) * (0.45 + 0.55 * uEmphasis);
+          headHighlight = exp(-behind * 32.0) * (0.55 + 0.45 * uEmphasis);
         } else {
-          // Fallback subtle continuous drift wave for secondary/reference loops without a tracked bodyArc
-          float waveCoord = vArc - uTime * uPulseSpeed * 0.55 + uPhaseOffset * 0.17;
-          wake = pow(0.5 + 0.5 * cos(TAU * waveCoord), 5.0) * 0.52;
+          wake = flowPulse;
         }
 
-        // Smooth distance attenuation across vast outer ellipses for crisp 3D depth separation
-        float depthScale = 1.0 - uDepthFade * smoothstep(95.0, 620.0, vViewDist);
+        // Gentle distance attenuation across vast outer ellipses
+        float depthScale = 1.0 - uDepthFade * 0.65 * smoothstep(140.0, 900.0, vViewDist);
 
-        float alpha = uOpacity * (baseTrack + wake * (0.85 + 0.55 * uEmphasis) + headHighlight * 0.55) * depthScale;
+        float alpha = uOpacity * (baseTrack + wake * (0.82 + 0.48 * uEmphasis) + flowPulse * 0.55 + fineWave + headHighlight * 0.65) * depthScale;
         if (alpha <= 0.004) discard;
 
-        // Slightly whiten the trailing crest near the planet for NASA Eyes / JPL Horizons clarity
-        vec3 col = mix(uColor, vec3(0.95, 0.98, 1.0), clamp(headHighlight * 0.62 + wake * 0.18 + uEmphasis * 0.14, 0.0, 0.68));
-        gl_FragColor = vec4(col * (1.0 + wake * 0.35 + headHighlight * 0.55), clamp(alpha, 0.0, 1.0));
+        // Slightly whiten the trailing crest and moving pulse for crisp clarity
+        vec3 col = mix(
+          uColor,
+          vec3(0.95, 0.98, 1.0),
+          clamp(headHighlight * 0.65 + wake * 0.20 + flowPulse * 0.16 + uEmphasis * 0.14, 0.0, 0.72)
+        );
+        gl_FragColor = vec4(col * (1.05 + wake * 0.35 + flowPulse * 0.25 + headHighlight * 0.6), clamp(alpha, 0.0, 1.0));
       }
     `,
   }) as KeplerianOrbitMaterial;

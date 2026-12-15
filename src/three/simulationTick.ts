@@ -216,6 +216,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
     getExtragalacticStage,
     ensureExtragalacticStage,
     setHdrMsaaSamplesZero,
+    restoreHdrMsaaSamples,
   } = sceneHandles;
 
   const { getBodyWorldPos, getRecommendedFocusDistance, projectAllLabels } = labelProjector;
@@ -498,10 +499,18 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
     const rawDt = Math.min(0.1, Math.max(0.001, frameElapsedMs / 1000));
     lastTime = now;
 
-    // Wall-clock rAF telemetry with 10s fallback cooldown hysteresis lock (primary GPU tier gate)
-    const tierStep = recordWallClockSample(frameMachine, frameElapsedMs, now, isSoftwareGl);
+    // Wall-clock rAF telemetry with 10s fallback cooldown hysteresis lock.
+    // Only auto-downgrade resolution/MSAA/shadows when user leaves Resolution on 'auto'
+    // so explicit 720p / 1080p / 1440p / 4K choices never silently degrade to blurry soup.
+    const activeResPreset = propsRef.current.resolutionPreset ?? 'auto';
+    const tierStep = recordWallClockSample(
+      frameMachine,
+      frameElapsedMs,
+      now,
+      isSoftwareGl || activeResPreset !== 'auto'
+    );
     currentCooldownMs = tierStep.cooldownRemainingMs;
-    if (tierStep.changed) {
+    if (activeResPreset === 'auto' && tierStep.changed) {
       sceneHandles.pr45Runtime.setGpuTier(tierStep.nextTier);
       if (tierStep.nextTier === 'low-power' && adaptiveTier < 1) {
         adaptiveTier = 1;
@@ -602,6 +611,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       });
       renderer.setPixelRatio(nextRatio);
       renderer.setSize(w, h);
+      if (curResPreset !== '720p') {
+        restoreHdrMsaaSamples();
+      }
       if (composer) {
         composer.setPixelRatio(nextRatio);
         composer.setSize(w, h);
@@ -617,6 +629,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         curResPreset
       );
       renderer.shadowMap.enabled = shadowSpec.enabled;
+      focalShadowLight.castShadow = shadowSpec.enabled;
       if (shadowSpec.enabled && focalShadowLight.shadow.mapSize.x !== shadowSpec.mapSize) {
         focalShadowLight.shadow.map?.dispose();
         focalShadowLight.shadow.map = null;
@@ -2093,19 +2106,41 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
         const isSel = curSelected === id;
         const isHov = hoveredId === id;
-        const baseOrbitOp = isVibrant ? 0.42 : 0.28;
+        const baseOrbitOp = isVibrant ? 0.62 : 0.48;
         p.orbitMaterial.opacity = THREE.MathUtils.damp(
           p.orbitMaterial.opacity,
-          (isSel ? 0.94 : isHov ? 0.72 : baseOrbitOp) * solarDetailAlpha,
+          (isSel ? 0.96 : isHov ? 0.82 : baseOrbitOp) * solarDetailAlpha,
           10,
           rawDt
         );
+        // Track exact live planet phase along its sampled orbit curve (zero-allocation scan over 240 vertices)
+        let liveBodyArc = computeOrbitArcFraction(id, simJd);
+        const posAttr = p.orbitLine.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+        const arcAttr = p.orbitLine.geometry.getAttribute('aArc') as THREE.BufferAttribute | undefined;
+        if (posAttr && arcAttr && posAttr.count > 4) {
+          const pArr = posAttr.array as Float32Array;
+          const aArr = arcAttr.array as Float32Array;
+          let bestIdx = 0;
+          let bestD2 = Infinity;
+          for (let k = 0; k < posAttr.count; k++) {
+            const k3 = k * 3;
+            const dx = pArr[k3] - st.sceneX;
+            const dy = pArr[k3 + 1] - st.sceneY;
+            const dz = pArr[k3 + 2] - st.sceneZ;
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              bestIdx = k;
+            }
+          }
+          liveBodyArc = aArr[bestIdx];
+        }
         updateKeplerianOrbitPulse(
           p.orbitMaterial,
           ambientTime,
-          isSel ? 1.0 : isHov ? 0.62 : 0.14,
+          isSel ? 1.0 : isHov ? 0.72 : 0.35,
           prefersReducedMotion,
-          computeOrbitArcFraction(id, simJd)
+          liveBodyArc
         );
 
         if (p.dropLine && p.dropLineMat) {
@@ -2123,7 +2158,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
               ? isSel || isHov
                 ? 0.44
                 : Math.abs(st.sceneY) > 0.25
-                  ? 0.10
+                  ? 0.12
                   : 0.0
               : 0.0;
           p.dropLineMat.opacity = THREE.MathUtils.damp(
@@ -2148,24 +2183,44 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         p.velocityArrow.visible = showPlanetVectors;
         p.gravityArrow.visible = showPlanetVectors;
         if (showPlanetVectors) {
-          const stAhead = computePlanetState(id, simJd + 0.04);
+          // Period-proportional central difference in the SAME scaleMode guarantees exact tangent vectors
+          const dtVel = Math.max(0.05, Math.min(12, Math.abs(data.orbitalPeriodDays || 365.25) * 0.002));
+          const stPrevRaw = computePlanetState(id, simJd - dtVel);
+          const stAheadRaw = computePlanetState(id, simJd + dtVel);
+          const prevPos =
+            curScaleMode === 'true-1to1'
+              ? eclipticAuToTrueScalePosition(stPrevRaw.xAU, stPrevRaw.yAU, stPrevRaw.zAU)
+              : stPrevRaw;
+          const aheadPos =
+            curScaleMode === 'true-1to1'
+              ? eclipticAuToTrueScalePosition(stAheadRaw.xAU, stAheadRaw.yAU, stAheadRaw.zAU)
+              : stAheadRaw;
           scratch.vel.set(
-            stAhead.sceneX - st.sceneX,
-            stAhead.sceneY - st.sceneY,
-            stAhead.sceneZ - st.sceneZ
+            aheadPos.sceneX - prevPos.sceneX,
+            aheadPos.sceneY - prevPos.sceneY,
+            aheadPos.sceneZ - prevPos.sceneZ
           );
-          if (scratch.vel.lengthSq() > 1e-8) {
+          if (scratch.vel.lengthSq() > 1e-10) {
             scratch.vel.normalize();
             p.velocityArrow.setDirection(scratch.vel);
           }
-          scratch.grav
-            .set(
-              sun.root.position.x - st.sceneX,
-              sun.root.position.y - st.sceneY,
-              sun.root.position.z - st.sceneZ
-            )
-            .normalize();
-          p.gravityArrow.setDirection(scratch.grav);
+
+          scratch.grav.set(
+            sun.root.position.x - st.sceneX,
+            sun.root.position.y - st.sceneY,
+            sun.root.position.z - st.sceneZ
+          );
+          if (scratch.grav.lengthSq() > 1e-10) {
+            scratch.grav.normalize();
+            p.gravityArrow.setDirection(scratch.grav);
+          }
+
+          // Counter-scale arrows gently when trueScalePlanets shrinks p.root so vectors stay legible
+          const arrowInvScale = propsRef.current.trueScalePlanets
+            ? Math.min(4.5, 1 / Math.max(0.18, p.root.scale.x || 1))
+            : 1.0;
+          p.velocityArrow.scale.setScalar(arrowInvScale);
+          p.gravityArrow.scale.setScalar(arrowInvScale);
 
           const nBodyPhys = computeBodyAstrophysics(id, st, latestStates);
           scratch.nBody.set(
@@ -2173,9 +2228,15 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             nBodyPhys.perturbationDirSceneY,
             nBodyPhys.perturbationDirSceneZ
           );
-          if (scratch.nBody.lengthSq() > 1e-8) {
+          if (
+            Number.isFinite(scratch.nBody.x) &&
+            Number.isFinite(scratch.nBody.y) &&
+            Number.isFinite(scratch.nBody.z) &&
+            scratch.nBody.lengthSq() > 1e-8
+          ) {
             p.nBodyArrow.visible = true;
             p.nBodyArrow.setDirection(scratch.nBody.normalize());
+            p.nBodyArrow.scale.setScalar(arrowInvScale);
           } else {
             p.nBodyArrow.visible = false;
           }

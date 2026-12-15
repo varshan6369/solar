@@ -10,6 +10,7 @@ import {
   StellarBodyAssembly,
 } from './stellarModels';
 import { SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD } from './solarSkyBridge';
+import { createSoftGlowSpriteTexture } from './proceduralTextures';
 
 export const NEIGHBORHOOD_SCALE_RINGS_LY = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000] as const;
 export const CLUSTER_CAPTURE_RADIUS_LY = 1.65;
@@ -225,12 +226,15 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
   bgGeo.setAttribute('color', bgColAttr);
   bgGeo.setDrawRange(0, activeCount);
 
+  const bgSpriteTex = createSoftGlowSpriteTexture(32, 2.2);
   const bgMat = new THREE.PointsMaterial({
-    size: 2.2,
+    size: 3.4,
     sizeAttenuation: false,
+    map: bgSpriteTex,
     vertexColors: true,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.52,
+    alphaTest: 0.01,
     depthWrite: false,
   });
   const decorativeBackdropPoints = new THREE.Points(bgGeo, bgMat);

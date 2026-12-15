@@ -266,6 +266,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
 
   // GPU-only Half-Float HDR UnrealBloomPass + OutputPass post-processing (threshold >= 1.04 so planets never bloom)
   let hdrTarget: THREE.WebGLRenderTarget | null = null;
+  let initialHdrSamples = 0;
   let composer: EffectComposer | null = null;
   let bloomPass: UnrealBloomPass | null = null;
   if (!isSoftwareGl) {
@@ -273,6 +274,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     const maxSamples =
       typeof gl2.MAX_SAMPLES === 'number' ? Number(gl2.getParameter(gl2.MAX_SAMPLES)) || 0 : 0;
     const hdrSamples = isMobileDevice ? Math.min(2, maxSamples) : Math.min(4, maxSamples);
+    initialHdrSamples = hdrSamples;
     hdrTarget = new THREE.WebGLRenderTarget(
       Math.max(1, Math.round(width * maxDpr)),
       Math.max(1, Math.round(height * maxDpr)),
@@ -289,9 +291,9 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     const bloomSize = computeBloomBufferSize(width, height, maxDpr, isMobileDevice, 0);
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(bloomSize.width, bloomSize.height),
-      0.46,
-      0.65,
-      1.04
+      0.34,
+      0.48,
+      1.08
     );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
@@ -762,6 +764,22 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     hdrTarget = nextTarget;
   };
 
+  const restoreHdrMsaaSamples = () => {
+    if (!hdrTarget || !composer || initialHdrSamples <= 0 || hdrTarget.samples === initialHdrSamples) {
+      return;
+    }
+    const prevTarget = hdrTarget;
+    const nextW = prevTarget.width;
+    const nextH = prevTarget.height;
+    const nextTarget = new THREE.WebGLRenderTarget(nextW, nextH, {
+      type: THREE.HalfFloatType,
+      samples: initialHdrSamples,
+    });
+    composer.reset(nextTarget);
+    prevTarget.dispose();
+    hdrTarget = nextTarget;
+  };
+
   const disposeScene = () => {
     canvas.removeEventListener('webglcontextlost', onContextLost);
     canvas.removeEventListener('webglcontextrestored', onContextRestored);
@@ -868,6 +886,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     getExtragalacticStage: () => extragalacticStage,
     ensureExtragalacticStage,
     setHdrMsaaSamplesZero,
+    restoreHdrMsaaSamples,
     pr45Runtime,
     disposeScene,
   };

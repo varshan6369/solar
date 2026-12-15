@@ -13,6 +13,7 @@ import {
   type ResolutionPreset,
   type ResolutionStatus,
 } from './displayResolution';
+import { createSoftGlowSpriteTexture } from './proceduralTextures';
 import {
   classifyExoplanet,
   ExoplanetDerivedPhysics,
@@ -517,8 +518,6 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
     let relayOrbiter: THREE.Group | null = null;
     let companionMoon: THREE.Group | null = null;
     let terrainTimeUniform: { value: number } | null = null;
-    let meteorLine: THREE.Line | null = null;
-    let meteorMat: THREE.LineBasicMaterial | null = null;
     let upperCloudPuffs: THREE.InstancedMesh | null = null;
     let stormFlashLight: THREE.PointLight | null = null;
 
@@ -556,11 +555,15 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
       const sGeo = new THREE.BufferGeometry();
       sGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
       sGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
+      const starSpriteTex = createSoftGlowSpriteTexture(32, 2.2);
+      disposables.push(starSpriteTex);
       const sMat = new THREE.PointsMaterial({
-        size: 1.15,
+        size: 1.85,
+        map: starSpriteTex,
         vertexColors: true,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.9,
+        alphaTest: 0.01,
         depthWrite: false,
       });
       scene.add(new THREE.Points(sGeo, sMat));
@@ -1064,19 +1067,7 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
       auroraRig = buildAuroraCurtains(phys);
       scene.add(auroraRig.group);
 
-      // Occasional high-altitude micrometeor streak
-      const mGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(14, -4.5, 3),
-      ]);
-      meteorMat = new THREE.LineBasicMaterial({
-        color: '#e0f2fe',
-        transparent: true,
-        opacity: 0,
-      });
-      meteorLine = new THREE.Line(mGeo, meteorMat);
-      scene.add(meteorLine);
-      disposables.push(mGeo, meteorMat);
+      // Meteor streaks intentionally disabled to keep alien skies clean of unwanted artifacts
 
       // Real free NASA companion moon suspended in the alien sky
       void loadCompanionMoon(phys.seed, isDisposed).then((moon) => {
@@ -1503,11 +1494,15 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
       }
       const dGeo = new THREE.BufferGeometry();
       dGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
+      const dustSpriteTex = createSoftGlowSpriteTexture(48, 2.4);
+      disposables.push(dustSpriteTex);
       const dMat = new THREE.PointsMaterial({
         color: phys.biome === 'lava-world' ? '#ff944d' : phys.cloudTintHex,
-        size: phys.biome === 'lava-world' ? 0.34 : 0.24,
+        map: dustSpriteTex,
+        size: phys.biome === 'lava-world' ? 0.44 : 0.34,
         transparent: true,
         opacity: phys.biome === 'lava-world' ? 0.82 : 0.45,
+        alphaTest: 0.01,
         depthWrite: false,
       });
       dustPoints = new THREE.Points(dGeo, dMat);
@@ -1556,8 +1551,6 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
     let lastTime = performance.now();
     let simElapsed = 0;
     let lastPoseEmit = 0;
-    let nextMeteorAt = 4.5;
-    let meteorStartAt = -10;
     let prevCamMode: SurfaceCameraMode = camModeRef.current;
     let lastResPreset: ResolutionPreset = resPresetRef.current;
 
@@ -1713,26 +1706,7 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
           relayOrbiter.rotation.y = Math.PI * 0.5;
           relayOrbiter.rotation.z = Math.sin(simElapsed * 0.3) * 0.08;
         }
-        // Shooting star streak animation
-        if (meteorLine && meteorMat) {
-          if (simElapsed > nextMeteorAt && starElevRef.current < 32) {
-            meteorStartAt = simElapsed;
-            nextMeteorAt = simElapsed + 6.5 + hash2(Math.round(simElapsed * 10), 3, phys.seed) * 9;
-            meteorLine.position.set(
-              (hash2(Math.round(simElapsed), 8, phys.seed) - 0.5) * 260,
-              140 + hash2(Math.round(simElapsed), 9, phys.seed) * 70,
-              -280
-            );
-          }
-          const age = simElapsed - meteorStartAt;
-          if (age >= 0 && age < 0.85) {
-            meteorLine.position.x += activeDt * 95;
-            meteorLine.position.y -= activeDt * 30;
-            meteorMat.opacity = Math.sin((age / 0.85) * Math.PI) * 0.85;
-          } else {
-            meteorMat.opacity = 0;
-          }
-        }
+        // Meteor streaks disabled
         if (dustPoints && dustBaseY && activeDt > 0) {
           const pAttr = dustPoints.geometry.attributes.position as THREE.BufferAttribute;
           const windSpd = phys.biome === 'desert-rocky' ? 2.8 : phys.biome === 'lava-world' ? 1.4 : 0.85;

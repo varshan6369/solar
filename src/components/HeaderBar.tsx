@@ -588,9 +588,9 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
                       </span>
                       <span className="font-mono text-[10px] text-sky-300">
                         {resolutionStatus && resolutionStatus.width > 0
-                          ? `${resolutionStatus.width}×${resolutionStatus.height} · ${resolutionStatus.pixelRatio.toFixed(1)}×`
+                          ? `${resolutionPreset.toUpperCase()} · ${resolutionStatus.width}×${resolutionStatus.height}`
                           : resolutionPreset === '4k' && !fourKSupported
-                            ? '1440p'
+                            ? '1440P'
                             : resolutionPreset.toUpperCase()}
                       </span>
                     </div>
