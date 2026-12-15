@@ -196,3 +196,66 @@ test('ship-asteroid rigid-body impact imparts physical torque and clears hitFlas
   assert.ok(Math.abs(state.angVel[2]) > 0.1, 'oblique ship swipe must induce physical Z torque');
   assert.ok(recoil.dvx < 0, 'ship must experience opposite normal recoil');
 });
+
+test('overlapping asteroids mark dirty indices on separation even when already separating', () => {
+  const state = createAsteroidPhysicsState(2);
+  registerAsteroidBody(state, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1.0);
+  registerAsteroidBody(state, 1, 1.2, 0, 0, 0, 0, 0, 1, 1, 1, 1.0);
+  state.vel[0] = -1.0; // moving apart
+  state.vel[3] = 1.0;
+  state.active[0] = 1;
+  state.active[1] = 1;
+
+  const hash = createSpatialHashBuffers(2, 4.0, 64);
+  const dirtyIndices: number[] = [];
+  stepAsteroidMutualCollisions({ state, hash, dt: 0.016, outDirtyIndices: dirtyIndices });
+  assert.ok(dirtyIndices.includes(0) && dirtyIndices.includes(1));
+  assert.ok(state.pos[3] - state.pos[0] >= state.radius[0] + state.radius[1] - 1e-4);
+});
+
+test('elastic corridor containment bounces asteroids back inside the physical belt annulus', async () => {
+  const { stepAsteroidCollisionPhysics } = await import('../three/asteroidPhysics');
+  const state = createAsteroidPhysicsState(1);
+  registerAsteroidBody(state, 0, 59.8, 0, 0, 0, 0, 0, 1, 1, 1, 0.1);
+  state.vel[0] = 12.0; // flying outward past outer boundary 60.0
+  state.active[0] = 1;
+
+  stepAsteroidCollisionPhysics({
+    state,
+    dt: 0.03,
+    shipActive: false,
+    shipLocalX: 0,
+    shipLocalY: 0,
+    shipLocalZ: 0,
+    shipLocalVx: 0,
+    shipLocalVy: 0,
+    shipLocalVz: 0,
+    restitution: 0.85,
+    linearDragRate: 0,
+    beltInnerR: 38.0,
+    beltOuterR: 60.0,
+    beltHalfHeight: 1.5,
+  });
+  assert.ok(state.pos[0] <= 60.0 + 1e-4, `expected containment <= 60, got ${state.pos[0]}`);
+  assert.ok(state.vel[0] < 0, `expected inward elastic bounce velocity, got ${state.vel[0]}`);
+});
+
+test('sampleCometOrbitPath preserves exact true-1to1 ellipse ratios vs comparison mode', async () => {
+  const { sampleCometOrbitPath, TRUE_AU_SCENE_UNITS } = await import('../astronomy/ephemeris');
+  const { COMETS_BY_ID } = await import('../astronomy/planetsData');
+  const jd = 2451545.0;
+  const ptsTrue = sampleCometOrbitPath('comet', jd, 256, 'true-1to1');
+  const el = COMETS_BY_ID.comet.elements;
+  const expectedQ = el.a * (1 - el.e) * TRUE_AU_SCENE_UNITS;
+  const expectedCapQ = el.a * (1 + el.e) * TRUE_AU_SCENE_UNITS;
+  let minR = Infinity;
+  let maxR = 0;
+  for (let i = 0; i < 256; i++) {
+    const r = Math.hypot(ptsTrue[i * 3], ptsTrue[i * 3 + 1], ptsTrue[i * 3 + 2]);
+    if (r < minR) minR = r;
+    if (r > maxR) maxR = r;
+  }
+  assert.ok(Math.abs(minR - expectedQ) < 0.05, `perihelion mismatch: ${minR} vs ${expectedQ}`);
+  assert.ok(Math.abs(maxR - expectedCapQ) < 0.5, `aphelion mismatch: ${maxR} vs ${expectedCapQ}`);
+});
+

@@ -20,6 +20,7 @@ export interface KeplerianOrbitMaterial extends THREE.ShaderMaterial {
     uEmphasis: { value: number };
     uPhaseOffset: { value: number };
     uDepthFade: { value: number };
+    uBodyArc: { value: number };
   };
 }
 
@@ -33,6 +34,7 @@ export interface KeplerianOrbitMaterialOptions {
   phaseOffset?: number;
   depthFade?: number;
   depthWrite?: boolean;
+  bodyArc?: number;
 }
 
 /**
@@ -99,7 +101,8 @@ export function createKeplerianOrbitMaterial(
       uPulseSpeed: { value: opts.pulseSpeed ?? 0.09 },
       uEmphasis: { value: 0 },
       uPhaseOffset: { value: opts.phaseOffset ?? 0 },
-      uDepthFade: { value: opts.depthFade ?? 0.32 },
+      uDepthFade: { value: opts.depthFade ?? 0.34 },
+      uBodyArc: { value: opts.bodyArc ?? -1 },
     },
     vertexShader: /* glsl */ `
       attribute float aArc;
@@ -123,6 +126,7 @@ export function createKeplerianOrbitMaterial(
       uniform float uEmphasis;
       uniform float uPhaseOffset;
       uniform float uDepthFade;
+      uniform float uBodyArc;
 
       varying float vArc;
       varying float vViewDist;
@@ -130,34 +134,33 @@ export function createKeplerianOrbitMaterial(
       const float TAU = 6.28318530718;
 
       void main() {
-        // Subtle marching dash-offset flowing in prograde orbital direction
-        float phase = fract(vArc * uDashCount - uTime * uFlowSpeed * uDashCount + uPhaseOffset);
-        float duty = mix(uDutyCycle, min(0.76, uDutyCycle + 0.14), uEmphasis);
-        float feather = 0.09;
-        float dashMask = smoothstep(0.0, feather, phase) * (1.0 - smoothstep(duty - feather, duty, phase));
+        // Ultra-realistic observatory ephemeris track: crisp hairline ellipse with natural prograde trailing wake
+        float baseTrack = mix(0.28, 0.52, uEmphasis);
+        float wake = 0.0;
+        float headHighlight = 0.0;
 
-        // Subtle continuous baseline keeps full elliptical geometry readable between dashes
-        float baseTrack = mix(0.26, 0.50, uEmphasis);
-        float pattern = mix(baseTrack, 1.0, dashMask);
+        if (uBodyArc >= 0.0) {
+          // Distance trailing behind the live orbiting body (0 right behind planet -> 1 just ahead of it)
+          float behind = fract(uBodyArc - vArc);
+          // Smooth exponential trailing comet fade across ~215° of the past orbit
+          wake = exp(-behind * 3.85) * (1.0 - smoothstep(0.62, 0.94, behind));
+          // Razor-sharp highlight directly behind the body's live osculating position
+          headHighlight = exp(-behind * 36.0) * (0.45 + 0.55 * uEmphasis);
+        } else {
+          // Fallback subtle continuous drift wave for secondary/reference loops without a tracked bodyArc
+          float waveCoord = vArc - uTime * uPulseSpeed * 0.55 + uPhaseOffset * 0.17;
+          wake = pow(0.5 + 0.5 * cos(TAU * waveCoord), 5.0) * 0.52;
+        }
 
-        // Smooth traveling luminous comet-wave for trajectory direction & visual depth
-        float waveCoord = vArc - uTime * uPulseSpeed + uPhaseOffset * 0.17;
-        float waveA = pow(0.5 + 0.5 * cos(TAU * waveCoord), 7.0);
-        float waveB = pow(0.5 + 0.5 * cos(TAU * (waveCoord * 2.0 + 0.31)), 5.0);
-        float pulse = waveA * (0.48 + 0.72 * uEmphasis) + waveB * (0.14 + 0.22 * uEmphasis);
+        // Smooth distance attenuation across vast outer ellipses for crisp 3D depth separation
+        float depthScale = 1.0 - uDepthFade * smoothstep(95.0, 620.0, vViewDist);
 
-        // Gentle breathing shimmer so selected/active Keplerian trajectories feel alive
-        float breathe = 0.90 + 0.10 * sin(uTime * 1.45 + uPhaseOffset * TAU);
-
-        // Subtle atmospheric/depth attenuation across huge orbital ellipses
-        float depthScale = 1.0 - uDepthFade * smoothstep(90.0, 560.0, vViewDist);
-
-        float alpha = uOpacity * (pattern * breathe + pulse * 0.55) * depthScale;
+        float alpha = uOpacity * (baseTrack + wake * (0.85 + 0.55 * uEmphasis) + headHighlight * 0.55) * depthScale;
         if (alpha <= 0.004) discard;
 
-        // Slightly whiten the crest of the traveling wave for observatory clarity
-        vec3 col = mix(uColor, vec3(0.92, 0.97, 1.0), clamp(pulse * 0.52 + uEmphasis * 0.16, 0.0, 0.62));
-        gl_FragColor = vec4(col * (1.0 + pulse * 0.65), clamp(alpha, 0.0, 1.0));
+        // Slightly whiten the trailing crest near the planet for NASA Eyes / JPL Horizons clarity
+        vec3 col = mix(uColor, vec3(0.95, 0.98, 1.0), clamp(headHighlight * 0.62 + wake * 0.18 + uEmphasis * 0.14, 0.0, 0.68));
+        gl_FragColor = vec4(col * (1.0 + wake * 0.35 + headHighlight * 0.55), clamp(alpha, 0.0, 1.0));
       }
     `,
   }) as KeplerianOrbitMaterial;
@@ -201,9 +204,13 @@ export function updateKeplerianOrbitPulse(
   mat: THREE.Material | undefined | null,
   time: number,
   emphasis: number,
-  reducedMotion = false
+  reducedMotion = false,
+  bodyArc?: number
 ): void {
   if (!isKeplerianOrbitMaterial(mat)) return;
   mat.uniforms.uTime.value = reducedMotion ? 0 : time;
   mat.uniforms.uEmphasis.value = THREE.MathUtils.clamp(emphasis, 0, 1);
+  if (typeof bodyArc === 'number' && Number.isFinite(bodyArc)) {
+    mat.uniforms.uBodyArc.value = ((bodyArc % 1) + 1) % 1;
+  }
 }

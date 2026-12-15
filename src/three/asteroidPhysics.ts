@@ -73,6 +73,12 @@ export interface StepAsteroidPhysicsParams {
   linearDragRate?: number;
   /** Optional angular tumble damping rate (1/s, default 0.22). */
   angularDragRate?: number;
+  /** Optional inner belt radial boundary (elastic containment wall when > 0). */
+  beltInnerR?: number;
+  /** Optional outer belt radial boundary (elastic containment wall when > 0). */
+  beltOuterR?: number;
+  /** Optional vertical half-height boundary (elastic containment wall when > 0). */
+  beltHalfHeight?: number;
   /** Optional output scratch buffer for recoil impulse added to shipLocalV. */
   outShipRecoil?: { dvx: number; dvy: number; dvz: number };
   /** Optional callback invoked for each impact (for sparks / audio feedback). */
@@ -188,6 +194,9 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
     friction = 0.42,
     linearDragRate = 0.32,
     angularDragRate = 0.22,
+    beltInnerR = 0,
+    beltOuterR = 0,
+    beltHalfHeight = 0,
     outShipRecoil,
     onImpact,
     outDirtyIndices,
@@ -387,6 +396,45 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
       state.pos[i3] += state.vel[i3] * safeDt;
       state.pos[i3 + 1] += state.vel[i3 + 1] * safeDt;
       state.pos[i3 + 2] += state.vel[i3 + 2] * safeDt;
+
+      // Soft elastic orbital corridor containment keeps scattered rocks inside the physical belt annulus
+      if (beltOuterR > beltInnerR && beltOuterR > 0) {
+        const rx = state.pos[i3];
+        const rz = state.pos[i3 + 2];
+        const r = Math.hypot(rx, rz);
+        if (r > beltOuterR && r > 1e-4) {
+          const nx = rx / r;
+          const nz = rz / r;
+          state.pos[i3] = nx * beltOuterR;
+          state.pos[i3 + 2] = nz * beltOuterR;
+          const vn = state.vel[i3] * nx + state.vel[i3 + 2] * nz;
+          if (vn > 0) {
+            const bounce = -(1 + Math.min(0.92, restitution)) * vn;
+            state.vel[i3] += nx * bounce;
+            state.vel[i3 + 2] += nz * bounce;
+          }
+        } else if (beltInnerR > 0 && r < beltInnerR && r > 1e-4) {
+          const nx = rx / r;
+          const nz = rz / r;
+          state.pos[i3] = nx * beltInnerR;
+          state.pos[i3 + 2] = nz * beltInnerR;
+          const vn = state.vel[i3] * nx + state.vel[i3 + 2] * nz;
+          if (vn < 0) {
+            const bounce = -(1 + Math.min(0.92, restitution)) * vn;
+            state.vel[i3] += nx * bounce;
+            state.vel[i3 + 2] += nz * bounce;
+          }
+        }
+      }
+      if (beltHalfHeight > 0) {
+        if (state.pos[i3 + 1] > beltHalfHeight && state.vel[i3 + 1] > 0) {
+          state.pos[i3 + 1] = beltHalfHeight;
+          state.vel[i3 + 1] *= -Math.min(0.92, restitution);
+        } else if (state.pos[i3 + 1] < -beltHalfHeight && state.vel[i3 + 1] < 0) {
+          state.pos[i3 + 1] = -beltHalfHeight;
+          state.vel[i3 + 1] *= -Math.min(0.92, restitution);
+        }
+      }
 
       state.rot[i3] += state.angVel[i3] * safeDt;
       state.rot[i3 + 1] += state.angVel[i3 + 1] * safeDt;

@@ -1,4 +1,5 @@
 import type { ViewMode } from './solarTypes';
+import { SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD } from './solarSkyBridge';
 
 export interface DynamicFrustumInput {
   viewMode: ViewMode;
@@ -77,7 +78,7 @@ export function computeDynamicCameraFrustum(
     return { near, far };
   }
 
-  // 2. Solar System with scaled Neighborhood preview (outer Heliosphere zoom-out: 252..760 units)
+  // 2. Solar System with scaled Neighborhood preview (outer Heliosphere zoom-out: 252..SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD)
   if (viewMode === 'solar' && !isWarping && showNbInSolar) {
     // Smoothly expand far from inner Solar range (<=12,000) to 46,000 over 252..520 to prevent depth-precision jumps
     const baseInnerFar = clamp(solarCamDistSun * 6 + STARFIELD_MIN_FAR, 4800, 12_000);
@@ -85,7 +86,7 @@ export function computeDynamicCameraFrustum(
     const far = baseInnerFar + farRamp * (46_000 - baseInnerFar);
 
     // Continuous near ramp meeting inner solar smoothly at dist=252..285
-    const outerRamp = smoothstep(solarCamDistSun, 252, 760);
+    const outerRamp = smoothstep(solarCamDistSun, 252, SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD);
     const baseNear = 4.2 + outerRamp * 16.5;
     const precisionFloor = far / MAX_SAFE_DEPTH_RATIO;
     const near = clamp(Math.max(baseNear, precisionFloor), 2.0, Math.min(28.0, safeNearCeiling));

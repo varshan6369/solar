@@ -13,7 +13,7 @@ import {
   PLANET_ORDER,
   SPACECRAFT_ORDER,
 } from '../astronomy/planetsData';
-import { auToSceneRadius } from '../astronomy/ephemeris';
+import { auToSceneRadius, TRUE_AU_SCENE_UNITS } from '../astronomy/ephemeris';
 import { getExoticHeroStageSpec } from '../astronomy/galactic';
 import { REAL_GAS_CLOUDS } from '../astronomy/gasClouds';
 import { NAKED_EYE_MAG_LIMIT, STELLAR_CATALOG } from '../astronomy/stellarCatalog';
@@ -118,10 +118,18 @@ export function createLabelProjector(ctx: LabelProjectorContext) {
       return sun.root.getWorldPosition(out);
     }
     if (id === 'asteroid-belt') {
-      return out.set(auToSceneRadius(2.7), 0, 0).add(solarGroup.position);
+      const r =
+        (propsRef.current.scaleMode ?? 'true-1to1') === 'true-1to1'
+          ? 2.7 * TRUE_AU_SCENE_UNITS
+          : auToSceneRadius(2.7);
+      return out.set(r, 0, 0).add(solarGroup.position);
     }
     if (id === 'kuiper-belt') {
-      return out.set(auToSceneRadius(37.5), 0, 0).add(solarGroup.position);
+      const r =
+        (propsRef.current.scaleMode ?? 'true-1to1') === 'true-1to1'
+          ? 37.5 * TRUE_AU_SCENE_UNITS
+          : auToSceneRadius(37.5);
+      return out.set(r, 0, 0).add(solarGroup.position);
     }
     if (isMoonId(id)) {
       const m = moonMap.get(id);

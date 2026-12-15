@@ -153,6 +153,17 @@ export function stepAsteroidMutualCollisions(params: {
                   state.pos[j3] += nx * sepScale * invMj;
                   state.pos[j3 + 1] += ny * sepScale * invMj;
                   state.pos[j3 + 2] += nz * sepScale * invMj;
+                  if (overlap > 1e-4) {
+                    if (outDirtyBuckets) {
+                      const bi = state.bucketIdx[i];
+                      const bj = state.bucketIdx[j];
+                      if (bi >= 0 && bi < outDirtyBuckets.length) outDirtyBuckets[bi] = 1;
+                      if (bj >= 0 && bj < outDirtyBuckets.length) outDirtyBuckets[bj] = 1;
+                    }
+                    if (outDirtyIndices) {
+                      outDirtyIndices.push(i, j);
+                    }
+                  }
 
                   // Lever arms from each body center to the contact point
                   const rix = nx * ri;
@@ -255,11 +266,13 @@ export function stepAsteroidMutualCollisions(params: {
                     }
 
                     const impactSpeed = -velAlongNormal;
-                    if (impactSpeed > 0.05) {
+                    if (impactSpeed > 0.005) {
                       state.active[i] = 1;
                       state.active[j] = 1;
-                      state.hitFlash[i] = Math.min(1, state.hitFlash[i] + 0.85);
-                      state.hitFlash[j] = Math.min(1, state.hitFlash[j] + 0.85);
+                      if (impactSpeed > 0.05) {
+                        state.hitFlash[i] = Math.min(1, state.hitFlash[i] + 0.85);
+                        state.hitFlash[j] = Math.min(1, state.hitFlash[j] + 0.85);
+                      }
                       if (outDirtyBuckets) {
                         const bi = state.bucketIdx[i];
                         const bj = state.bucketIdx[j];
@@ -269,7 +282,7 @@ export function stepAsteroidMutualCollisions(params: {
                       if (outDirtyIndices) {
                         outDirtyIndices.push(i, j);
                       }
-                      if (onImpact) {
+                      if (onImpact && impactSpeed > 0.05) {
                         onImpact({
                           x: xi + rix,
                           y: yi + riy,

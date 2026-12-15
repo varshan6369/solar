@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import type { ViewMode } from './solarTypes';
 import { isExtragalacticView } from './solarTypes';
-import { SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD } from './solarSkyBridge';
+import {
+  NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD,
+  SOLAR_TO_NB_SCALE,
+  SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD,
+} from './solarSkyBridge';
 
 export interface LogZoomState {
   /** Remaining radial delta in natural-log radius space: delta(ln r). */
@@ -160,7 +164,7 @@ export function getCanonicalCameraDistanceUnits(
  * Boundary values are matched seamlessly across adjacent cosmic tiers so zoom speed
  * never jumps when crossing between solar, stellar neighborhood, Milky Way, and
  * extragalactic magnitude boundaries:
- *   solar (760 u) == neighborhood (1.52 ly) == 1.28
+ *   solar (920 u) == neighborhood (1.84 ly) == 1.28
  *   neighborhood (2200 ly) == milkyway (44 u) == 1.26
  *   milkyway (540 u) == localgroup (18 u) == 1.22
  */
@@ -171,9 +175,10 @@ export function computeLogDistanceVelocityScale(
 ): number {
   const safeDist = Math.max(0.05, Number.isFinite(cameraDistanceUnits) ? cameraDistanceUnits : 1);
   const logD = Math.log10(safeDist);
+  const nbEntryLy = SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD / SOLAR_TO_NB_SCALE;
 
   if (viewMode === 'solar') {
-    // 0.45 u (close-up moon/probe) -> 12 u (planet orbit) -> 220 u (outer) -> 760 u (heliopause)
+    // 0.45 u (close-up moon/probe) -> 12 u (planet orbit) -> 220 u (outer) -> 920 u (heliopause)
     const closeRamp = smootherstep(Math.log10(0.45), Math.log10(12), logD);
     const midRamp = smootherstep(Math.log10(12), Math.log10(220), logD);
     const outerRamp = smootherstep(
@@ -191,8 +196,8 @@ export function computeLogDistanceVelocityScale(
     if (opts?.hasNonSolStellar) {
       return 0.98 + smootherstep(-0.4, 0.9, logD) * 0.2;
     }
-    // 1.52 ly -> 120 ly (peak cruising speed 1.52) -> 2200 ly (matches milkyway entry 1.26)
-    const rise = smootherstep(Math.log10(1.52), Math.log10(120), logD);
+    // 1.84 ly -> 120 ly (peak cruising speed 1.52) -> 2200 ly (matches milkyway entry 1.26)
+    const rise = smootherstep(Math.log10(nbEntryLy), Math.log10(120), logD);
     const settle = smootherstep(Math.log10(180), Math.log10(2200), logD);
     return 1.28 + rise * 0.24 - settle * 0.26;
   }
@@ -226,7 +231,8 @@ export function computeLogDistanceVelocityScale(
             : viewMode === 'cosmicweb'
               ? 2.62
               : 2.74;
-    const rise = smootherstep(1.05, midLog, logD);
+    const startLog = viewMode === 'localgroup' ? Math.log10(18) : 1.05;
+    const rise = smootherstep(startLog, midLog, logD);
     const settle = smootherstep(midLog + 0.05, endLog, logD);
     return 1.22 + rise * 0.12 - settle * 0.12;
   }
@@ -251,10 +257,20 @@ export function computeBoundaryProximityFactor(
   let prox = 0;
 
   if (viewMode === 'solar' && directionSign > 0) {
-    prox = smootherstep(Math.log10(560), Math.log10(790), logD);
+    prox = smootherstep(
+      Math.log10(SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD * 0.78),
+      Math.log10(SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD * 1.02),
+      logD
+    );
   } else if (viewMode === 'neighborhood') {
     if (directionSign < 0) {
-      prox = 1 - smootherstep(Math.log10(0.95), Math.log10(1.55), logD);
+      prox =
+        1 -
+        smootherstep(
+          Math.log10(NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD * 0.85),
+          Math.log10(NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD * 1.12),
+          logD
+        );
     } else {
       prox = smootherstep(Math.log10(1600), Math.log10(2320), logD);
     }

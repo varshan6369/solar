@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { CELESTIAL_BODIES, CelestialBodyId, MoonId, PlanetId, PLANET_ORDER } from '../astronomy/planetsData';
-import { auToSceneRadius, sampleOrbitPath } from '../astronomy/ephemeris';
+import {
+  auToSceneRadius,
+  computeOrbitKeyPoints,
+  sampleOrbitPath,
+  TRUE_AU_SCENE_UNITS,
+} from '../astronomy/ephemeris';
 import { createMoonTextures, createPlanetTextures, createSoftGlowSpriteTexture } from './proceduralTextures';
 import { GLSL_SIMPLEX_NOISE_3D, GLSL_VORONOI_3D } from './glslNoise';
 import { loadFirstAvailableTexture, loadNormalizedGltfParts, loadRepoTexture } from './repoAssets';
@@ -154,6 +159,9 @@ export interface MoonAssembly {
   selectionRing: THREE.LineLoop;
   sceneRadius: number;
   orbitalPeriodDays: number;
+  orbitSemiMajorAxis: number;
+  orbitEccentricity: number;
+  orbitMeanAnomaly: number;
 }
 
 export interface PlanetAssembly {
@@ -199,6 +207,9 @@ export interface PlanetAssembly {
   moons: MoonAssembly[];
   orbitLine: THREE.LineLoop;
   orbitMaterial: KeplerianOrbitMaterial;
+  orbitGuides?: THREE.Group;
+  dropLine?: THREE.Line;
+  dropLineMat?: THREE.LineBasicMaterial;
   baseOrbitColor: THREE.Color;
 }
 
@@ -571,6 +582,37 @@ function createCircleRingGeometry(radius: number, segments = 96): THREE.BufferGe
   for (let i = 0; i < segments; i++) {
     const a = (i / segments) * Math.PI * 2;
     pts.push(new THREE.Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius));
+  }
+  return new THREE.BufferGeometry().setFromPoints(pts);
+}
+
+/** Real J2000 eccentricities for major planetary moons. */
+const MOON_ECCENTRICITY: Partial<Record<MoonId, number>> = {
+  moon: 0.0549,
+  phobos: 0.0151,
+  deimos: 0.00033,
+  io: 0.0041,
+  europa: 0.009,
+  ganymede: 0.0013,
+  callisto: 0.0074,
+  enceladus: 0.0047,
+  titan: 0.0288,
+  titania: 0.0011,
+  triton: 0.00002,
+};
+
+/** Focus-centered Keplerian ellipse geometry in the XZ plane: r(ν) = a(1-e²)/(1+e·cos ν). */
+function createEllipticalOrbitGeometry(
+  semiMajorAxis: number,
+  eccentricity: number,
+  segments = 64
+): THREE.BufferGeometry {
+  const pts: THREE.Vector3[] = [];
+  const p = semiMajorAxis * (1 - eccentricity * eccentricity);
+  for (let i = 0; i < segments; i++) {
+    const nu = (i / segments) * Math.PI * 2;
+    const rad = p / (1 + eccentricity * Math.cos(nu));
+    pts.push(new THREE.Vector3(Math.cos(nu) * rad, 0, Math.sin(nu) * rad));
   }
   return new THREE.BufferGeometry().setFromPoints(pts);
 }
@@ -1726,33 +1768,15 @@ export function createPlanetAssembly(
     loadRepoTexture('/textures/mercury.jpg', { ...anisoOpts, srgb: true }).then((t) => {
       if (t) { surfaceMat.map = t; surfaceMat.needsUpdate = true; }
     });
-    loadFirstAvailableTexture(['/textures/mercury_normal.ktx2', '/textures/mercury_normal.jpg'], { ...anisoOpts, srgb: false }).then((normTex) => {
-      if (normTex) {
-        surfaceMat.bumpMap = null;
-        surfaceMat.normalMap = normTex;
-        surfaceMat.normalScale.set(0.9, 0.9);
-        surfaceMat.needsUpdate = true;
-      } else {
-        loadRepoTexture('/textures/mercurybump.jpg', { ...anisoOpts, srgb: false }).then((t) => {
-          if (t && !surfaceMat.normalMap) { surfaceMat.bumpMap = t; surfaceMat.needsUpdate = true; }
-        });
-      }
+    loadRepoTexture('/textures/mercurybump.jpg', { ...anisoOpts, srgb: false }).then((t) => {
+      if (t && !surfaceMat.normalMap) { surfaceMat.bumpMap = t; surfaceMat.needsUpdate = true; }
     });
   } else if (id === 'venus') {
     loadRepoTexture('/textures/venusmap.jpg', { ...anisoOpts, srgb: true }).then((t) => {
       if (t) { surfaceMat.map = t; surfaceMat.needsUpdate = true; }
     });
-    loadFirstAvailableTexture(['/textures/venus_normal.ktx2', '/textures/venus_normal.jpg'], { ...anisoOpts, srgb: false }).then((normTex) => {
-      if (normTex) {
-        surfaceMat.bumpMap = null;
-        surfaceMat.normalMap = normTex;
-        surfaceMat.normalScale.set(0.85, 0.85);
-        surfaceMat.needsUpdate = true;
-      } else {
-        loadRepoTexture('/textures/venusbump.jpg', { ...anisoOpts, srgb: false }).then((t) => {
-          if (t && !surfaceMat.normalMap) { surfaceMat.bumpMap = t; surfaceMat.needsUpdate = true; }
-        });
-      }
+    loadRepoTexture('/textures/venusbump.jpg', { ...anisoOpts, srgb: false }).then((t) => {
+      if (t && !surfaceMat.normalMap) { surfaceMat.bumpMap = t; surfaceMat.needsUpdate = true; }
     });
   } else if (id === 'earth') {
     loadRepoTexture('/textures/earth_daymap.jpg', { ...anisoOpts, srgb: true }).then((t) => {
@@ -1782,17 +1806,8 @@ export function createPlanetAssembly(
     loadRepoTexture('/textures/marsmap.jpg', { ...anisoOpts, srgb: true }).then((t) => {
       if (t) { surfaceMat.map = t; surfaceMat.needsUpdate = true; }
     });
-    loadFirstAvailableTexture(['/textures/mars_normal.ktx2', '/textures/mars_normal.jpg'], { ...anisoOpts, srgb: false }).then((normTex) => {
-      if (normTex) {
-        surfaceMat.bumpMap = null;
-        surfaceMat.normalMap = normTex;
-        surfaceMat.normalScale.set(0.95, 0.95);
-        surfaceMat.needsUpdate = true;
-      } else {
-        loadRepoTexture('/textures/marsbump.jpg', { ...anisoOpts, srgb: false }).then((t) => {
-          if (t && !surfaceMat.normalMap) { surfaceMat.bumpMap = t; surfaceMat.needsUpdate = true; }
-        });
-      }
+    loadRepoTexture('/textures/marsbump.jpg', { ...anisoOpts, srgb: false }).then((t) => {
+      if (t && !surfaceMat.normalMap) { surfaceMat.bumpMap = t; surfaceMat.needsUpdate = true; }
     });
   } else if (id === 'jupiter') {
     loadRepoTexture('/textures/jupiter.jpg', { ...anisoOpts, srgb: true }).then((t) => {
@@ -2072,12 +2087,15 @@ export function createPlanetAssembly(
     moonOrbitGroup.rotation.x = THREE.MathUtils.degToRad(mSpec.inclinationDeg);
 
     const orbitRadius = r * mSpec.orbitRadiusMult;
+    const moonEcc = MOON_ECCENTRICITY[mSpec.id] ?? 0.004;
+    const moonPeriapsis = orbitRadius * (1 - moonEcc);
     const moonOrbitRing = new THREE.LineLoop(
-      createCircleRingGeometry(orbitRadius, 48),
+      createEllipticalOrbitGeometry(orbitRadius, moonEcc, 64),
       new THREE.LineBasicMaterial({
         color: mSpec.color,
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.16,
+        depthWrite: false,
       })
     );
     moonOrbitGroup.add(moonOrbitRing);
@@ -2105,7 +2123,7 @@ export function createPlanetAssembly(
     moonMesh.receiveShadow = id === 'earth' || id === 'saturn';
     const moonRadius = Math.max(0.085, r * mSpec.radiusRatio);
     moonMesh.scale.setScalar(moonRadius);
-    moonMesh.position.set(orbitRadius, 0, 0);
+    moonMesh.position.set(moonPeriapsis, 0, 0);
     moonPivot.add(moonMesh);
 
     // Async hydrate NASA maps & 3D GLB models for specific moons
@@ -2114,17 +2132,8 @@ export function createPlanetAssembly(
       loadRepoTexture('/textures/moon.jpg', { ...mAniso, srgb: true }).then((t) => {
         if (t) { moonMat.map = t; moonMat.needsUpdate = true; }
       });
-      loadFirstAvailableTexture(['/textures/moon_normal.ktx2', '/textures/moon_normal.jpg'], { ...mAniso, srgb: false }).then((normTex) => {
-        if (normTex) {
-          moonMat.bumpMap = null;
-          moonMat.normalMap = normTex;
-          moonMat.normalScale.set(0.9, 0.9);
-          moonMat.needsUpdate = true;
-        } else {
-          loadRepoTexture('/textures/moonbump.jpg', { ...mAniso, srgb: false }).then((t) => {
-            if (t && !moonMat.normalMap) { moonMat.bumpMap = t; moonMat.needsUpdate = true; }
-          });
-        }
+      loadRepoTexture('/textures/moonbump.jpg', { ...mAniso, srgb: false }).then((t) => {
+        if (t && !moonMat.normalMap) { moonMat.bumpMap = t; moonMat.needsUpdate = true; }
       });
     } else if (mSpec.id === 'io') {
       loadRepoTexture('/textures/jupiterIo.jpg', { ...mAniso, srgb: true }).then((t) => {
@@ -2190,7 +2199,7 @@ export function createPlanetAssembly(
         opacity: 0.0,
       })
     );
-    moonSelectionRing.position.set(orbitRadius, 0, 0);
+    moonSelectionRing.position.set(moonPeriapsis, 0, 0);
     moonPivot.add(moonSelectionRing);
 
     const moonHitProxy = new THREE.Mesh(
@@ -2202,7 +2211,7 @@ export function createPlanetAssembly(
         colorWrite: false,
       })
     );
-    moonHitProxy.position.set(orbitRadius, 0, 0);
+    moonHitProxy.position.set(moonPeriapsis, 0, 0);
     moonHitProxy.userData.bodyId = mSpec.id as CelestialBodyId;
     moonPivot.add(moonHitProxy);
 
@@ -2218,6 +2227,9 @@ export function createPlanetAssembly(
       selectionRing: moonSelectionRing,
       sceneRadius: moonRadius,
       orbitalPeriodDays: mSpec.orbitalPeriodDays,
+      orbitSemiMajorAxis: orbitRadius,
+      orbitEccentricity: moonEcc,
+      orbitMeanAnomaly: 0,
     });
   });
 
@@ -2298,7 +2310,7 @@ export function createPlanetAssembly(
   hitProxy.userData.bodyId = id as CelestialBodyId;
   root.add(hitProxy);
 
-  const orbitPositions = sampleOrbitPath(id, initialJd, 200);
+  const orbitPositions = sampleOrbitPath(id, initialJd, 240);
   const orbitGeo = new THREE.BufferGeometry();
   orbitGeo.setAttribute('position', new THREE.BufferAttribute(orbitPositions, 3));
   attachOrbitArcLengthAttribute(orbitGeo, true);
@@ -2306,7 +2318,7 @@ export function createPlanetAssembly(
   const pIdx = Math.max(0, PLANET_ORDER.indexOf(id));
   const orbitMaterial = createKeplerianOrbitMaterial({
     color: baseOrbitColor,
-    opacity: 0.36,
+    opacity: 0.34,
     dashCount: Math.round(30 + pIdx * 5),
     dutyCycle: 0.56,
     flowSpeed: Math.max(0.018, 0.062 - pIdx * 0.0055),
@@ -2315,6 +2327,53 @@ export function createPlanetAssembly(
   });
   const orbitLine = new THREE.LineLoop(orbitGeo, orbitMaterial);
   orbitLine.name = `orbit:${id}`;
+
+  // Subtle apsis (q perihelion / Q aphelion) and ecliptic node (☊ / ☋) diamond markers
+  const orbitGuides = new THREE.Group();
+  orbitGuides.name = `orbit-guides:${id}`;
+  if (data.elements) {
+    const keyPts = computeOrbitKeyPoints(data.elements, initialJd, 'comparison');
+    const pipSize = 0.24 + pIdx * 0.04;
+    const pipGeo = new THREE.OctahedronGeometry(pipSize, 0);
+    const makePip = (
+      name: string,
+      pt: { sceneX: number; sceneY: number; sceneZ: number },
+      hex: number,
+      opacity: number
+    ) => {
+      const m = new THREE.Mesh(
+        pipGeo,
+        new THREE.MeshBasicMaterial({
+          color: hex,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+        })
+      );
+      m.name = name;
+      m.position.set(pt.sceneX, pt.sceneY, pt.sceneZ);
+      orbitGuides.add(m);
+    };
+    makePip('perihelion', keyPts.perihelion, 0xfbbf24, 0.55);
+    makePip('aphelion', keyPts.aphelion, 0x60a5fa, 0.42);
+    makePip('ascendingNode', keyPts.ascendingNode, 0x94a3b8, 0.34);
+    makePip('descendingNode', keyPts.descendingNode, 0x64748b, 0.28);
+  }
+  orbitLine.add(orbitGuides);
+
+  // Dynamic ecliptic drop-line connecting inclined planet position straight down to y=0 plane
+  const dropLineGeo = new THREE.BufferGeometry();
+  dropLineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+  const dropLineMat = new THREE.LineBasicMaterial({
+    color: data.accentColor,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+  });
+  const dropLine = new THREE.Line(dropLineGeo, dropLineMat);
+  dropLine.name = `orbit-dropline:${id}`;
+  dropLine.frustumCulled = false;
+  orbitLine.add(dropLine);
 
   return {
     id,
@@ -2337,6 +2396,9 @@ export function createPlanetAssembly(
     moons,
     orbitLine,
     orbitMaterial,
+    orbitGuides,
+    dropLine,
+    dropLineMat,
     baseOrbitColor,
   };
 }
@@ -2344,6 +2406,8 @@ export function createPlanetAssembly(
 export interface AsteroidBeltPhysicsHandle {
   group: THREE.Group;
   state: AsteroidPhysicsState;
+  /** Repositions belt bodies cleanly for true-1to1 or compact spacing without distorting rock sizes. */
+  setScaleMode: (mode: 'true-1to1' | 'comparison') => void;
   /** Advances belt collision impulses against player vehicle, neighboring asteroids, and solid planets. */
   step: (params: {
     dt: number;
@@ -2375,6 +2439,9 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
     envMapIntensity: 0.14,
   });
 
+  const rockAU = new Float32Array(count);
+  const rockAngle = new Float32Array(count);
+  const rockY = new Float32Array(count);
   const matrices: THREE.Matrix4[] = [];
   const colors: THREE.Color[] = [];
   const dummy = new THREE.Object3D();
@@ -2383,15 +2450,14 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
+  let curBeltInnerR = auToSceneRadius(2.05);
+  let curBeltOuterR = auToSceneRadius(3.45);
+  const beltHalfHeight = 1.45;
 
   for (let i = 0; i < count; i++) {
     const rAU = 2.15 + rand() * 1.15;
-    const rScene = auToSceneRadius(rAU);
     const angle = rand() * Math.PI * 2;
     const spreadY = (rand() - 0.5) * 1.6;
-    const px = Math.cos(angle) * rScene;
-    const py = spreadY;
-    const pz = Math.sin(angle) * rScene;
     const rx = rand() * Math.PI;
     const ry = rand() * Math.PI;
     const rz = rand() * Math.PI;
@@ -2399,12 +2465,41 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
     const sy = 0.5 + rand() * 0.75;
     const sz = 0.6 + rand() * 0.85;
 
+    let rScene = auToSceneRadius(rAU);
+    let px = Math.cos(angle) * rScene;
+    let py = spreadY;
+    let pz = Math.sin(angle) * rScene;
+    // Light overlap-avoidance pass keeps initial belt clean with zero frame-1 explosions
+    const estR = 0.092 * ((sx + sy + sz) / 3);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      let overlapped = false;
+      for (let j = Math.max(0, i - 48); j < i; j++) {
+        const j3 = j * 3;
+        const dx = px - state.pos[j3];
+        const dy = py - state.pos[j3 + 1];
+        const dz = pz - state.pos[j3 + 2];
+        const minGap = (estR + state.radius[j]) * 1.18;
+        if (dx * dx + dy * dy + dz * dz < minGap * minGap) {
+          overlapped = true;
+          break;
+        }
+      }
+      if (!overlapped) break;
+      const altA = angle + (attempt + 1) * 0.21;
+      px = Math.cos(altA) * rScene;
+      pz = Math.sin(altA) * rScene;
+    }
+
+    rockAU[i] = rAU;
+    rockAngle[i] = Math.atan2(pz, px);
+    rockY[i] = py;
+
     dummy.position.set(px, py, pz);
     dummy.rotation.set(rx, ry, rz);
     dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
     matrices.push(dummy.matrix.clone());
-    registerAsteroidBody(state, i, px, py, pz, rx, ry, rz, sx, sy, sz, 0.115);
+    registerAsteroidBody(state, i, px, py, pz, rx, ry, rz, sx, sy, sz, 0.092);
 
     const baseColor = new THREE.Color();
     const typeRoll = rand();
@@ -2435,6 +2530,8 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
   // Active instanced buckets: starts with [fallbackMesh], swapped seamlessly when GLBs load
   let activeMeshes: THREE.InstancedMesh[] = [fallbackMesh];
   let bucketScaleFactor = 1.0; // GLB parts are scaled by 0.118 to match fallback asteroid size
+  const wasFlashing = new Uint8Array(count);
+  let lastScaleMode: 'true-1to1' | 'comparison' = 'comparison';
   const dirtyIndices: number[] = [];
   const dirtyBuckets = new Uint8Array(12);
   const dirtyColorBuckets = new Uint8Array(12);
@@ -2551,21 +2648,25 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
       shipLocalVz: svz,
       shipRadius: shipRadius * invBeltScale,
       shipMass: 3.4,
-      restitution: 0.72,
+      restitution: 0.84,
       friction: 0.44,
+      linearDragRate: 0.12,
+      angularDragRate: 0.10,
+      beltInnerR: curBeltInnerR,
+      beltOuterR: curBeltOuterR,
+      beltHalfHeight,
       outShipRecoil: recoilScratch,
       onImpact: spawnSparks,
       outDirtyIndices: dirtyIndices,
       outDirtyBuckets: dirtyBuckets,
     });
 
-    // Run O(n) spatial-hash mutual asteroid-asteroid collisions + solid planet obstacle bounces
-    // Whenever any rock is active, struck, or obstacles are present, check pairs and immediately upload hit neighbors
+    // Run O(n) spatial-hash mutual asteroid-asteroid collisions + solid planet/Sun bounces
     const mutualImpacts = stepAsteroidMutualCollisions({
       state,
       hash: spatialHash,
       dt: safeDt,
-      restitution: 0.74,
+      restitution: 0.84,
       friction: 0.44,
       onlyActivePairs: !shipActive && dirtyIndices.length === 0,
       obstacles,
@@ -2607,10 +2708,15 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
         updateDummy.updateMatrix();
         mesh.setMatrixAt(local, updateDummy.matrix);
         const flash = state.hitFlash[i];
-        if (flash > 0 || mutualImpacts > 0) {
+        if (flash > 0) {
           flashColorScratch.copy(colors[i]).lerp(impactFlashTint, Math.min(1, flash) * 0.78);
           mesh.setColorAt(local, flashColorScratch);
           dirtyColorBuckets[b] = 1;
+          wasFlashing[i] = 1;
+        } else if (wasFlashing[i] === 1 || mutualImpacts > 0) {
+          mesh.setColorAt(local, colors[i]);
+          dirtyColorBuckets[b] = 1;
+          wasFlashing[i] = 0;
         }
       }
       for (let b = 0; b < activeMeshes.length; b++) {
@@ -2727,7 +2833,59 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
     bucketScaleFactor = glbScale;
   });
 
-  return { group, state, step };
+  const setScaleMode = (mode: 'true-1to1' | 'comparison') => {
+    if (mode === lastScaleMode) return;
+    lastScaleMode = mode;
+    curBeltInnerR = mode === 'true-1to1' ? 2.05 * TRUE_AU_SCENE_UNITS : auToSceneRadius(2.05);
+    curBeltOuterR = mode === 'true-1to1' ? 3.45 * TRUE_AU_SCENE_UNITS : auToSceneRadius(3.45);
+    state.minRadius = Infinity;
+    state.maxRadius = 0;
+    dirtyBuckets.fill(0);
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const rScene =
+        mode === 'true-1to1' ? rockAU[i] * TRUE_AU_SCENE_UNITS : auToSceneRadius(rockAU[i]);
+      const px = Math.cos(rockAngle[i]) * rScene;
+      const py = rockY[i];
+      const pz = Math.sin(rockAngle[i]) * rScene;
+      state.basePos[i3] = px;
+      state.basePos[i3 + 1] = py;
+      state.basePos[i3 + 2] = pz;
+      state.pos[i3] = px;
+      state.pos[i3 + 1] = py;
+      state.pos[i3 + 2] = pz;
+      state.vel[i3] = 0;
+      state.vel[i3 + 1] = 0;
+      state.vel[i3 + 2] = 0;
+      state.active[i] = 0;
+      state.hitFlash[i] = 0;
+      if (rScene < state.minRadius) state.minRadius = rScene;
+      if (rScene > state.maxRadius) state.maxRadius = rScene;
+      const b = state.bucketIdx[i];
+      const local = state.localIdx[i];
+      const mesh = activeMeshes[b];
+      if (mesh) {
+        updateDummy.position.set(px, py, pz);
+        updateDummy.rotation.set(state.rot[i3], state.rot[i3 + 1], state.rot[i3 + 2]);
+        updateDummy.scale.set(
+          state.scale[i3] * bucketScaleFactor,
+          state.scale[i3 + 1] * bucketScaleFactor,
+          state.scale[i3 + 2] * bucketScaleFactor
+        );
+        updateDummy.updateMatrix();
+        mesh.setMatrixAt(local, updateDummy.matrix);
+        dirtyBuckets[b] = 1;
+      }
+    }
+    for (let b = 0; b < activeMeshes.length; b++) {
+      if (dirtyBuckets[b] === 1 && activeMeshes[b]) {
+        activeMeshes[b].instanceMatrix.needsUpdate = true;
+      }
+    }
+    group.scale.setScalar(1.0);
+  };
+
+  return { group, state, setScaleMode, step };
 }
 
 /**
@@ -2755,6 +2913,9 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
     envMapIntensity: 0.16,
   });
 
+  const rockAU = new Float32Array(count);
+  const rockAngle = new Float32Array(count);
+  const rockY = new Float32Array(count);
   const matrices: THREE.Matrix4[] = [];
   const colors: THREE.Color[] = [];
   const dummy = new THREE.Object3D();
@@ -2763,6 +2924,9 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
+  let curBeltInnerR = auToSceneRadius(31.8);
+  let curBeltOuterR = auToSceneRadius(45.2);
+  const beltHalfHeight = 3.6;
 
   for (let i = 0; i < count; i++) {
     const rAU = 32.5 + rand() * 11.5;
@@ -2777,12 +2941,16 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
     const rz = rand() * Math.PI;
     const sc = 0.55 + rand() * 0.85;
 
+    rockAU[i] = rAU;
+    rockAngle[i] = angle;
+    rockY[i] = py;
+
     dummy.position.set(px, py, pz);
     dummy.rotation.set(rx, ry, rz);
     dummy.scale.setScalar(sc);
     dummy.updateMatrix();
     matrices.push(dummy.matrix.clone());
-    registerAsteroidBody(state, i, px, py, pz, rx, ry, rz, sc, sc, sc, 0.145);
+    registerAsteroidBody(state, i, px, py, pz, rx, ry, rz, sc, sc, sc, 0.12);
 
     const baseColor = new THREE.Color();
     const shade = 0.28 + rand() * 0.22;
@@ -2807,6 +2975,8 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
 
   let activeMeshes: THREE.InstancedMesh[] = [fallbackMesh];
   let bucketScaleFactor = 1.0;
+  const wasFlashing = new Uint8Array(count);
+  let lastScaleMode: 'true-1to1' | 'comparison' = 'comparison';
   const dirtyIndices: number[] = [];
   const dirtyBuckets = new Uint8Array(12);
   const dirtyColorBuckets = new Uint8Array(12);
@@ -2921,10 +3091,13 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
       shipLocalVz: svz,
       shipRadius: shipRadius * invBeltScale,
       shipMass: 3.4,
-      restitution: 0.78,
-      friction: 0.30,
-      linearDragRate: 0.24,
-      angularDragRate: 0.16,
+      restitution: 0.88,
+      friction: 0.28,
+      linearDragRate: 0.08,
+      angularDragRate: 0.07,
+      beltInnerR: curBeltInnerR,
+      beltOuterR: curBeltOuterR,
+      beltHalfHeight,
       outShipRecoil: recoilScratch,
       onImpact: spawnSparks,
       outDirtyIndices: dirtyIndices,
@@ -2935,8 +3108,8 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
       state,
       hash: spatialHash,
       dt: safeDt,
-      restitution: 0.78,
-      friction: 0.30,
+      restitution: 0.88,
+      friction: 0.28,
       onlyActivePairs: !shipActive && dirtyIndices.length === 0,
       obstacles,
       onImpact: onMutualImpact,
@@ -2975,10 +3148,15 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
         updateDummy.updateMatrix();
         mesh.setMatrixAt(local, updateDummy.matrix);
         const flash = state.hitFlash[i];
-        if (flash > 0 || mutualImpacts > 0) {
+        if (flash > 0) {
           flashColorScratch.copy(colors[i]).lerp(impactFlashTint, Math.min(1, flash) * 0.72);
           mesh.setColorAt(local, flashColorScratch);
           dirtyColorBuckets[b] = 1;
+          wasFlashing[i] = 1;
+        } else if (wasFlashing[i] === 1 || mutualImpacts > 0) {
+          mesh.setColorAt(local, colors[i]);
+          dirtyColorBuckets[b] = 1;
+          wasFlashing[i] = 0;
         }
       }
       for (let b = 0; b < activeMeshes.length; b++) {
@@ -3092,7 +3270,59 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
     bucketScaleFactor = glbScale;
   });
 
-  return { group, state, step };
+  const setScaleMode = (mode: 'true-1to1' | 'comparison') => {
+    if (mode === lastScaleMode) return;
+    lastScaleMode = mode;
+    curBeltInnerR = mode === 'true-1to1' ? 31.8 * TRUE_AU_SCENE_UNITS : auToSceneRadius(31.8);
+    curBeltOuterR = mode === 'true-1to1' ? 45.2 * TRUE_AU_SCENE_UNITS : auToSceneRadius(45.2);
+    state.minRadius = Infinity;
+    state.maxRadius = 0;
+    dirtyBuckets.fill(0);
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const rScene =
+        mode === 'true-1to1' ? rockAU[i] * TRUE_AU_SCENE_UNITS : auToSceneRadius(rockAU[i]);
+      const px = Math.cos(rockAngle[i]) * rScene;
+      const py = rockY[i];
+      const pz = Math.sin(rockAngle[i]) * rScene;
+      state.basePos[i3] = px;
+      state.basePos[i3 + 1] = py;
+      state.basePos[i3 + 2] = pz;
+      state.pos[i3] = px;
+      state.pos[i3 + 1] = py;
+      state.pos[i3 + 2] = pz;
+      state.vel[i3] = 0;
+      state.vel[i3 + 1] = 0;
+      state.vel[i3 + 2] = 0;
+      state.active[i] = 0;
+      state.hitFlash[i] = 0;
+      if (rScene < state.minRadius) state.minRadius = rScene;
+      if (rScene > state.maxRadius) state.maxRadius = rScene;
+      const b = state.bucketIdx[i];
+      const local = state.localIdx[i];
+      const mesh = activeMeshes[b];
+      if (mesh) {
+        updateDummy.position.set(px, py, pz);
+        updateDummy.rotation.set(state.rot[i3], state.rot[i3 + 1], state.rot[i3 + 2]);
+        updateDummy.scale.set(
+          state.scale[i3] * bucketScaleFactor,
+          state.scale[i3 + 1] * bucketScaleFactor,
+          state.scale[i3 + 2] * bucketScaleFactor
+        );
+        updateDummy.updateMatrix();
+        mesh.setMatrixAt(local, updateDummy.matrix);
+        dirtyBuckets[b] = 1;
+      }
+    }
+    for (let b = 0; b < activeMeshes.length; b++) {
+      if (dirtyBuckets[b] === 1 && activeMeshes[b]) {
+        activeMeshes[b].instanceMatrix.needsUpdate = true;
+      }
+    }
+    group.scale.setScalar(1.0);
+  };
+
+  return { group, state, setScaleMode, step };
 }
 
 /**
@@ -3118,6 +3348,7 @@ export function createEclipticReferenceGroup(): THREE.Group {
         depthWrite: false,
       })
     );
+    ring.userData.au = au;
     ring.position.y = -0.02;
     group.add(ring);
   });
@@ -3138,6 +3369,7 @@ export function createEclipticReferenceGroup(): THREE.Group {
       depthWrite: false,
     })
   );
+  axisLines.userData.maxAu = 32;
   group.add(axisLines);
 
   return group;

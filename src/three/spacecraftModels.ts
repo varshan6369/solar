@@ -11,11 +11,28 @@ export interface SpacecraftAssembly {
   hitProxy: THREE.Mesh;
 }
 
+export const SPACECRAFT_ORBIT_ELEMENTS: Partial<Record<SpacecraftId, { a: number; e: number }>> = {
+  parker: { a: 10.2, e: 0.44 },
+  juno: { a: 4.1, e: 0.34 },
+  cassini: { a: 6.4, e: 0.22 },
+};
+
 function createCircleRingGeometry(radius: number, segments = 64): THREE.BufferGeometry {
   const pts: THREE.Vector3[] = [];
   for (let i = 0; i < segments; i++) {
     const a = (i / segments) * Math.PI * 2;
     pts.push(new THREE.Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius));
+  }
+  return new THREE.BufferGeometry().setFromPoints(pts);
+}
+
+function createEllipticalRingGeometry(a: number, e: number, segments = 96): THREE.BufferGeometry {
+  const pts: THREE.Vector3[] = [];
+  const p = a * (1 - e * e);
+  for (let i = 0; i < segments; i++) {
+    const nu = (i / segments) * Math.PI * 2;
+    const r = p / (1 + e * Math.cos(nu));
+    pts.push(new THREE.Vector3(Math.cos(nu) * r, 0, Math.sin(nu) * r));
   }
   return new THREE.BufferGeometry().setFromPoints(pts);
 }
@@ -313,7 +330,7 @@ export function buildAllSpacecraftAssemblies(): Record<SpacecraftId, SpacecraftA
     { id: 'jwst', model: buildJwstGroup(), scale: 0.55, glbUrl: '/models/jwst.glb', glbNormalizedRadius: 0.24, hitRadius: 0.42 },
     { id: 'parker', model: buildJunoGroup(), scale: 0.72, glbUrl: '/models/parker.glb', glbNormalizedRadius: 0.26, orbitRadius: 10.2, hitRadius: 0.75 },
     { id: 'juno', model: buildJunoGroup(), scale: 0.62, glbUrl: '/models/juno.glb', glbNormalizedRadius: 0.26, orbitRadius: 4.1, hitRadius: 0.58 },
-    { id: 'cassini', model: buildVoyagerGroup(), scale: 0.62, glbUrl: '/models/cassini.glb', glbNormalizedRadius: 0.26, orbitRadius: 5.8, hitRadius: 0.68 },
+    { id: 'cassini', model: buildVoyagerGroup(), scale: 0.62, glbUrl: '/models/cassini.glb', glbNormalizedRadius: 0.26, orbitRadius: 6.4, hitRadius: 0.68 },
     { id: 'voyager1', model: buildVoyagerGroup(), scale: 1.35, glbUrl: '/models/voyager1.glb', glbNormalizedRadius: 0.32, hitRadius: 1.45 },
   ];
 
@@ -340,12 +357,13 @@ export function buildAllSpacecraftAssemblies(): Record<SpacecraftId, SpacecraftA
 
     let orbitRing: THREE.LineLoop | undefined;
     if (orbitRadius) {
+      const ell = SPACECRAFT_ORBIT_ELEMENTS[id];
       orbitRing = new THREE.LineLoop(
-        createCircleRingGeometry(orbitRadius, 64),
+        ell ? createEllipticalRingGeometry(ell.a, ell.e, 96) : createCircleRingGeometry(orbitRadius, 64),
         new THREE.LineBasicMaterial({
           color: spec.accentColor,
           transparent: true,
-          opacity: 0.15,
+          opacity: 0.17,
           depthWrite: false,
         })
       );

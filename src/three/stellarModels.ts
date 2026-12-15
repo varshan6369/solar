@@ -103,7 +103,7 @@ export const DEFAULT_NEIGHBORHOOD_CONTROLS: NeighborhoodControlsState = {
   labelRangeLy: 1200,
   flareBeamIntensity: 1.0,
   showLabels: true,
-  showScaleRings: false,
+  showScaleRings: true,
   pmTimeLapse: false,
   enhancedColor: false,
   binaryExaggerated: true,
@@ -1413,7 +1413,7 @@ export function buildStellarNeighborhoodAssemblies(
       const solFadeMinLy = 520 / SOLAR_TO_NB_SCALE;               // 1.04 ly
       const solFadeMaxLy = 640 / SOLAR_TO_NB_SCALE;               // 1.28 ly
       const solarExactSunLy = 4.8 / SOLAR_TO_NB_SCALE;            // 0.0096 ly (exact 4.8-unit Sun match)
-      const solExitRefLy = 1.52;                                  // 760 units
+      const solExitRefLy = 1.84;                                  // 920 units (clears 44 AU Kuiper outer edge)
 
       primaryMesh.renderOrder = 2;
 
@@ -1432,7 +1432,7 @@ export function buildStellarNeighborhoodAssemblies(
         const distScale =
           camDist <= solExitRefLy
             ? 1.0
-            : Math.min(0.22 / solarExactSunLy, Math.pow(camDist / solExitRefLy, 0.56));
+            : Math.min(0.11 / solarExactSunLy, Math.pow(camDist / solExitRefLy, 0.46));
         // Slight +1.2% radial lift during Sun->Sol crossfade (520..700 units) eliminates concentric Z-fighting
         const overlapLift =
           1.0 +
@@ -1484,10 +1484,16 @@ export function buildStellarNeighborhoodAssemblies(
       root.add(proxPlanetsGroup);
 
       const proxSpecs = entry.proximaPlanets ?? [];
-      const proxRadii = [0.18, 0.29, 0.44];
       const proxSizes = [0.018, 0.024, 0.028];
+      const proxLogMin = Math.log(0.022);
+      const proxLogMax = Math.log(1.65);
       const proxBodies = proxSpecs.map((spec, idx) => {
-        const orbitR = proxRadii[idx] ?? 0.18 + idx * 0.13;
+        const logT = THREE.MathUtils.clamp(
+          (Math.log(Math.max(0.022, spec.semiMajorAxisAu)) - proxLogMin) / (proxLogMax - proxLogMin),
+          0,
+          1
+        );
+        const orbitR = 0.17 + logT * 0.42;
         const pRadius = proxSizes[idx] ?? 0.022;
         const ring = createOrbitLoop(
           orbitR,
@@ -2003,8 +2009,13 @@ export function buildStellarNeighborhoodAssemblies(
       planetsGroup.rotateX(0.08);
       root.add(planetsGroup);
 
-      const tPlanets = (entry.trappistPlanets ?? []).map((spec, idx) => {
-        const orbitR = 0.14 + idx * 0.052;
+      const tSpecs = entry.trappistPlanets ?? [];
+      const tMinAu = tSpecs[0]?.semiMajorAxisAu ?? 0.01154;
+      const tMaxAu = tSpecs[tSpecs.length - 1]?.semiMajorAxisAu ?? 0.06189;
+      const tSpanAu = Math.max(1e-4, tMaxAu - tMinAu);
+      const tPlanets = tSpecs.map((spec, idx) => {
+        const auFrac = THREE.MathUtils.clamp((spec.semiMajorAxisAu - tMinAu) / tSpanAu, 0, 1);
+        const orbitR = 0.13 + auFrac * 0.36;
         const ring = createOrbitLoop(
           orbitR,
           spec.inHabitableZone ? '#2DD4BF' : '#64748B',

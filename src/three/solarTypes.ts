@@ -374,6 +374,7 @@ export interface SolarSceneHandles {
   asteroidBelt: THREE.Group;
   asteroidBeltPhysics: {
     group: THREE.Group;
+    setScaleMode: (mode: 'true-1to1' | 'comparison') => void;
     step: (params: {
       dt: number;
       shipActive: boolean;
@@ -393,6 +394,7 @@ export interface SolarSceneHandles {
   kuiperBelt: THREE.Group;
   kuiperBeltPhysics: {
     group: THREE.Group;
+    setScaleMode: (mode: 'true-1to1' | 'comparison') => void;
     step: (params: {
       dt: number;
       shipActive: boolean;

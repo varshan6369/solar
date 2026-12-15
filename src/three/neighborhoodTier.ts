@@ -9,12 +9,13 @@ import {
   NeighborhoodControlsState,
   StellarBodyAssembly,
 } from './stellarModels';
+import { SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD } from './solarSkyBridge';
 
-export const NEIGHBORHOOD_SCALE_RINGS_LY = [10, 25, 50, 100, 250, 500, 1000] as const;
+export const NEIGHBORHOOD_SCALE_RINGS_LY = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000] as const;
 export const CLUSTER_CAPTURE_RADIUS_LY = 1.65;
 export const CLUSTER_ESCAPE_RADIUS_LY = 2.45;
 
-export const NEIGHBORHOOD_OVERVIEW_CAM_POS = new THREE.Vector3(16, 18, 28);
+export const NEIGHBORHOOD_OVERVIEW_CAM_POS = new THREE.Vector3(9.5, 8.5, 16.5);
 export const NEIGHBORHOOD_OVERVIEW_TARGET = new THREE.Vector3(0, 0, 0);
 
 // Bright J2000 stars strictly for the optional decorative backdrop toggle
@@ -106,32 +107,69 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
   fillLight.visible = false;
   root.add(keyLight, rimLight, fillLight);
 
-  // Subtle Equatorial Distance Scale Rings (OFF by default — whisper-faint astrometry guides when enabled)
+  // Crisp Equatorial Distance Scale Rings with subtle light-year axis labels
   const scaleRingsGroup = new THREE.Group();
   scaleRingsGroup.name = 'neighborhood-scale-rings';
-  scaleRingsGroup.visible = false;
+  scaleRingsGroup.visible = true;
   root.add(scaleRingsGroup);
 
   const ringDisposables: Array<{ dispose: () => void }> = [];
 
+  const createRingDistanceSprite = (radius: number, isMajor: boolean): THREE.Sprite | null => {
+    if (typeof document === 'undefined') return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 48;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = `${isMajor ? '600' : '500'} 22px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isMajor ? 'rgba(125, 211, 252, 0.78)' : 'rgba(148, 163, 184, 0.60)';
+    ctx.fillText(`${radius.toLocaleString('en-US')} ly`, canvas.width * 0.5, canvas.height * 0.5);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      opacity: isMajor ? 0.72 : 0.48,
+    });
+    const sprite = new THREE.Sprite(mat);
+    const h = Math.max(0.24, radius * 0.048);
+    sprite.scale.set(h * (canvas.width / canvas.height), h, 1);
+    sprite.position.set(radius, h * 0.35, 0);
+    ringDisposables.push(tex, mat);
+    return sprite;
+  };
+
   for (const radius of NEIGHBORHOOD_SCALE_RINGS_LY) {
-    const segs = radius >= 250 ? 160 : 96;
+    const segs = radius >= 250 ? 160 : radius >= 10 ? 112 : 96;
     const pts: THREE.Vector3[] = [];
     for (let i = 0; i < segs; i++) {
       const a = (i / segs) * Math.PI * 2;
       pts.push(new THREE.Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius));
     }
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const isMajor = radius === 10 || radius === 100 || radius === 1000;
+    const isMajor =
+      radius === 1 || radius === 5 || radius === 10 || radius === 100 || radius === 1000;
     const mat = new THREE.LineBasicMaterial({
-      color: isMajor ? 0x38bdf8 : 0x334155,
+      color: isMajor ? 0x38bdf8 : 0x475569,
       transparent: true,
-      opacity: isMajor ? 0.14 : 0.08,
+      opacity: isMajor ? 0.16 : 0.08,
       depthWrite: false,
     });
     const loop = new THREE.LineLoop(geo, mat);
     scaleRingsGroup.add(loop);
     ringDisposables.push(geo, mat);
+
+    const label = createRingDistanceSprite(radius, isMajor);
+    if (label) {
+      scaleRingsGroup.add(label);
+    }
   }
 
   // Sol Origin Equatorial Crosshairs (±1000 ly axes along ICRS +X Vernal Equinox and -Z RA=6h)
@@ -671,7 +709,7 @@ export function createNeighborhoodStage(): NeighborhoodStageHandles {
       const zoomReveal =
         solarCamDistSun === undefined
           ? 0.20 + THREE.MathUtils.smoothstep(camDistLy, 18, 620) * 0.80
-          : 0.14 + THREE.MathUtils.smoothstep(solarCamDistSun, 260, 760) * 0.42;
+          : 0.14 + THREE.MathUtils.smoothstep(solarCamDistSun, 260, SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD) * 0.42;
       const fieldGain =
         solarCamDistSun === undefined
           ? visibilityGain * (0.86 + THREE.MathUtils.smoothstep(camDistLy, 30, 520) * 0.28)

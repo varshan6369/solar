@@ -10,10 +10,14 @@
 import * as THREE from 'three';
 import { CELESTIAL_BODIES, PLANET_ORDER, type CelestialBodyId } from '../astronomy/planetsData';
 import {
+  auToSceneRadius,
+  computeOrbitKeyPoints,
   computePlanetState,
   eclipticAuToScenePosition,
   eclipticAuToTrueScalePosition,
+  sampleCometOrbitPath,
   sampleOrbitPath,
+  TRUE_AU_SCENE_UNITS,
   type HeliocentricState,
 } from '../astronomy/ephemeris';
 import {
@@ -41,9 +45,16 @@ export function syncSolarEphemerisFrame(params: {
   simJd: number;
   scaleMode: ScaleMode;
   ephemerisFrame: EphemerisFrame;
-  planets: Record<string, { root?: THREE.Object3D; orbitLine?: THREE.Line } | undefined>;
+  planets: Record<
+    string,
+    { root?: THREE.Object3D; orbitLine?: THREE.Line; orbitGuides?: THREE.Group } | undefined
+  >;
   asteroidBelt: THREE.Object3D;
   kuiperBelt: THREE.Object3D;
+  asteroidBeltPhysics?: { setScaleMode: (mode: ScaleMode) => void };
+  kuiperBeltPhysics?: { setScaleMode: (mode: ScaleMode) => void };
+  eclipticGrid?: THREE.Group;
+  cometOrbitLine?: THREE.Line;
   latestStates: Partial<Record<CelestialBodyId, HeliocentricState>>;
   massInputs: Array<{ x: number; z: number; massWeight: number }>;
   planetMassWeights: Record<string, number>;
@@ -56,6 +67,10 @@ export function syncSolarEphemerisFrame(params: {
     planets,
     asteroidBelt,
     kuiperBelt,
+    asteroidBeltPhysics,
+    kuiperBeltPhysics,
+    eclipticGrid,
+    cometOrbitLine,
     latestStates,
     massInputs,
     planetMassWeights,
@@ -71,17 +86,71 @@ export function syncSolarEphemerisFrame(params: {
     for (const id of PLANET_ORDER) {
       const p = planets[id];
       if (!p?.orbitLine) continue;
-      const nextPts = sampleOrbitPath(id, simJd, 200, scaleMode);
+      const nextPts = sampleOrbitPath(id, simJd, 240, scaleMode);
       if (nextPts.length > 0) {
         p.orbitLine.geometry.setAttribute('position', new THREE.BufferAttribute(nextPts, 3));
         p.orbitLine.geometry.attributes.position.needsUpdate = true;
         attachOrbitArcLengthAttribute(p.orbitLine.geometry, true);
         p.orbitLine.geometry.computeBoundingSphere();
       }
+      const el = CELESTIAL_BODIES[id]?.elements;
+      if (p.orbitGuides && el) {
+        const keyPts = computeOrbitKeyPoints(el, simJd, scaleMode);
+        for (const child of p.orbitGuides.children) {
+          const pt =
+            child.name === 'perihelion'
+              ? keyPts.perihelion
+              : child.name === 'aphelion'
+                ? keyPts.aphelion
+                : child.name === 'ascendingNode'
+                  ? keyPts.ascendingNode
+                  : child.name === 'descendingNode'
+                    ? keyPts.descendingNode
+                    : null;
+          if (pt) {
+            child.position.set(pt.sceneX, pt.sceneY, pt.sceneZ);
+          }
+        }
+      }
     }
-    const beltScale = scaleMode === 'true-1to1' ? 1.18 : 1.0;
-    asteroidBelt.scale.setScalar(beltScale);
-    kuiperBelt.scale.setScalar(scaleMode === 'true-1to1' ? 4.4 : 1.0);
+    if (asteroidBeltPhysics) {
+      asteroidBeltPhysics.setScaleMode(scaleMode);
+    } else {
+      asteroidBelt.scale.setScalar(scaleMode === 'true-1to1' ? 1.56 : 1.0);
+    }
+    if (kuiperBeltPhysics) {
+      kuiperBeltPhysics.setScaleMode(scaleMode);
+    } else {
+      kuiperBelt.scale.setScalar(scaleMode === 'true-1to1' ? 5.0 : 1.0);
+    }
+    if (eclipticGrid) {
+      for (const child of eclipticGrid.children) {
+        const au = child.userData?.au;
+        if (typeof au === 'number' && au > 0) {
+          const baseR = auToSceneRadius(au);
+          const targetR = scaleMode === 'true-1to1' ? au * TRUE_AU_SCENE_UNITS : baseR;
+          if (baseR > 1e-4) {
+            child.scale.setScalar(targetR / baseR);
+          }
+        } else if (typeof child.userData?.maxAu === 'number') {
+          const maxAu = child.userData.maxAu as number;
+          const baseR = auToSceneRadius(maxAu);
+          const targetR = scaleMode === 'true-1to1' ? maxAu * TRUE_AU_SCENE_UNITS : baseR;
+          if (baseR > 1e-4) {
+            child.scale.setScalar(targetR / baseR);
+          }
+        }
+      }
+    }
+    if (cometOrbitLine) {
+      const nextCometPts = sampleCometOrbitPath('comet', simJd, 256, scaleMode);
+      if (nextCometPts.length > 0) {
+        cometOrbitLine.geometry.setAttribute('position', new THREE.BufferAttribute(nextCometPts, 3));
+        cometOrbitLine.geometry.attributes.position.needsUpdate = true;
+        attachOrbitArcLengthAttribute(cometOrbitLine.geometry, true);
+        cometOrbitLine.geometry.computeBoundingSphere();
+      }
+    }
   }
 
   // Optional live Solar System Barycenter offset of the Sun itself (`CENTER='500@0'`)

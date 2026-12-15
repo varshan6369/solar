@@ -479,10 +479,11 @@ export function sampleOrbitPath(
     jd - halfPeriod >= ASTRONOMY_MIN_JD &&
     jd + halfPeriod <= ASTRONOMY_MAX_JD
   ) {
-    const out = new Float32Array((segments + 1) * 3);
-    for (let i = 0; i <= segments; i++) {
+    // Emit exactly `segments` unique points around [0, 2π) so THREE.LineLoop closes seamlessly without a zero-length seam.
+    const out = new Float32Array(segments * 3);
+    for (let i = 0; i < segments; i++) {
       const frac = i / segments;
-      const sampleJd = i === segments ? jd - halfPeriod : jd - halfPeriod + frac * periodDays;
+      const sampleJd = jd - halfPeriod + frac * periodDays;
       const st = computePlanetState(planetId, sampleJd);
       const pos = scaleMode === 'true-1to1' ? mapPos(st.xAU, st.yAU, st.zAU) : st;
       out[i * 3] = pos.sceneX;
@@ -497,14 +498,135 @@ export function sampleOrbitPath(
 
 /**
  * Samples N points along a comet's highly eccentric 3D Keplerian ellipse at Julian Date `jd`.
- * Uses non-uniform eccentric anomaly spacing so perihelion curvature stays crisp.
+ * Uses non-uniform eccentric-anomaly spacing (`E = u - k * sin(u)`) so perihelion hairpin
+ * curvature stays razor-crisp while every vertex lies strictly on the exact Keplerian ellipse.
  */
 export function sampleCometOrbitPath(
   cometId: CometId,
   jd: number,
-  segments = 256
+  segments = 256,
+  scaleMode: 'true-1to1' | 'comparison' = 'comparison'
 ): Float32Array {
-  return sampleOrbitFromElements(COMETS_BY_ID[cometId].elements, jd, segments);
+  const el = COMETS_BY_ID[cometId].elements;
+  const T = (jd - 2451545.0) / 36525.0;
+  const a = el.a + el.aDot * T;
+  const e = el.e + el.eDot * T;
+  const inc = (el.i + el.iDot * T) * DEG2RAD;
+  const varpiDeg = el.varpi + el.varpiDot * T;
+  const Omega = (el.Omega + el.OmegaDot * T) * DEG2RAD;
+  const omega = varpiDeg * DEG2RAD - Omega;
+
+  const cosO = Math.cos(Omega);
+  const sinO = Math.sin(Omega);
+  const cosw = Math.cos(omega);
+  const sinw = Math.sin(omega);
+  const cosi = Math.cos(inc);
+  const sini = Math.sin(inc);
+  const sqrtOneMinusESq = Math.sqrt(Math.max(0, 1 - e * e));
+  const concentrate = Math.min(0.75, e * 0.8);
+  const mapPos =
+    scaleMode === 'true-1to1' ? eclipticAuToTrueScalePosition : eclipticAuToScenePosition;
+
+  const positions = new Float32Array(segments * 3);
+  for (let idx = 0; idx < segments; idx++) {
+    const u = (idx / segments) * Math.PI * 2;
+    // Denser eccentric-anomaly sampling around perihelion (u = 0) while preserving exact ellipse locus
+    const E = u - concentrate * Math.sin(u);
+    const xOrb = a * (Math.cos(E) - e);
+    const yOrb = a * sqrtOneMinusESq * Math.sin(E);
+
+    const xAU =
+      (cosw * cosO - sinw * sinO * cosi) * xOrb +
+      (-sinw * cosO - cosw * sinO * cosi) * yOrb;
+    const yAU =
+      (cosw * sinO + sinw * cosO * cosi) * xOrb +
+      (-sinw * sinO + cosw * cosO * cosi) * yOrb;
+    const zAU = sinw * sini * xOrb + cosw * sini * yOrb;
+
+    const { sceneX, sceneY, sceneZ } = mapPos(xAU, yAU, zAU);
+    positions[idx * 3] = sceneX;
+    positions[idx * 3 + 1] = sceneY;
+    positions[idx * 3 + 2] = sceneZ;
+  }
+  return positions;
+}
+
+export interface OrbitKeyPoints {
+  perihelion: { sceneX: number; sceneY: number; sceneZ: number };
+  aphelion: { sceneX: number; sceneY: number; sceneZ: number };
+  ascendingNode: { sceneX: number; sceneY: number; sceneZ: number };
+  descendingNode: { sceneX: number; sceneY: number; sceneZ: number };
+}
+
+/**
+ * Computes exact 3D scene coordinates for osculating apsides (q, Q) and ecliptic nodes (☊, ☋).
+ */
+export function computeOrbitKeyPoints(
+  el: OrbitalElementsJ2000,
+  jd: number,
+  scaleMode: 'true-1to1' | 'comparison' = 'comparison'
+): OrbitKeyPoints {
+  const T = (jd - 2451545.0) / 36525.0;
+  const a = el.a + el.aDot * T;
+  const e = el.e + el.eDot * T;
+  const inc = (el.i + el.iDot * T) * DEG2RAD;
+  const varpiDeg = el.varpi + el.varpiDot * T;
+  const Omega = (el.Omega + el.OmegaDot * T) * DEG2RAD;
+  const omega = varpiDeg * DEG2RAD - Omega;
+
+  const cosO = Math.cos(Omega);
+  const sinO = Math.sin(Omega);
+  const cosw = Math.cos(omega);
+  const sinw = Math.sin(omega);
+  const cosi = Math.cos(inc);
+  const sini = Math.sin(inc);
+  const mapPos =
+    scaleMode === 'true-1to1' ? eclipticAuToTrueScalePosition : eclipticAuToScenePosition;
+
+  const projectNu = (nuRad: number) => {
+    const r = (a * (1 - e * e)) / (1 + e * Math.cos(nuRad));
+    const xOrb = r * Math.cos(nuRad);
+    const yOrb = r * Math.sin(nuRad);
+    const xAU =
+      (cosw * cosO - sinw * sinO * cosi) * xOrb +
+      (-sinw * cosO - cosw * sinO * cosi) * yOrb;
+    const yAU =
+      (cosw * sinO + sinw * cosO * cosi) * xOrb +
+      (-sinw * sinO + cosw * cosO * cosi) * yOrb;
+    const zAU = sinw * sini * xOrb + cosw * sini * yOrb;
+    return mapPos(xAU, yAU, zAU);
+  };
+
+  return {
+    perihelion: projectNu(0),
+    aphelion: projectNu(Math.PI),
+    ascendingNode: projectNu(-omega),
+    descendingNode: projectNu(Math.PI - omega),
+  };
+}
+
+/**
+ * Returns the body's normalized orbital phase `[0..1)` matching the closed LineLoop parameterization
+ * so trailing ephemeris arcs lock cleanly onto the orbiting planet.
+ */
+export function computeOrbitArcFraction(
+  planetId: PlanetId,
+  jd: number
+): number {
+  const body = CELESTIAL_BODIES[planetId];
+  const periodDays = body.orbitalPeriodDays;
+  if (periodDays > 0 && jd - periodDays * 0.5 >= ASTRONOMY_MIN_JD && jd + periodDays * 0.5 <= ASTRONOMY_MAX_JD) {
+    // sampleOrbitPath starts at jd - halfPeriod, so current body is ALWAYS at exact phase 0.5!
+    return 0.5;
+  }
+  const el = body.elements;
+  if (!el) return 0;
+  const T = (jd - 2451545.0) / 36525.0;
+  const meanLon = el.L + el.LDot * T;
+  const varpi = el.varpi + el.varpiDot * T;
+  const M = normalizeDeg(meanLon - varpi) * DEG2RAD;
+  const E = solveEccentricAnomaly(M, el.e + el.eDot * T);
+  return ((E / (Math.PI * 2)) % 1 + 1) % 1;
 }
 
 export interface SolarBarycenterTelemetry {

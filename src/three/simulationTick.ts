@@ -12,6 +12,7 @@ import {
 import {
   computeBodyAstrophysics,
   computeCometState,
+  computeOrbitArcFraction,
   computePlanetState,
   computeSolarBarycenterOffset,
   computeSolarIrradianceWm2,
@@ -25,6 +26,7 @@ import { createSurfaceTilesController } from './simSurfaceTiles';
 import { projectAutoMarkersToDom } from './simAutoMarkers';
 import { emitHudSnapshot } from './simHudEmitter';
 import { updateKeplerianOrbitPulse } from './orbitPulseShader';
+import { SPACECRAFT_ORBIT_ELEMENTS } from './spacecraftModels';
 import {
   computeSolarGalacticPosition,
   computeSpacetimeMetricTelemetry,
@@ -262,7 +264,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   const logZoomState = createLogZoomState();
   const asteroidRecoilScratch = new THREE.Vector3();
   const shipSolarPosScratch = new THREE.Vector3();
-  const beltObstaclePool = Array.from({ length: PLANET_ORDER.length }, () => ({
+  const beltObstaclePool = Array.from({ length: PLANET_ORDER.length + 1 }, () => ({
     x: 0,
     y: 0,
     z: 0,
@@ -737,7 +739,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
                           : 0.35;
         const maxZoomDist =
           curViewMode === 'solar'
-            ? 810
+            ? SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD * 1.18
             : curViewMode === 'neighborhood'
               ? 2400
               : curViewMode === 'milkyway'
@@ -1140,9 +1142,12 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         if (curViewMode === 'neighborhood') {
           camera.position.sub(solarGroup.position).divideScalar(SOLAR_TO_NB_SCALE);
           controls.target.sub(solarGroup.position).divideScalar(SOLAR_TO_NB_SCALE);
-          // Only clamp extreme outliers; allow smooth momentum past 1.52 ly without snapping backwards
+          // Only clamp extreme outliers; allow smooth momentum past the handoff threshold without snapping backwards
+          const nbEntryLy = SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD / SOLAR_TO_NB_SCALE;
+          const minNb = NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD * 0.92;
+          const maxNb = nbEntryLy * 1.25;
           const nbDist = camera.position.length();
-          if (!Number.isFinite(nbDist) || nbDist < 1.38 || nbDist > 2.2) {
+          if (!Number.isFinite(nbDist) || nbDist < minNb || nbDist > maxNb) {
             handoffDirScratch.set(
               pendingHandoff.dirVec.x,
               pendingHandoff.dirVec.y,
@@ -1151,8 +1156,12 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             if (handoffDirScratch.lengthSq() < 1e-6) handoffDirScratch.set(0.38, 0.34, 0.86);
             handoffDirScratch.normalize();
             const safeDist = Number.isFinite(nbDist)
-              ? THREE.MathUtils.clamp(nbDist, 1.42, 1.95)
-              : SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD / SOLAR_TO_NB_SCALE;
+              ? THREE.MathUtils.clamp(
+                  nbDist,
+                  NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD * 1.02,
+                  nbEntryLy * 1.12
+                )
+              : nbEntryLy;
             camera.position.copy(handoffDirScratch).multiplyScalar(safeDist);
           }
           if (controls.target.length() > 1.2) {
@@ -1164,7 +1173,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           camera.position.multiplyScalar(SOLAR_TO_NB_SCALE).add(solarGroup.position);
           controls.target.multiplyScalar(SOLAR_TO_NB_SCALE).add(solarGroup.position);
           const distBack = camera.position.distanceTo(solarGroup.position);
-          if (!Number.isFinite(distBack) || distBack < 500 || distBack > 745) {
+          const solarReturnMax = SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD - 20;
+          const solarReturnSafeMax =
+            NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD * SOLAR_TO_NB_SCALE + 20;
+          if (!Number.isFinite(distBack) || distBack < 500 || distBack > solarReturnMax) {
             handoffDirScratch.set(
               pendingHandoff.dirVec.x,
               pendingHandoff.dirVec.y,
@@ -1173,13 +1185,13 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             if (handoffDirScratch.lengthSq() < 1e-6) handoffDirScratch.set(0.38, 0.34, 0.86);
             handoffDirScratch.normalize();
             const safeBack = Number.isFinite(distBack)
-              ? THREE.MathUtils.clamp(distBack, 540, 710)
+              ? THREE.MathUtils.clamp(distBack, 540, solarReturnSafeMax)
               : NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD * SOLAR_TO_NB_SCALE;
             camera.position.copy(solarGroup.position).addScaledVector(handoffDirScratch, safeBack);
           }
           showNbInSolarLatched = camera.position.distanceTo(solarGroup.position) >= 285;
           controls.minDistance = 0.45;
-          controls.maxDistance = 810;
+          controls.maxDistance = SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD * 1.18;
         }
         if (curCamMode === 'orbit') {
           controls.update();
@@ -1274,7 +1286,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
     // Calm, proportional radial zoomSpeed curve + surface clearance across Solar System -> Heliosphere -> Neighborhood
     if (curCamMode === 'orbit') {
       if (curViewMode === 'solar') {
-        controls.maxDistance = 810;
+        controls.maxDistance = SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD * 1.18;
         const bodySpec =
           curSelected && curSelected in CELESTIAL_BODIES
             ? CELESTIAL_BODIES[curSelected as keyof typeof CELESTIAL_BODIES]
@@ -1770,6 +1782,26 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         asteroidBelt.rotation.y -= beltDrift * 0.92;
         kuiperBelt.rotation.y -= beltDrift * 0.14;
       }
+      // Planets, Belts, Grid & Comet scale sync run FIRST so belt collision obstacles are always fresh (zero frame-1 lag)
+      const curScaleMode = propsRef.current.scaleMode ?? 'true-1to1';
+      const curEphemerisFrame = propsRef.current.ephemerisFrame ?? 'heliocentric';
+      const { sunOffsetAU } = syncSolarEphemerisFrame({
+        syncState: ephemerisSyncState,
+        simJd,
+        scaleMode: curScaleMode,
+        ephemerisFrame: curEphemerisFrame,
+        planets,
+        asteroidBelt,
+        kuiperBelt,
+        asteroidBeltPhysics,
+        kuiperBeltPhysics,
+        eclipticGrid,
+        cometOrbitLine: comet.orbitLine,
+        latestStates,
+        massInputs,
+        planetMassWeights: PLANET_MASS_WEIGHTS,
+      });
+
       if (asteroidBelt.visible || kuiperBelt.visible) {
         const shipInSolar = Boolean(propsRef.current.spaceship?.active) && curCamMode === 'free';
         if (shipInSolar) {
@@ -1784,6 +1816,15 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           const bCos = Math.cos(-rotY);
           const bSin = Math.sin(-rotY);
           let countIdx = 0;
+          // Sun hard elastic boundary so inward-scattered rocks bounce off the photosphere instead of tunneling through
+          const sunSlot = beltObstaclePool[countIdx++];
+          sunSlot.x = (sun.root.position.x * bCos + sun.root.position.z * bSin) * invScale;
+          sunSlot.y = sun.root.position.y * invScale;
+          sunSlot.z = (-sun.root.position.x * bSin + sun.root.position.z * bCos) * invScale;
+          sunSlot.radius = CELESTIAL_BODIES.sun.sceneRadius * invScale;
+          sunSlot.restitution = restitution;
+          beltObstaclesActive.push(sunSlot);
+
           for (const pId of PLANET_ORDER) {
             const stP = latestStates[pId];
             const pData = CELESTIAL_BODIES[pId];
@@ -1802,7 +1843,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           const obs = fillBeltObstacles(
             asteroidBelt.rotation.y,
             1 / Math.max(0.05, asteroidBelt.scale.x || 1),
-            0.62
+            0.78
           );
           const impacts = asteroidBeltPhysics.step({
             dt: rawDt,
@@ -1821,7 +1862,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           const obs = fillBeltObstacles(
             kuiperBelt.rotation.y,
             1 / Math.max(0.05, kuiperBelt.scale.x || 1),
-            0.68
+            0.82
           );
           const kImpacts = kuiperBeltPhysics.step({
             dt: rawDt,
@@ -1837,22 +1878,6 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           }
         }
       }
-
-      // Planets, Moons, Tactical Gimbal Reticles, Barycenter Wobble & N-Body Physics Vectors
-      const curScaleMode = propsRef.current.scaleMode ?? 'true-1to1';
-      const curEphemerisFrame = propsRef.current.ephemerisFrame ?? 'heliocentric';
-      const { sunOffsetAU } = syncSolarEphemerisFrame({
-        syncState: ephemerisSyncState,
-        simJd,
-        scaleMode: curScaleMode,
-        ephemerisFrame: curEphemerisFrame,
-        planets,
-        asteroidBelt,
-        kuiperBelt,
-        latestStates,
-        massInputs,
-        planetMassWeights: PLANET_MASS_WEIGHTS,
-      });
 
       // Smoothly converge Solar System Barycenter wobble to (0,0,0) before Sun->Sol crossfade
       latestBarycenter = computeSolarBarycenterOffset(latestStates);
@@ -1977,8 +2002,36 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           p.orbitMaterial,
           ambientTime,
           isSel ? 1.0 : isHov ? 0.62 : 0.14,
-          prefersReducedMotion
+          prefersReducedMotion,
+          computeOrbitArcFraction(id, simJd)
         );
+
+        if (p.dropLine && p.dropLineMat) {
+          const dropPosAttr = p.dropLine.geometry.attributes.position as THREE.BufferAttribute;
+          const dropArr = dropPosAttr.array as Float32Array;
+          dropArr[0] = st.sceneX;
+          dropArr[1] = st.sceneY;
+          dropArr[2] = st.sceneZ;
+          dropArr[3] = st.sceneX;
+          dropArr[4] = 0;
+          dropArr[5] = st.sceneZ;
+          dropPosAttr.needsUpdate = true;
+          const showDropTarget =
+            orbitsVis && solarDetailAlpha > 0.02
+              ? isSel || isHov
+                ? 0.44
+                : Math.abs(st.sceneY) > 0.25
+                  ? 0.10
+                  : 0.0
+              : 0.0;
+          p.dropLineMat.opacity = THREE.MathUtils.damp(
+            p.dropLineMat.opacity,
+            showDropTarget * solarDetailAlpha,
+            10,
+            rawDt
+          );
+          p.dropLine.visible = p.dropLineMat.opacity > 0.008;
+        }
 
         const reticleOp = (isSel ? 0.9 : isHov ? 0.58 : 0.0) * solarDetailAlpha;
         const reticleMat = p.selectionRing.material as THREE.LineBasicMaterial;
@@ -2066,11 +2119,26 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             const moonSpeed = (Math.PI * 2) / Math.max(0.8, Math.abs(m.orbitalPeriodDays));
             const clampedMoonRate = Math.min(3.5, moonSpeed * Math.max(0.4, Math.min(speedDays, 12)));
             const dir = m.orbitalPeriodDays >= 0 ? 1 : -1;
-            m.pivot.rotation.y += clampedMoonRate * dir * dtSim;
+            m.orbitMeanAnomaly = (m.orbitMeanAnomaly + clampedMoonRate * dir * dtSim) % (Math.PI * 2);
+            const e = m.orbitEccentricity;
+            const M = m.orbitMeanAnomaly;
+            let E = M + e * Math.sin(M);
+            E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+            E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+            const cosE = Math.cos(E);
+            const sinE = Math.sin(E);
+            const sqrtOneMinusESq = Math.sqrt(Math.max(0, 1 - e * e));
+            const nu = Math.atan2(sqrtOneMinusESq * sinE, cosE - e);
+            const rad = m.orbitSemiMajorAxis * (1 - e * cosE);
+            const mx = Math.cos(nu) * rad;
+            const mz = Math.sin(nu) * rad;
+            m.mesh.position.set(mx, 0, mz);
+            m.selectionRing.position.set(mx, 0, mz);
+            m.hitProxy.position.set(mx, 0, mz);
           }
           if (m.id === 'io') {
             const ioMat = m.mesh.material as THREE.MeshStandardMaterial;
-            ioMat.emissiveIntensity = 0.14 + 0.08 * Math.sin(ambientTime * 1.9 + m.pivot.rotation.y);
+            ioMat.emissiveIntensity = 0.14 + 0.08 * Math.sin(ambientTime * 1.9 + m.orbitMeanAnomaly);
           }
           const mMat = m.selectionRing.material as THREE.LineBasicMaterial;
           mMat.opacity = THREE.MathUtils.damp(
@@ -2118,13 +2186,18 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         .addScaledVector(scratch.up, Math.sin(elapsedVisual * 0.85) * 0.22);
       spacecraft.jwst.modelGroup.lookAt(scratch.vec2);
 
-      // Juno in eccentric elliptical polar orbit safely outside Jupiter's cloud tops (2.5 u)
-      const junoMeanPhase = elapsedVisual * 0.65;
-      const junoEcc = 0.24;
-      const junoE = junoMeanPhase + junoEcc * Math.sin(junoMeanPhase);
-      const junoA = 4.1;
-      const junoR = (junoA * (1 - junoEcc * junoEcc)) / (1 + junoEcc * Math.cos(junoE));
-      spacecraft.juno.root.position.set(Math.cos(junoE) * junoR, 0, Math.sin(junoE) * junoR);
+      // Juno in eccentric elliptical polar orbit matching SPACECRAFT_ORBIT_ELEMENTS (outside Jupiter cloud tops)
+      const junoEl = SPACECRAFT_ORBIT_ELEMENTS.juno ?? { a: 4.1, e: 0.34 };
+      {
+        const M = elapsedVisual * 0.62;
+        const e = junoEl.e;
+        let E = M + e * Math.sin(M);
+        E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+        E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+        const nu = Math.atan2(Math.sqrt(1 - e * e) * Math.sin(E), Math.cos(E) - e);
+        const r = junoEl.a * (1 - e * Math.cos(E));
+        spacecraft.juno.root.position.set(Math.cos(nu) * r, 0, Math.sin(nu) * r);
+      }
       planets.jupiter.root.getWorldPosition(junoFocusScratch);
       spacecraft.juno.modelGroup.lookAt(junoFocusScratch);
       spacecraft.juno.modelGroup.rotateZ(elapsedVisual * 0.45);
@@ -2142,21 +2215,31 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         spacecraft.hubble.modelGroup.rotation.y = -hAng + Math.PI * 0.5;
       }
 
-      // Parker Solar Probe sweeping fast inside Mercury's orbit safely outside solar corona
+      // Parker Solar Probe sweeping fast along its high-eccentricity ellipse (perihelion 5.71, aphelion 14.69)
       if (spacecraft.parker) {
-        const pAng = elapsedVisual * 0.92;
-        const pEcc = 0.22;
-        const pE = pAng + pEcc * Math.sin(pAng);
-        const pR = (10.2 * (1 - pEcc * pEcc)) / (1 + pEcc * Math.cos(pE));
-        spacecraft.parker.root.position.set(Math.cos(pE) * pR, 0, Math.sin(pE) * pR);
+        const parkerEl = SPACECRAFT_ORBIT_ELEMENTS.parker ?? { a: 10.2, e: 0.44 };
+        const M = elapsedVisual * 0.85;
+        const e = parkerEl.e;
+        let E = M + e * Math.sin(M);
+        E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+        E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+        const nu = Math.atan2(Math.sqrt(1 - e * e) * Math.sin(E), Math.cos(E) - e);
+        const r = parkerEl.a * (1 - e * Math.cos(E));
+        spacecraft.parker.root.position.set(Math.cos(nu) * r, 0, Math.sin(nu) * r);
         spacecraft.parker.modelGroup.lookAt(scratch.vec2);
       }
 
-      // Cassini in polar orbit safely clearing Saturn's outer ring system
+      // Cassini in eccentric inclined orbit clearing Saturn's outer ring system
       if (spacecraft.cassini) {
-        const cAng = elapsedVisual * 0.54 + 0.9;
-        const cR = 5.8;
-        spacecraft.cassini.root.position.set(Math.cos(cAng) * cR, 0, Math.sin(cAng) * cR);
+        const cassiniEl = SPACECRAFT_ORBIT_ELEMENTS.cassini ?? { a: 6.4, e: 0.22 };
+        const M = elapsedVisual * 0.52 + 0.9;
+        const e = cassiniEl.e;
+        let E = M + e * Math.sin(M);
+        E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+        E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+        const nu = Math.atan2(Math.sqrt(1 - e * e) * Math.sin(E), Math.cos(E) - e);
+        const r = cassiniEl.a * (1 - e * Math.cos(E));
+        spacecraft.cassini.root.position.set(Math.cos(nu) * r, 0, Math.sin(nu) * r);
         planets.saturn.root.getWorldPosition(junoFocusScratch);
         spacecraft.cassini.modelGroup.lookAt(junoFocusScratch);
       }
@@ -2221,9 +2304,19 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       voyagerRayLine.visible = orbitsVis && solarDetailAlpha > 0.03;
       (voyagerRayLine.material as THREE.LineDashedMaterial).opacity = 0.48 * solarDetailAlpha;
 
-      // Procedural Comet Borealis (smooth fade instead of hard >0.08 cutoff)
+      // Procedural Comet Borealis (smooth fade + scaleMode-aligned coordinates)
       const cometSt = computeCometState('comet', simJd);
       const cometAhead = computeCometState('comet', simJd + 0.05);
+      if (curScaleMode === 'true-1to1') {
+        const cm = eclipticAuToTrueScalePosition(cometSt.xAU, cometSt.yAU, cometSt.zAU);
+        cometSt.sceneX = cm.sceneX;
+        cometSt.sceneY = cm.sceneY;
+        cometSt.sceneZ = cm.sceneZ;
+        const ca = eclipticAuToTrueScalePosition(cometAhead.xAU, cometAhead.yAU, cometAhead.zAU);
+        cometAhead.sceneX = ca.sceneX;
+        cometAhead.sceneY = ca.sceneY;
+        cometAhead.sceneZ = ca.sceneZ;
+      }
       latestStates.comet = cometSt;
       const cometFade = THREE.MathUtils.clamp(solarDetailAlpha * 1.25, 0, 1);
       const cometVisible = cometFade > 0.01;
@@ -2441,11 +2534,13 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       const metric = computeSpacetimeMetricTelemetry(probeMassSolar, physDistKm, probeFloorKm);
       const physLabel = isGalaxy
         ? `${Math.round(distUnits * 500).toLocaleString('en-US')} ly`
-        : isTon618
-          ? `${Math.round((distUnits / 4.2) * 2600).toLocaleString('en-US')} AU`
-          : curViewMode === 'neutron-star' || curViewMode === 'pulsar'
-            ? `${physDistKm.toFixed(1)} km`
-            : `${(physDistKm / 149_597_870.7).toFixed(2)} AU`;
+        : isNeighborhood
+          ? `${distUnits.toFixed(2)} ly`
+          : isTon618
+            ? `${Math.round((distUnits / 4.2) * 2600).toLocaleString('en-US')} AU`
+            : curViewMode === 'neutron-star' || curViewMode === 'pulsar'
+              ? `${physDistKm.toFixed(1)} km`
+              : `${(physDistKm / 149_597_870.7).toFixed(2)} AU`;
 
       latestMatrixProbe = {
         active: true,
@@ -3374,19 +3469,22 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         const camDistToSun = handoffDirScratch
           .subVectors(camera.position, solarGroup.position)
           .length();
-        const movingOutward = prevSolarCamDist > 0 && camDistToSun > prevSolarCamDist + 0.05;
+        const movingOutward = prevSolarCamDist > 0 && camDistToSun > prevSolarCamDist + 0.01;
         prevSolarCamDist = camDistToSun;
         prevNbCamDist = 0;
 
-        // Silently release planet selection lock when exiting the Solar System past Overview/Termination Shock
-        if (camDistToSun > 245 && !solLockReleasedOuter && propsRef.current.selectedId !== null) {
+        // Silently release planet selection lock when exiting past outer planets / Termination Shock
+        const curScaleModeForLock = propsRef.current.scaleMode ?? 'true-1to1';
+        const outerReleaseDist = curScaleModeForLock === 'true-1to1' ? 680 : 245;
+        const outerRelockDist = curScaleModeForLock === 'true-1to1' ? 590 : 215;
+        if (camDistToSun > outerReleaseDist && !solLockReleasedOuter && propsRef.current.selectedId !== null) {
           solLockReleasedOuter = true;
           trackedId = null;
           propsRef.current.onSelectBody(null);
-        } else if (camDistToSun <= 215) {
+        } else if (camDistToSun <= outerRelockDist) {
           solLockReleasedOuter = false;
         }
-        if (camDistToSun > 245 && propsRef.current.selectedId === null && curCamMode === 'orbit') {
+        if (camDistToSun > outerReleaseDist && propsRef.current.selectedId === null && curCamMode === 'orbit') {
           controls.target.lerp(solarGroup.position, 1 - Math.exp(-5.0 * rawDt));
         }
 
@@ -3468,7 +3566,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           }
         } else if (
           !curStellar &&
-          camDistSol > 1.85 &&
+          camDistSol > (SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD * 1.12) / SOLAR_TO_NB_SCALE + 0.02 &&
           curCamMode === 'orbit' &&
           !propsRef.current.spaceship?.active &&
           controls.target.lengthSq() > 0.64

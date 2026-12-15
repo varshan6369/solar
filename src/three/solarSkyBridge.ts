@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { OBLIQUITY_J2000_RAD } from '../astronomy/coords';
 
-export const SOLAR_BRIDGE_TERMINATION_R = 218;
-export const SOLAR_BRIDGE_HELIOPAUSE_R = 285;
-export const SOLAR_BRIDGE_BOWSHOCK_R = 355;
-export const SOLAR_BRIDGE_FADE_START = 340;
-export const SOLAR_BRIDGE_FADE_END = 720;
+export const SOLAR_BRIDGE_TERMINATION_R = 560;
+export const SOLAR_BRIDGE_HELIOPAUSE_R = 680;
+export const SOLAR_BRIDGE_BOWSHOCK_R = 810;
+export const SOLAR_BRIDGE_FADE_START = 540;
+export const SOLAR_BRIDGE_FADE_END = 880;
 // Unified continuous scale factor: 1 ly in Neighborhood == 500 units in outer Solar space
 export const SOLAR_TO_NB_SCALE = 500;
-export const SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD = 760; // 760 / 500 = 1.52 ly
-export const NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD = 1.36; // 1.36 * 500 = 680 units (clean hysteresis)
+export const SOLAR_TO_NEIGHBORHOOD_ZOOM_THRESHOLD = 920; // 920 / 500 = 1.84 ly (clears 44 AU Kuiper outer edge)
+export const NEIGHBORHOOD_TO_SOLAR_ZOOM_THRESHOLD = 1.66; // 1.66 * 500 = 830 units (clean hysteresis)
 
 // Real IBEX / Voyager interstellar wind inflow nose direction in Ecliptic J2000 scene coords (~lon 255 deg, lat +5 deg)
 const INTERSTELLAR_NOSE_DIR = new THREE.Vector3(-0.258, 0.087, 0.962).normalize();
