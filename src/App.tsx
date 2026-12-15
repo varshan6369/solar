@@ -25,6 +25,7 @@ import {
   type FourKSupportResult,
   loadResolutionPreset,
   type ResolutionPreset,
+  type ResolutionStatus,
   saveResolutionPreset,
 } from './three/displayResolution';
 import { SpacetimeMatrixMode } from './three/spacetimeMatrix';
@@ -195,6 +196,7 @@ export default function App() {
     supported: false,
     reason: 'Checking hardware specs…',
   });
+  const [resolutionStatus, setResolutionStatus] = useState<ResolutionStatus | null>(null);
   const handleChangeResolutionPreset = useCallback((next: ResolutionPreset) => {
     setResolutionPreset(next);
     saveResolutionPreset(next);
@@ -1519,6 +1521,7 @@ export default function App() {
         exposureMode={exposureMode}
         resolutionPreset={resolutionPreset}
         onResolutionMeta={handleResolutionMeta}
+        onResolutionStatus={setResolutionStatus}
         selectedId={selectedId}
         selectedStellarId={selectedStellarId}
         selectedLocalBodyId={selectedLocalBodyId}
@@ -1605,6 +1608,7 @@ export default function App() {
               onUserBreakFollow={handleBreakFollow}
               onCameraPose={handleBroadcastCameraPose}
               resolutionPreset={resolutionPreset}
+              onResolutionStatus={setResolutionStatus}
             />
             <ExoplanetHud
               planet={activeExoplanet}
@@ -1649,6 +1653,7 @@ export default function App() {
         helicalMode={helicalMode}
         graphicsTheme={graphicsTheme}
         resolutionPreset={resolutionPreset}
+        resolutionStatus={resolutionStatus}
         fourKSupported={fourKMeta.supported}
         fourKReason={fourKMeta.reason}
         onChangeResolutionPreset={handleChangeResolutionPreset}

@@ -674,35 +674,49 @@ export function createInputController(ctx: InputControllerContext): InputControl
     camera.updateProjectionMatrix();
     const adaptiveTier =
       frameBudget.tier === 'fallback' ? 2 : frameBudget.tier === 'low-power' ? 1 : 0;
+    const curResPreset = propsRef.current.resolutionPreset ?? 'auto';
+    const explicitFourK = curResPreset === '4k' && sceneHandles.fourKSupport.supported;
     const targetPr =
-      adaptiveTier === 2
-        ? 0.85
-        : adaptiveTier === 1
-          ? Math.min(
-              1,
-              computeTargetPixelRatio({
+      explicitFourK
+        ? computeTargetPixelRatio({
+            cssWidth: w,
+            cssHeight: h,
+            devicePixelRatio: window.devicePixelRatio || 1,
+            isMobileDevice: sceneHandles.isMobileDevice,
+            isSoftwareGl: sceneHandles.isSoftwareGl,
+            gpuTier: 'high',
+            maxRenderDim: sceneHandles.maxRenderDim,
+            resolutionPreset: curResPreset,
+            systemSpecs: sceneHandles.systemSpecs,
+          })
+        : adaptiveTier === 2
+          ? 0.85
+          : adaptiveTier === 1
+            ? Math.min(
+                1,
+                computeTargetPixelRatio({
+                  cssWidth: w,
+                  cssHeight: h,
+                  devicePixelRatio: window.devicePixelRatio || 1,
+                  isMobileDevice: sceneHandles.isMobileDevice,
+                  isSoftwareGl: sceneHandles.isSoftwareGl,
+                  gpuTier: 'low-power',
+                  maxRenderDim: sceneHandles.maxRenderDim,
+                  resolutionPreset: curResPreset,
+                  systemSpecs: sceneHandles.systemSpecs,
+                })
+              )
+            : computeTargetPixelRatio({
                 cssWidth: w,
                 cssHeight: h,
                 devicePixelRatio: window.devicePixelRatio || 1,
                 isMobileDevice: sceneHandles.isMobileDevice,
                 isSoftwareGl: sceneHandles.isSoftwareGl,
-                gpuTier: 'low-power',
+                gpuTier: sceneHandles.initialGpuTier,
                 maxRenderDim: sceneHandles.maxRenderDim,
-                resolutionPreset: propsRef.current.resolutionPreset ?? 'auto',
+                resolutionPreset: curResPreset,
                 systemSpecs: sceneHandles.systemSpecs,
-              })
-            )
-          : computeTargetPixelRatio({
-              cssWidth: w,
-              cssHeight: h,
-              devicePixelRatio: window.devicePixelRatio || 1,
-              isMobileDevice: sceneHandles.isMobileDevice,
-              isSoftwareGl: sceneHandles.isSoftwareGl,
-              gpuTier: sceneHandles.initialGpuTier,
-              maxRenderDim: sceneHandles.maxRenderDim,
-              resolutionPreset: propsRef.current.resolutionPreset ?? 'auto',
-              systemSpecs: sceneHandles.systemSpecs,
-            });
+              });
     sceneHandles.renderer.setPixelRatio(targetPr);
     sceneHandles.renderer.setSize(w, h);
     if (sceneHandles.composer) {
@@ -715,9 +729,19 @@ export function createInputController(ctx: InputControllerContext): InputControl
         h,
         targetPr,
         sceneHandles.isMobileDevice,
-        adaptiveTier
+        explicitFourK ? 0 : adaptiveTier
       );
       sceneHandles.bloomPass.setSize(bloomSize.width, bloomSize.height);
+    }
+    if (propsRef.current.onResolutionStatus) {
+      const drawBuf = new THREE.Vector2();
+      sceneHandles.renderer.getDrawingBufferSize(drawBuf);
+      propsRef.current.onResolutionStatus({
+        width: drawBuf.x,
+        height: drawBuf.y,
+        pixelRatio: sceneHandles.renderer.getPixelRatio(),
+        preset: curResPreset,
+      });
     }
   };
   const resizeObs = new ResizeObserver(handleResize);

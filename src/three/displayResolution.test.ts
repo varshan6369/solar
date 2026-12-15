@@ -171,7 +171,7 @@ test('evaluateFourKSupport strictly restricts 4K to capable desktop PCs', () => 
       gpuTier: 'high',
       maxRenderDim: 8192,
       hardwareConcurrency: 8,
-      deviceMemoryGb: 4,
+      deviceMemoryGb: 2,
     }).supported,
     false
   );
@@ -182,7 +182,7 @@ test('evaluateFourKSupport strictly restricts 4K to capable desktop PCs', () => 
       isSoftwareGl: false,
       gpuTier: 'high',
       maxRenderDim: 8192,
-      hardwareConcurrency: 4,
+      hardwareConcurrency: 2,
       deviceMemoryGb: 16,
     }).supported,
     false
@@ -237,6 +237,7 @@ test('evaluateFourKSupport strictly restricts 4K to capable desktop PCs', () => 
     false
   );
 
+  // Real desktop hardware GPU with noisy cold-start 'low-power' probe still unlocks 4K button
   assert.equal(
     evaluateFourKSupport({
       isMobileDevice: false,
@@ -244,15 +245,15 @@ test('evaluateFourKSupport strictly restricts 4K to capable desktop PCs', () => 
       gpuTier: 'low-power',
       maxRenderDim: 8192,
       hardwareConcurrency: 8,
-      deviceMemoryGb: 16,
+      deviceMemoryGb: 8,
     }).supported,
-    false
+    true
   );
 });
 
 test('resolutionPreset scales accurately on eligible PCs and clamps 4K on low-spec PCs', () => {
   const highSpecs = { hardwareConcurrency: 12, deviceMemoryGb: 16, saveData: false };
-  const lowSpecs = { hardwareConcurrency: 4, deviceMemoryGb: 4, saveData: false };
+  const lowSpecs = { hardwareConcurrency: 2, deviceMemoryGb: 2, saveData: false };
 
   const pr720 = computeTargetPixelRatio({
     cssWidth: 1920,
@@ -335,4 +336,21 @@ test('resolutionPreset scales accurately on eligible PCs and clamps 4K on low-sp
     systemSpecs: lowSpecs,
   });
   assert.equal(prAutoLow, 1);
+
+  // Explicit '4k' on desktop PC with noisy 'low-power' probe still reaches 4K at 2.0 DPR
+  const pr4kProbeLow = computeTargetPixelRatio({
+    cssWidth: 1920,
+    cssHeight: 1080,
+    devicePixelRatio: 1,
+    isMobileDevice: false,
+    isSoftwareGl: false,
+    gpuTier: 'low-power',
+    maxRenderDim: 8192,
+    resolutionPreset: '4k',
+    systemSpecs: highSpecs,
+  });
+  assert.equal(pr4kProbeLow, 2.0);
+  const shadow4kProbeLow = computeShadowMapSpec(false, false, 'low-power', '4k');
+  assert.equal(shadow4kProbeLow.enabled, true);
+  assert.equal(shadow4kProbeLow.mapSize, 2048);
 });

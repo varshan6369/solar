@@ -11,6 +11,7 @@ import {
   queryMaxWebglRenderDimension,
   readBrowserSystemSpecs,
   type ResolutionPreset,
+  type ResolutionStatus,
 } from './displayResolution';
 import {
   classifyExoplanet,
@@ -52,6 +53,7 @@ export interface ExoplanetViewportProps {
   onUserBreakFollow?: () => void;
   onCameraPose?: (pos: [number, number, number], target: [number, number, number]) => void;
   resolutionPreset?: ResolutionPreset;
+  onResolutionStatus?: (status: ResolutionStatus) => void;
 }
 
 function detectSoftwareGl(): boolean {
@@ -356,6 +358,7 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
   onUserBreakFollow,
   onCameraPose,
   resolutionPreset = 'auto',
+  onResolutionStatus,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const starElevRef = useRef<number>(starElevationDeg);
@@ -366,6 +369,7 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
   const onBreakFollowRef = useRef(onUserBreakFollow);
   const onPoseRef = useRef(onCameraPose);
   const resPresetRef = useRef<ResolutionPreset>(resolutionPreset);
+  const onResStatusRef = useRef(onResolutionStatus);
   const [entryFlash, setEntryFlash] = useState(false);
 
   starElevRef.current = starElevationDeg;
@@ -376,6 +380,7 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
   onBreakFollowRef.current = onUserBreakFollow;
   onPoseRef.current = onCameraPose;
   resPresetRef.current = resolutionPreset;
+  onResStatusRef.current = onResolutionStatus;
 
   const prevModeRef = useRef(mode);
   useEffect(() => {
@@ -428,6 +433,16 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
       })
     );
     renderer.setSize(initW, initH);
+    if (onResStatusRef.current) {
+      const initBuf = new THREE.Vector2();
+      renderer.getDrawingBufferSize(initBuf);
+      onResStatusRef.current({
+        width: initBuf.x,
+        height: initBuf.y,
+        pixelRatio: renderer.getPixelRatio(),
+        preset: resPresetRef.current,
+      });
+    }
     renderer.shadowMap.enabled = !isSoftwareGl && mode === 'surface';
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
@@ -1524,6 +1539,16 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
         })
       );
       renderer.setSize(w, h);
+      if (onResStatusRef.current) {
+        const drawBuf = new THREE.Vector2();
+        renderer.getDrawingBufferSize(drawBuf);
+        onResStatusRef.current({
+          width: drawBuf.x,
+          height: drawBuf.y,
+          pixelRatio: renderer.getPixelRatio(),
+          preset: resPresetRef.current,
+        });
+      }
     };
     window.addEventListener('resize', onResize);
 

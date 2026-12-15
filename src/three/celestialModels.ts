@@ -2552,6 +2552,61 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
     spawnSparks(ev.x, ev.y, ev.z, ev.nx, ev.ny, ev.nz, ev.speed);
   };
 
+  // Seed periodic ambient asteroid-asteroid grazing encounters so rigid-body bounces,
+  // tumble spin exchange, hit-flashes, and sparks remain visibly alive in normal viewing
+  let ambientEncounterTimer = 1.8;
+  let ambientSeedCursor = 0;
+  const wakeAmbientEncounter = () => {
+    if (count < 2) return;
+    const tries = Math.min(count, 24);
+    for (let t = 0; t < tries; t++) {
+      const i = (ambientSeedCursor + t) % count;
+      const i3 = i * 3;
+      const ix = state.pos[i3];
+      const iy = state.pos[i3 + 1];
+      const iz = state.pos[i3 + 2];
+      let bestJ = -1;
+      let bestD2 = 6.25; // within 2.5 belt-local units
+      for (let k = 1; k <= 36; k++) {
+        const j = (i + k) % count;
+        const j3 = j * 3;
+        const dx = state.pos[j3] - ix;
+        const dy = state.pos[j3 + 1] - iy;
+        const dz = state.pos[j3 + 2] - iz;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > 0.04 && d2 < bestD2) {
+          bestD2 = d2;
+          bestJ = j;
+        }
+      }
+      if (bestJ >= 0) {
+        const j3 = bestJ * 3;
+        const dx = state.pos[j3] - ix;
+        const dy = state.pos[j3 + 1] - iy;
+        const dz = state.pos[j3 + 2] - iz;
+        const dist = Math.sqrt(bestD2);
+        const speed = Math.min(2.6, Math.max(0.85, dist * 0.9));
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const nz = dz / dist;
+        // Slight tangential offset triggers realistic spin/tumble exchange on contact
+        const tx = -nz * 0.08;
+        const tz = nx * 0.08;
+        state.vel[i3] += (nx + tx) * speed;
+        state.vel[i3 + 1] += ny * speed;
+        state.vel[i3 + 2] += (nz + tz) * speed;
+        state.vel[j3] -= (nx + tx) * speed;
+        state.vel[j3 + 1] -= ny * speed;
+        state.vel[j3 + 2] -= (nz + tz) * speed;
+        state.active[i] = 1;
+        state.active[bestJ] = 1;
+        ambientSeedCursor = (i + 17) % count;
+        return;
+      }
+    }
+    ambientSeedCursor = (ambientSeedCursor + 13) % count;
+  };
+
   // Pre-allocated impact spark particle pool (96 sparks, zero GC)
   const sparkCount = 96;
   const sparkPositions = new Float32Array(sparkCount * 3);
@@ -2635,6 +2690,12 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
     const svz = (-shipSolarVel.x * sinR + shipSolarVel.z * cosR) * invBeltScale;
 
     dirtyColorBuckets.fill(0);
+
+    ambientEncounterTimer += safeDt;
+    if (ambientEncounterTimer >= 2.2 && !shipActive) {
+      ambientEncounterTimer = 0;
+      wakeAmbientEncounter();
+    }
 
     const impacts = stepAsteroidCollisionPhysics({
       state,
@@ -3055,6 +3116,58 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
     spawnSparks(ev.x, ev.y, ev.z, ev.nx, ev.ny, ev.nz, ev.speed);
   };
 
+  let ambientEncounterTimer = 2.6;
+  let ambientSeedCursor = 0;
+  const wakeAmbientEncounter = () => {
+    if (count < 2) return;
+    const tries = Math.min(count, 20);
+    for (let t = 0; t < tries; t++) {
+      const i = (ambientSeedCursor + t) % count;
+      const i3 = i * 3;
+      const ix = state.pos[i3];
+      const iy = state.pos[i3 + 1];
+      const iz = state.pos[i3 + 2];
+      let bestJ = -1;
+      let bestD2 = 16.0;
+      for (let k = 1; k <= 32; k++) {
+        const j = (i + k) % count;
+        const j3 = j * 3;
+        const dx = state.pos[j3] - ix;
+        const dy = state.pos[j3 + 1] - iy;
+        const dz = state.pos[j3 + 2] - iz;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > 0.08 && d2 < bestD2) {
+          bestD2 = d2;
+          bestJ = j;
+        }
+      }
+      if (bestJ >= 0) {
+        const j3 = bestJ * 3;
+        const dx = state.pos[j3] - ix;
+        const dy = state.pos[j3 + 1] - iy;
+        const dz = state.pos[j3 + 2] - iz;
+        const dist = Math.sqrt(bestD2);
+        const speed = Math.min(2.4, Math.max(0.75, dist * 0.65));
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const nz = dz / dist;
+        const tx = -nz * 0.08;
+        const tz = nx * 0.08;
+        state.vel[i3] += (nx + tx) * speed;
+        state.vel[i3 + 1] += ny * speed;
+        state.vel[i3 + 2] += (nz + tz) * speed;
+        state.vel[j3] -= (nx + tx) * speed;
+        state.vel[j3 + 1] -= ny * speed;
+        state.vel[j3 + 2] -= (nz + tz) * speed;
+        state.active[i] = 1;
+        state.active[bestJ] = 1;
+        ambientSeedCursor = (i + 19) % count;
+        return;
+      }
+    }
+    ambientSeedCursor = (ambientSeedCursor + 11) % count;
+  };
+
   const step: AsteroidBeltPhysicsHandle['step'] = ({
     dt,
     shipActive,
@@ -3078,6 +3191,12 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
     const svz = (-shipSolarVel.x * sinR + shipSolarVel.z * cosR) * invBeltScale;
 
     dirtyColorBuckets.fill(0);
+
+    ambientEncounterTimer += safeDt;
+    if (ambientEncounterTimer >= 3.2 && !shipActive) {
+      ambientEncounterTimer = 0;
+      wakeAmbientEncounter();
+    }
 
     const impacts = stepAsteroidCollisionPhysics({
       state,

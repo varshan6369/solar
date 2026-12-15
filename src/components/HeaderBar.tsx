@@ -20,7 +20,11 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { CameraMode, GraphicsTheme, ViewMode } from '../three/SolarSystemCanvas';
-import { RESOLUTION_PRESETS, type ResolutionPreset } from '../three/displayResolution';
+import {
+  RESOLUTION_PRESETS,
+  type ResolutionPreset,
+  type ResolutionStatus,
+} from '../three/displayResolution';
 import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
 
 interface HeaderBarProps {
@@ -30,6 +34,7 @@ interface HeaderBarProps {
   helicalMode: boolean;
   graphicsTheme: GraphicsTheme;
   resolutionPreset: ResolutionPreset;
+  resolutionStatus?: ResolutionStatus | null;
   fourKSupported: boolean;
   fourKReason: string;
   onChangeResolutionPreset: (preset: ResolutionPreset) => void;
@@ -126,6 +131,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
   helicalMode,
   graphicsTheme,
   resolutionPreset,
+  resolutionStatus,
   fourKSupported,
   fourKReason,
   onChangeResolutionPreset,
@@ -580,8 +586,12 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
                         <Monitor className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
                         <span>Resolution</span>
                       </span>
-                      <span className="font-mono text-[10px] text-sky-300 uppercase">
-                        {resolutionPreset === '4k' && !fourKSupported ? '1440p' : resolutionPreset}
+                      <span className="font-mono text-[10px] text-sky-300">
+                        {resolutionStatus && resolutionStatus.width > 0
+                          ? `${resolutionStatus.width}×${resolutionStatus.height} · ${resolutionStatus.pixelRatio.toFixed(1)}×`
+                          : resolutionPreset === '4k' && !fourKSupported
+                            ? '1440p'
+                            : resolutionPreset.toUpperCase()}
                       </span>
                     </div>
                     <div

@@ -126,6 +126,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   exposureMode,
   resolutionPreset,
   onResolutionMeta,
+  onResolutionStatus,
   selectedId,
   selectedStellarId,
   selectedLocalBodyId,
@@ -244,6 +245,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
     graphicsTheme,
     exposureMode,
     resolutionPreset,
+    onResolutionStatus,
     selectedId,
     selectedStellarId,
     selectedLocalBodyId,
@@ -300,6 +302,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       graphicsTheme,
       exposureMode,
       resolutionPreset,
+      onResolutionStatus,
       selectedId,
       selectedStellarId,
       selectedLocalBodyId,
@@ -670,6 +673,16 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       const activeHandles = sceneHandles;
       activeHandlesRef.current = activeHandles;
       onResolutionMeta?.(activeHandles.fourKSupport);
+      if (onResolutionStatus) {
+        const initBuf = new THREE.Vector2();
+        activeHandles.renderer.getDrawingBufferSize(initBuf);
+        onResolutionStatus({
+          width: initBuf.x,
+          height: initBuf.y,
+          pixelRatio: activeHandles.renderer.getPixelRatio(),
+          preset: propsRef.current.resolutionPreset ?? 'auto',
+        });
+      }
       getSolarDirRef.current = () => {
         if (!activeHandles.camera || !activeHandles.solarGroup) {
           return { x: 0.38, y: 0.34, z: 0.86 };

@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import type { FourKSupportResult, ResolutionPreset, SystemSpecInfo } from './displayResolution';
+import type {
+  FourKSupportResult,
+  ResolutionPreset,
+  ResolutionStatus,
+  SystemSpecInfo,
+} from './displayResolution';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -140,6 +145,7 @@ export interface SolarSystemCanvasProps {
   exposureMode: ExposureMode;
   resolutionPreset?: ResolutionPreset;
   onResolutionMeta?: (meta: FourKSupportResult) => void;
+  onResolutionStatus?: (status: ResolutionStatus) => void;
   selectedId: CelestialBodyId | null;
   selectedStellarId: string | null;
   selectedLocalBodyId: string | null;
@@ -246,6 +252,7 @@ export interface CanvasRuntimeProps {
   graphicsTheme: GraphicsTheme;
   exposureMode: ExposureMode;
   resolutionPreset?: ResolutionPreset;
+  onResolutionStatus?: (status: ResolutionStatus) => void;
   selectedId: CelestialBodyId | null;
   selectedStellarId: string | null;
   selectedLocalBodyId: string | null;

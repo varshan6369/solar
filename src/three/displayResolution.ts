@@ -37,6 +37,13 @@ export interface FourKSupportResult {
   reason: string;
 }
 
+export interface ResolutionStatus {
+  width: number;
+  height: number;
+  pixelRatio: number;
+  preset: ResolutionPreset;
+}
+
 export interface TargetPixelRatioOptions {
   cssWidth: number;
   cssHeight: number;
@@ -122,8 +129,10 @@ export function readBrowserSystemSpecs(
 
 /**
  * Evaluates whether the current device meets system requirements for 4K rendering.
- * 4K is strictly restricted to desktop PCs with hardware GPUs, >= 3840px render limits,
- * and sufficient CPU/RAM (when reported by the browser).
+ * 4K is strictly restricted to desktop PCs with hardware-accelerated WebGL, >= 3840px
+ * render limits, Data Saver off, and >= 4 CPU cores / >= 4 GB RAM when reported.
+ * Deliberately ignores cold-start gl.readPixels probe latency so real desktop GPUs
+ * are never locked out of the 4K button by startup IPC/driver spin-up stalls.
  */
 export function evaluateFourKSupport(specs: SystemSpecInfo): FourKSupportResult {
   if (specs.isSoftwareGl) {
@@ -135,19 +144,16 @@ export function evaluateFourKSupport(specs: SystemSpecInfo): FourKSupportResult 
   if (specs.saveData) {
     return { supported: false, reason: 'Disabled in Data Saver mode' };
   }
-  if (specs.gpuTier !== 'high') {
-    return { supported: false, reason: 'Requires high-tier hardware GPU' };
-  }
   if (specs.maxRenderDim < DESKTOP_4K_WIDTH) {
     return { supported: false, reason: 'GPU texture limit below 3840px' };
   }
-  if (specs.hardwareConcurrency !== undefined && specs.hardwareConcurrency < 6) {
-    return { supported: false, reason: 'Requires 6+ CPU cores' };
+  if (specs.hardwareConcurrency !== undefined && specs.hardwareConcurrency < 4) {
+    return { supported: false, reason: 'Requires 4+ CPU cores' };
   }
-  if (specs.deviceMemoryGb !== undefined && specs.deviceMemoryGb < 8) {
-    return { supported: false, reason: 'Requires 8+ GB system RAM' };
+  if (specs.deviceMemoryGb !== undefined && specs.deviceMemoryGb < 4) {
+    return { supported: false, reason: 'Requires 4+ GB system RAM' };
   }
-  return { supported: true, reason: '4K eligible on this PC (up to 2.0 DPR)' };
+  return { supported: true, reason: '4K ready on this PC (up to 2.0 DPR)' };
 }
 
 /**
@@ -261,14 +267,14 @@ export function computeTargetPixelRatio(opts: TargetPixelRatioOptions): number {
     return Math.max(0.5, Math.min(ceiling, Math.sqrt(targetPixels / area)));
   }
 
-  // 'auto': supersample up to 4K (max 2.0 DPR) ONLY on spec-eligible desktop PCs
-  if (fourKCheck.supported) {
+  // 'auto': supersample up to 4K (max 2.0 DPR) ONLY on spec-eligible high-tier desktop PCs
+  if (fourKCheck.supported && gpuTier === 'high') {
     const ssaaTarget = Math.min(DESKTOP_4K_SSAA_MAX_DPR, pixelCapRatio);
     const desired = Math.max(safeDpr, ssaaTarget);
     return Math.max(0.5, Math.min(desired, ceiling));
   }
 
-  // Non-4K desktop PCs match native DPR within 1440p/2.0 DPR budget without supersampling
+  // Non-4K or low-power desktop PCs match native DPR within budget without auto-supersampling
   return Math.max(0.5, Math.min(safeDpr, ceiling));
 }
 
@@ -325,10 +331,11 @@ export function computeShadowMapSpec(
   if (isSoftwareGl || gpuTier === 'fallback') {
     return { enabled: false, mapSize: 0, bias: -0.0008, normalBias: 0.03, radius: 1.0 };
   }
+  const explicitDesktop4K = !isMobileDevice && resolutionPreset === '4k';
   const highResShadow =
     !isMobileDevice &&
-    gpuTier === 'high' &&
-    resolutionPreset !== '720p';
+    resolutionPreset !== '720p' &&
+    (gpuTier === 'high' || explicitDesktop4K);
   if (highResShadow) {
     return { enabled: true, mapSize: 2048, bias: -0.00035, normalBias: 0.018, radius: 2.2 };
   }

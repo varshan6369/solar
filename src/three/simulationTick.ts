@@ -66,6 +66,7 @@ import { InputController } from './inputController';
 import {
   createFrameBudgetMachine,
   createGpuTimerProbe,
+  FALLBACK_COOLDOWN_MS,
   recordWallClockSample,
   syncFrameBudgetSnapshot,
 } from './frameBudget';
@@ -378,6 +379,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   let currentCooldownMs = 0;
   let adaptiveTier = 0; // 0 = default (up to 1.5 DPR + bloom), 1 = 1.0 DPR + bloom, 2 = 0.85 DPR + MSAA 0
   let prevResolutionPreset = propsRef.current.resolutionPreset ?? 'auto';
+  const drawBufScratch = new THREE.Vector2();
   let isTabHidden = typeof document !== 'undefined' ? document.hidden : false;
   let lastSyncHandled = syncLiveRequestedRef.current;
   let lastExportPngHandled = exportPngNonceRef.current;
@@ -574,14 +576,19 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
     const curResPreset = propsRef.current.resolutionPreset ?? 'auto';
     if (!isSoftwareGl && curResPreset !== prevResolutionPreset) {
       prevResolutionPreset = curResPreset;
+      // Honor explicit user resolution choice immediately (clear prior startup/transient throttle)
+      const explicitFourK = curResPreset === '4k' && sceneHandles.fourKSupport.supported;
+      adaptiveTier = 0;
+      frameMachine.tier = explicitFourK ? 'high' : sceneHandles.initialGpuTier;
+      frameMachine.slowAccumMs = 0;
+      frameMachine.fastAccumMs = 0;
+      frameMachine.samples.length = 0;
+      frameMachine.cooldownUntilMs = now + FALLBACK_COOLDOWN_MS;
+      sceneHandles.pr45Runtime.setGpuTier(frameMachine.tier);
+
       const w = renderer.domElement.clientWidth || window.innerWidth;
       const h = Math.max(1, renderer.domElement.clientHeight || window.innerHeight);
-      const effectiveTier =
-        adaptiveTier === 2
-          ? 'fallback'
-          : adaptiveTier === 1
-            ? 'low-power'
-            : sceneHandles.initialGpuTier;
+      const effectiveTier = explicitFourK ? 'high' : sceneHandles.initialGpuTier;
       const nextRatio = computeTargetPixelRatio({
         cssWidth: w,
         cssHeight: h,
@@ -609,6 +616,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         effectiveTier,
         curResPreset
       );
+      renderer.shadowMap.enabled = shadowSpec.enabled;
       if (shadowSpec.enabled && focalShadowLight.shadow.mapSize.x !== shadowSpec.mapSize) {
         focalShadowLight.shadow.map?.dispose();
         focalShadowLight.shadow.map = null;
@@ -618,6 +626,13 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         focalShadowLight.shadow.radius = shadowSpec.radius;
         renderer.shadowMap.needsUpdate = true;
       }
+      renderer.getDrawingBufferSize(drawBufScratch);
+      propsRef.current.onResolutionStatus?.({
+        width: drawBufScratch.x,
+        height: drawBufScratch.y,
+        pixelRatio: renderer.getPixelRatio(),
+        preset: curResPreset,
+      });
     }
 
     if (!isSoftwareGl && curViewMode === 'neighborhood' && nbControls.quality !== prevQuality) {
