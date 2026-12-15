@@ -41,6 +41,11 @@ import {
 import { computeEclipseShadowFactor } from '../astronomy/eclipseMath';
 import { computeDynamicCameraFrustum, shouldUpdateCameraFrustum } from './cameraFrustum';
 import {
+  computeBloomBufferSize,
+  computeShadowMapSpec,
+  computeTargetPixelRatio,
+} from './displayResolution';
+import {
   accumulateLogZoomImpulse,
   attenuateLogZoomAcrossHandoff,
   computeLogDistanceVelocityScale,
@@ -157,6 +162,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   const {
     prefersReducedMotion,
     isSoftwareGl,
+    isMobileDevice,
+    maxRenderDim,
+    systemSpecs,
     renderer,
     scene,
     camera,
@@ -369,6 +377,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   const gpuTimer = createGpuTimerProbe(renderer.getContext());
   let currentCooldownMs = 0;
   let adaptiveTier = 0; // 0 = default (up to 1.5 DPR + bloom), 1 = 1.0 DPR + bloom, 2 = 0.85 DPR + MSAA 0
+  let prevResolutionPreset = propsRef.current.resolutionPreset ?? 'auto';
   let isTabHidden = typeof document !== 'undefined' ? document.hidden : false;
   let lastSyncHandled = syncLiveRequestedRef.current;
   let lastExportPngHandled = exportPngNonceRef.current;
@@ -498,21 +507,21 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           renderer.setPixelRatio(1);
           composer?.setPixelRatio(1);
           renderer.shadowMap.enabled = false;
+          renderer.shadowMap.needsUpdate = false;
           focalShadowLight.castShadow = false;
           focalShadowLight.intensity = 0;
           if (bloomPass) {
             const w = renderer.domElement.clientWidth || window.innerWidth;
             const h = renderer.domElement.clientHeight || window.innerHeight;
-            bloomPass.setSize(
-              Math.min(720, Math.max(1, Math.floor(w * 0.5))),
-              Math.min(405, Math.max(1, Math.floor(h * 0.5)))
-            );
+            const bloomSize = computeBloomBufferSize(w, h, 1, isMobileDevice, 1);
+            bloomPass.setSize(bloomSize.width, bloomSize.height);
           }
         }
       } else if (tierStep.nextTier === 'fallback' && adaptiveTier < 2) {
         adaptiveTier = 2;
         setHdrMsaaSamplesZero();
         renderer.shadowMap.enabled = false;
+        renderer.shadowMap.needsUpdate = false;
         focalShadowLight.castShadow = false;
         focalShadowLight.intensity = 0;
         if (renderer.getPixelRatio() > 0.85) {
@@ -521,10 +530,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           if (bloomPass) {
             const w = renderer.domElement.clientWidth || window.innerWidth;
             const h = renderer.domElement.clientHeight || window.innerHeight;
-            bloomPass.setSize(
-              Math.min(576, Math.max(1, Math.floor(w * 0.45))),
-              Math.min(324, Math.max(1, Math.floor(h * 0.45)))
-            );
+            const bloomSize = computeBloomBufferSize(w, h, 0.85, isMobileDevice, 2);
+            bloomPass.setSize(bloomSize.width, bloomSize.height);
           }
         }
       }
@@ -564,15 +571,86 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       ambientTime += rawDt;
     }
 
+    const curResPreset = propsRef.current.resolutionPreset ?? 'auto';
+    if (!isSoftwareGl && curResPreset !== prevResolutionPreset) {
+      prevResolutionPreset = curResPreset;
+      const w = renderer.domElement.clientWidth || window.innerWidth;
+      const h = Math.max(1, renderer.domElement.clientHeight || window.innerHeight);
+      const effectiveTier =
+        adaptiveTier === 2
+          ? 'fallback'
+          : adaptiveTier === 1
+            ? 'low-power'
+            : sceneHandles.initialGpuTier;
+      const nextRatio = computeTargetPixelRatio({
+        cssWidth: w,
+        cssHeight: h,
+        devicePixelRatio: window.devicePixelRatio || 1,
+        isMobileDevice,
+        isSoftwareGl,
+        gpuTier: effectiveTier,
+        maxRenderDim,
+        resolutionPreset: curResPreset,
+        systemSpecs,
+      });
+      renderer.setPixelRatio(nextRatio);
+      renderer.setSize(w, h);
+      if (composer) {
+        composer.setPixelRatio(nextRatio);
+        composer.setSize(w, h);
+      }
+      if (bloomPass) {
+        const bloomSize = computeBloomBufferSize(w, h, nextRatio, isMobileDevice, adaptiveTier);
+        bloomPass.setSize(bloomSize.width, bloomSize.height);
+      }
+      const shadowSpec = computeShadowMapSpec(
+        isMobileDevice,
+        isSoftwareGl,
+        effectiveTier,
+        curResPreset
+      );
+      if (shadowSpec.enabled && focalShadowLight.shadow.mapSize.x !== shadowSpec.mapSize) {
+        focalShadowLight.shadow.map?.dispose();
+        focalShadowLight.shadow.map = null;
+        focalShadowLight.shadow.mapSize.set(shadowSpec.mapSize, shadowSpec.mapSize);
+        focalShadowLight.shadow.bias = shadowSpec.bias;
+        focalShadowLight.shadow.normalBias = shadowSpec.normalBias;
+        focalShadowLight.shadow.radius = shadowSpec.radius;
+        renderer.shadowMap.needsUpdate = true;
+      }
+    }
+
     if (!isSoftwareGl && curViewMode === 'neighborhood' && nbControls.quality !== prevQuality) {
       prevQuality = nbControls.quality;
+      const w = renderer.domElement.clientWidth || window.innerWidth;
+      const h = Math.max(1, renderer.domElement.clientHeight || window.innerHeight);
       const nextRatio =
         nbControls.quality === 'high' && adaptiveTier === 0
-          ? Math.min(window.devicePixelRatio, 1.5)
+          ? computeTargetPixelRatio({
+              cssWidth: w,
+              cssHeight: h,
+              devicePixelRatio: window.devicePixelRatio || 1,
+              isMobileDevice,
+              isSoftwareGl,
+              gpuTier: sceneHandles.initialGpuTier,
+              maxRenderDim,
+              resolutionPreset: curResPreset,
+              systemSpecs,
+            })
           : 1;
       renderer.setPixelRatio(nextRatio);
       if (composer) {
         composer.setPixelRatio(nextRatio);
+      }
+      if (bloomPass) {
+        const bloomSize = computeBloomBufferSize(
+          w,
+          h,
+          nextRatio,
+          isMobileDevice,
+          nbControls.quality === 'high' ? adaptiveTier : Math.max(adaptiveTier, 1)
+        );
+        bloomPass.setSize(bloomSize.width, bloomSize.height);
       }
     }
 
@@ -1919,9 +1997,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         const earDist = earRoot ? camera.position.distanceTo(earRoot.getWorldPosition(scratch.vec)) : Infinity;
         const targetPlanet =
           satRoot && satDist < 68 && (satDist <= earDist * 2.4 || earDist >= 28)
-            ? { root: satRoot, halfExtent: 14, maxIntensity: 0.65 }
+            ? { root: satRoot, halfExtent: 14, near: 4, far: 52, maxIntensity: 0.65 }
             : earRoot && earDist < 28
-              ? { root: earRoot, halfExtent: 5.5, maxIntensity: 0.6 }
+              ? { root: earRoot, halfExtent: 5.5, near: 12, far: 44, maxIntensity: 0.6 }
               : null;
         if (targetPlanet) {
           focalShadowLight.target.position.copy(targetPlanet.root.position);
@@ -1932,11 +2010,17 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             .multiplyScalar(28);
           focalShadowLight.position.copy(targetPlanet.root.position).add(scratch.delta);
           const sc = focalShadowLight.shadow.camera;
-          if (sc.right !== targetPlanet.halfExtent) {
+          if (
+            sc.right !== targetPlanet.halfExtent ||
+            sc.near !== targetPlanet.near ||
+            sc.far !== targetPlanet.far
+          ) {
             sc.left = -targetPlanet.halfExtent;
             sc.right = targetPlanet.halfExtent;
             sc.top = targetPlanet.halfExtent;
             sc.bottom = -targetPlanet.halfExtent;
+            sc.near = targetPlanet.near;
+            sc.far = targetPlanet.far;
             sc.updateProjectionMatrix();
           }
           focalShadowLight.intensity = THREE.MathUtils.damp(
@@ -1945,6 +2029,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             8,
             rawDt
           );
+          if (focalShadowLight.intensity > 0.01) {
+            renderer.shadowMap.needsUpdate = true;
+          }
         } else {
           focalShadowLight.intensity = THREE.MathUtils.damp(focalShadowLight.intensity, 0, 10, rawDt);
         }

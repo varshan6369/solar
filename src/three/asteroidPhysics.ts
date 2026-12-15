@@ -229,6 +229,37 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
 
   for (let i = 0; i < n; i++) {
     const i3 = i * 3;
+    if (
+      !Number.isFinite(state.pos[i3]) ||
+      !Number.isFinite(state.pos[i3 + 1]) ||
+      !Number.isFinite(state.pos[i3 + 2])
+    ) {
+      state.pos[i3] = state.basePos[i3];
+      state.pos[i3 + 1] = state.basePos[i3 + 1];
+      state.pos[i3 + 2] = state.basePos[i3 + 2];
+      state.vel[i3] = 0;
+      state.vel[i3 + 1] = 0;
+      state.vel[i3 + 2] = 0;
+      state.angVel[i3] = 0;
+      state.angVel[i3 + 1] = 0;
+      state.angVel[i3 + 2] = 0;
+      state.active[i] = 0;
+      state.hitFlash[i] = 0;
+    } else if (
+      !Number.isFinite(state.vel[i3]) ||
+      !Number.isFinite(state.vel[i3 + 1]) ||
+      !Number.isFinite(state.vel[i3 + 2]) ||
+      !Number.isFinite(state.angVel[i3]) ||
+      !Number.isFinite(state.angVel[i3 + 1]) ||
+      !Number.isFinite(state.angVel[i3 + 2])
+    ) {
+      state.vel[i3] = 0;
+      state.vel[i3 + 1] = 0;
+      state.vel[i3 + 2] = 0;
+      state.angVel[i3] = 0;
+      state.angVel[i3 + 1] = 0;
+      state.angVel[i3 + 2] = 0;
+    }
     let isActive = state.active[i] === 1;
     let dirty = false;
 

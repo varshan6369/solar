@@ -259,3 +259,141 @@ test('sampleCometOrbitPath preserves exact true-1to1 ellipse ratios vs compariso
   assert.ok(Math.abs(maxR - expectedCapQ) < 0.5, `aphelion mismatch: ${maxR} vs ${expectedCapQ}`);
 });
 
+test('300-frame dense asteroid belt stress loop preserves finiteness, corridor bounds, and speed caps', async () => {
+  const { stepAsteroidCollisionPhysics } = await import('../three/asteroidPhysics');
+  const count = 40;
+  const innerR = 38.0;
+  const outerR = 60.0;
+  const halfH = 1.8;
+  const state = createAsteroidPhysicsState(count);
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2;
+    const r = 46.0 + (i % 5) * 0.6;
+    registerAsteroidBody(state, i, Math.cos(a) * r, ((i % 3) - 1) * 0.35, Math.sin(a) * r, 0, 0, 0, 1, 1, 1, 0.25);
+    const i3 = i * 3;
+    // Inject chaotic tangential + radial velocities to force continuous collisions & wall bounces
+    state.vel[i3] = -Math.sin(a) * 14 + Math.cos(a) * ((i % 2 === 0 ? 1 : -1) * 18);
+    state.vel[i3 + 1] = (i % 2 === 0 ? 1 : -1) * 6;
+    state.vel[i3 + 2] = Math.cos(a) * 14 + Math.sin(a) * ((i % 2 === 0 ? 1 : -1) * 18);
+    state.active[i] = 1;
+  }
+  const hash = createSpatialHashBuffers(count, 1.8, 1024);
+  const obstacles = [{ x: 48, y: 0, z: 0, radius: 3.5, restitution: 0.85 }];
+  const dirtyIndices: number[] = [];
+  const recoil = { dvx: 0, dvy: 0, dvz: 0 };
+  let totalImpacts = 0;
+
+  for (let frame = 0; frame < 300; frame++) {
+    const shipAngle = frame * 0.04;
+    totalImpacts += stepAsteroidCollisionPhysics({
+      state,
+      dt: 0.016,
+      shipActive: true,
+      shipLocalX: Math.cos(shipAngle) * 47.2,
+      shipLocalY: 0,
+      shipLocalZ: Math.sin(shipAngle) * 47.2,
+      shipLocalVx: -Math.sin(shipAngle) * 20,
+      shipLocalVy: 0,
+      shipLocalVz: Math.cos(shipAngle) * 20,
+      shipRadius: 1.4,
+      restitution: 0.84,
+      friction: 0.44,
+      linearDragRate: 0.05,
+      angularDragRate: 0.05,
+      beltInnerR: innerR,
+      beltOuterR: outerR,
+      beltHalfHeight: halfH,
+      outShipRecoil: recoil,
+      outDirtyIndices: dirtyIndices,
+    });
+    totalImpacts += stepAsteroidMutualCollisions({
+      state,
+      hash,
+      dt: 0.016,
+      restitution: 0.84,
+      friction: 0.44,
+      obstacles,
+      outDirtyIndices: dirtyIndices,
+    });
+
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const px = state.pos[i3];
+      const py = state.pos[i3 + 1];
+      const pz = state.pos[i3 + 2];
+      assert.ok(Number.isFinite(px) && Number.isFinite(py) && Number.isFinite(pz), `frame ${frame} body ${i} non-finite pos`);
+      const speed = Math.hypot(state.vel[i3], state.vel[i3 + 1], state.vel[i3 + 2]);
+      assert.ok(Number.isFinite(speed) && speed <= 42.05, `frame ${frame} body ${i} runaway speed ${speed}`);
+      const r = Math.hypot(px, pz);
+      assert.ok(r >= innerR - 0.5 && r <= outerR + 0.5, `frame ${frame} body ${i} escaped belt radius ${r}`);
+      assert.ok(Math.abs(py) <= halfH + 0.5, `frame ${frame} body ${i} escaped belt height ${py}`);
+    }
+  }
+  assert.ok(totalImpacts > 0, 'stress loop should trigger real ship/mutual/planet collisions');
+});
+
+test('obstacle overlap wakes and marks asteroid dirty even when moving away from surface', () => {
+  const state = createAsteroidPhysicsState(1);
+  registerAsteroidBody(state, 0, 1.0, 0, 0, 0, 0, 0, 1, 1, 1, 0.5);
+  state.vel[0] = 2.0; // already moving outward (vn > 0)
+  state.active[0] = 0;
+  const hash = createSpatialHashBuffers(1, 2.0, 64);
+  const dirtyIndices: number[] = [];
+  stepAsteroidMutualCollisions({
+    state,
+    hash,
+    dt: 0.016,
+    obstacles: [{ x: 0, y: 0, z: 0, radius: 3.0, restitution: 0.8 }],
+    outDirtyIndices: dirtyIndices,
+  });
+  assert.equal(state.active[0], 1);
+  assert.ok(dirtyIndices.includes(0));
+  assert.ok(state.pos[0] >= 3.0 + state.radius[0] - 1e-4);
+});
+
+test('non-finite state injection recovers cleanly without poisoning spatial hash neighbors', async () => {
+  const { stepAsteroidCollisionPhysics } = await import('../three/asteroidPhysics');
+  const state = createAsteroidPhysicsState(2);
+  registerAsteroidBody(state, 0, 42, 0, 0, 0, 0, 0, 1, 1, 1, 0.25);
+  registerAsteroidBody(state, 1, 43, 0, 0, 0, 0, 0, 1, 1, 1, 0.25);
+  state.pos[0] = Number.NaN;
+  state.vel[0] = Number.POSITIVE_INFINITY;
+  state.angVel[1] = Number.NaN;
+  state.active[0] = 1;
+
+  const hash = createSpatialHashBuffers(2, 2.0, 64);
+  stepAsteroidCollisionPhysics({
+    state,
+    dt: 0.016,
+    shipActive: false,
+    shipLocalX: 0,
+    shipLocalY: 0,
+    shipLocalZ: 0,
+    shipLocalVx: 0,
+    shipLocalVy: 0,
+    shipLocalVz: 0,
+  });
+  stepAsteroidMutualCollisions({ state, hash, dt: 0.016 });
+
+  assert.ok(Number.isFinite(state.pos[0]) && Number.isFinite(state.vel[0]) && Number.isFinite(state.angVel[1]));
+  assert.ok(Number.isFinite(state.pos[3]) && Number.isFinite(state.vel[3]));
+});
+
+test('repeated elastic head-on collisions conserve linear momentum accurately', () => {
+  const state = createAsteroidPhysicsState(2);
+  const hash = createSpatialHashBuffers(2, 4.0, 64);
+  for (let trial = 0; trial < 50; trial++) {
+    registerAsteroidBody(state, 0, -0.4, 0, 0, 0, 0, 0, 1, 1, 1, 0.6);
+    registerAsteroidBody(state, 1, 0.4, 0, 0, 0, 0, 0, 1.35, 1.35, 1.35, 0.6);
+    state.vel[0] = 4.0 + trial * 0.1;
+    state.vel[3] = -2.5;
+    state.active[0] = 1;
+    state.active[1] = 1;
+    const pBefore = state.mass[0] * state.vel[0] + state.mass[1] * state.vel[3];
+    stepAsteroidMutualCollisions({ state, hash, dt: 0.016, restitution: 1.0, friction: 0 });
+    const pAfter = state.mass[0] * state.vel[0] + state.mass[1] * state.vel[3];
+    const tol = Math.max(1e-4, Math.abs(pBefore) * 1e-5);
+    assert.ok(Math.abs(pAfter - pBefore) <= tol, `trial ${trial}: momentum drift ${pAfter - pBefore} > ${tol}`);
+  }
+});
+

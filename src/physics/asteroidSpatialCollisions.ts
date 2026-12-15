@@ -74,6 +74,8 @@ export function stepAsteroidMutualCollisions(params: {
 
   const maxW = 11;
   const maxWSq = maxW * maxW;
+  const maxAstSpeed = 42;
+  const maxAstSpeedSq = maxAstSpeed * maxAstSpeed;
   let collisions = 0;
 
   if (n > 1) {
@@ -91,9 +93,16 @@ export function stepAsteroidMutualCollisions(params: {
         continue;
       }
       const i3 = i * 3;
-      const cx = Math.floor(state.pos[i3] * invCell);
-      const cy = Math.floor(state.pos[i3 + 1] * invCell);
-      const cz = Math.floor(state.pos[i3 + 2] * invCell);
+      const px = state.pos[i3];
+      const py = state.pos[i3 + 1];
+      const pz = state.pos[i3 + 2];
+      if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) {
+        nextIdx[i] = -1;
+        continue;
+      }
+      const cx = Math.floor(px * invCell);
+      const cy = Math.floor(py * invCell);
+      const cz = Math.floor(pz * invCell);
       const bucket = hashCell(cx, cy, cz, mask);
       nextIdx[i] = cellHeads[bucket];
       cellHeads[bucket] = i;
@@ -106,6 +115,7 @@ export function stepAsteroidMutualCollisions(params: {
       let xi = state.pos[i3];
       let yi = state.pos[i3 + 1];
       let zi = state.pos[i3 + 2];
+      if (!Number.isFinite(xi) || !Number.isFinite(yi) || !Number.isFinite(zi)) continue;
       const ri = Math.max(0.02, state.radius[i]);
       const mi = Math.max(1e-6, state.mass[i]);
       const invMi = 1 / mi;
@@ -265,6 +275,27 @@ export function stepAsteroidMutualCollisions(params: {
                       }
                     }
 
+                    const viSq =
+                      state.vel[i3] * state.vel[i3] +
+                      state.vel[i3 + 1] * state.vel[i3 + 1] +
+                      state.vel[i3 + 2] * state.vel[i3 + 2];
+                    if (viSq > maxAstSpeedSq) {
+                      const s = maxAstSpeed / Math.sqrt(viSq);
+                      state.vel[i3] *= s;
+                      state.vel[i3 + 1] *= s;
+                      state.vel[i3 + 2] *= s;
+                    }
+                    const vjSq =
+                      state.vel[j3] * state.vel[j3] +
+                      state.vel[j3 + 1] * state.vel[j3 + 1] +
+                      state.vel[j3 + 2] * state.vel[j3 + 2];
+                    if (vjSq > maxAstSpeedSq) {
+                      const s = maxAstSpeed / Math.sqrt(vjSq);
+                      state.vel[j3] *= s;
+                      state.vel[j3 + 1] *= s;
+                      state.vel[j3 + 2] *= s;
+                    }
+
                     const impactSpeed = -velAlongNormal;
                     if (impactSpeed > 0.005) {
                       state.active[i] = 1;
@@ -327,6 +358,14 @@ export function stepAsteroidMutualCollisions(params: {
       state.pos[i3] = obs.x + nx * minDist;
       state.pos[i3 + 1] = obs.y + ny * minDist;
       state.pos[i3 + 2] = obs.z + nz * minDist;
+      state.active[i] = 1;
+      if (outDirtyBuckets) {
+        const bi = state.bucketIdx[i];
+        if (bi >= 0 && bi < outDirtyBuckets.length) outDirtyBuckets[bi] = 1;
+      }
+      if (outDirtyIndices) {
+        outDirtyIndices.push(i);
+      }
 
       // Contact point lever arm from asteroid center to planet surface
       const rix = -nx * ri;
@@ -374,15 +413,29 @@ export function stepAsteroidMutualCollisions(params: {
           state.angVel[i3 + 2] += (rix * fImpY - riy * fImpX) * invIi;
         }
 
-        state.active[i] = 1;
+        const vObsSq =
+          state.vel[i3] * state.vel[i3] +
+          state.vel[i3 + 1] * state.vel[i3 + 1] +
+          state.vel[i3 + 2] * state.vel[i3 + 2];
+        if (vObsSq > maxAstSpeedSq) {
+          const s = maxAstSpeed / Math.sqrt(vObsSq);
+          state.vel[i3] *= s;
+          state.vel[i3 + 1] *= s;
+          state.vel[i3 + 2] *= s;
+        }
+
+        const wObsSq =
+          state.angVel[i3] * state.angVel[i3] +
+          state.angVel[i3 + 1] * state.angVel[i3 + 1] +
+          state.angVel[i3 + 2] * state.angVel[i3 + 2];
+        if (wObsSq > maxWSq) {
+          const s = maxW / Math.sqrt(wObsSq);
+          state.angVel[i3] *= s;
+          state.angVel[i3 + 1] *= s;
+          state.angVel[i3 + 2] *= s;
+        }
+
         state.hitFlash[i] = 1;
-        if (outDirtyBuckets) {
-          const bi = state.bucketIdx[i];
-          if (bi >= 0 && bi < outDirtyBuckets.length) outDirtyBuckets[bi] = 1;
-        }
-        if (outDirtyIndices) {
-          outDirtyIndices.push(i);
-        }
         if (onImpact) {
           onImpact({
             x: obs.x + nx * obs.radius,

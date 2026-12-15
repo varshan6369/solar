@@ -21,6 +21,12 @@ import {
   NeighborhoodControlsState,
 } from './three/stellarModels';
 import { stellarAudio } from './three/stellarAudio';
+import {
+  type FourKSupportResult,
+  loadResolutionPreset,
+  type ResolutionPreset,
+  saveResolutionPreset,
+} from './three/displayResolution';
 import { SpacetimeMatrixMode } from './three/spacetimeMatrix';
 import { HeaderBar } from './components/HeaderBar';
 import { ControlDock } from './components/ControlDock';
@@ -182,6 +188,29 @@ export default function App() {
   const [helicalMode, setHelicalMode] = useState<boolean>(false);
   const [graphicsTheme, setGraphicsTheme] = useState<GraphicsTheme>('vibrant');
   const [exposureMode, setExposureMode] = useState<ExposureMode>('auto-hdr');
+  const [resolutionPreset, setResolutionPreset] = useState<ResolutionPreset>(() =>
+    loadResolutionPreset()
+  );
+  const [fourKMeta, setFourKMeta] = useState<FourKSupportResult>({
+    supported: false,
+    reason: 'Checking hardware specs…',
+  });
+  const handleChangeResolutionPreset = useCallback((next: ResolutionPreset) => {
+    setResolutionPreset(next);
+    saveResolutionPreset(next);
+  }, []);
+  const handleResolutionMeta = useCallback((meta: FourKSupportResult) => {
+    setFourKMeta(meta);
+    if (!meta.supported) {
+      setResolutionPreset((prev) => {
+        if (prev === '4k') {
+          saveResolutionPreset('auto');
+          return 'auto';
+        }
+        return prev;
+      });
+    }
+  }, []);
   const [flySpeed, setFlySpeed] = useState<number>(28);
 
   const [selectedId, setSelectedId] = useState<CelestialBodyId | null>(null);
@@ -1488,6 +1517,8 @@ export default function App() {
         helicalMode={helicalMode}
         graphicsTheme={graphicsTheme}
         exposureMode={exposureMode}
+        resolutionPreset={resolutionPreset}
+        onResolutionMeta={handleResolutionMeta}
         selectedId={selectedId}
         selectedStellarId={selectedStellarId}
         selectedLocalBodyId={selectedLocalBodyId}
@@ -1573,6 +1604,7 @@ export default function App() {
               followLeader={shouldFollowLeader}
               onUserBreakFollow={handleBreakFollow}
               onCameraPose={handleBroadcastCameraPose}
+              resolutionPreset={resolutionPreset}
             />
             <ExoplanetHud
               planet={activeExoplanet}
@@ -1616,6 +1648,10 @@ export default function App() {
         cameraMode={cameraMode}
         helicalMode={helicalMode}
         graphicsTheme={graphicsTheme}
+        resolutionPreset={resolutionPreset}
+        fourKSupported={fourKMeta.supported}
+        fourKReason={fourKMeta.reason}
+        onChangeResolutionPreset={handleChangeResolutionPreset}
         showOrbits={showOrbits}
         showBelts={showBelts}
         showLabels={showLabels}

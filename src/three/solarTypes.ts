@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { FourKSupportResult, ResolutionPreset, SystemSpecInfo } from './displayResolution';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -137,6 +138,8 @@ export interface SolarSystemCanvasProps {
   helicalMode: boolean;
   graphicsTheme: GraphicsTheme;
   exposureMode: ExposureMode;
+  resolutionPreset?: ResolutionPreset;
+  onResolutionMeta?: (meta: FourKSupportResult) => void;
   selectedId: CelestialBodyId | null;
   selectedStellarId: string | null;
   selectedLocalBodyId: string | null;
@@ -242,6 +245,7 @@ export interface CanvasRuntimeProps {
   helicalMode: boolean;
   graphicsTheme: GraphicsTheme;
   exposureMode: ExposureMode;
+  resolutionPreset?: ResolutionPreset;
   selectedId: CelestialBodyId | null;
   selectedStellarId: string | null;
   selectedLocalBodyId: string | null;
@@ -346,6 +350,10 @@ export interface SolarSceneHandles {
   viewportEl: HTMLElement;
   prefersReducedMotion: boolean;
   isSoftwareGl: boolean;
+  isMobileDevice: boolean;
+  maxRenderDim: number;
+  systemSpecs: SystemSpecInfo;
+  fourKSupport: FourKSupportResult;
   initialGpuTier: 'high' | 'low-power' | 'fallback';
   renderer: THREE.WebGLRenderer;
   canvas: HTMLCanvasElement;

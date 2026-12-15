@@ -2662,7 +2662,7 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
     });
 
     // Run O(n) spatial-hash mutual asteroid-asteroid collisions + solid planet/Sun bounces
-    const mutualImpacts = stepAsteroidMutualCollisions({
+    stepAsteroidMutualCollisions({
       state,
       hash: spatialHash,
       dt: safeDt,
@@ -2713,7 +2713,7 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
           mesh.setColorAt(local, flashColorScratch);
           dirtyColorBuckets[b] = 1;
           wasFlashing[i] = 1;
-        } else if (wasFlashing[i] === 1 || mutualImpacts > 0) {
+        } else if (wasFlashing[i] === 1) {
           mesh.setColorAt(local, colors[i]);
           dirtyColorBuckets[b] = 1;
           wasFlashing[i] = 0;
@@ -3104,7 +3104,7 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
       outDirtyBuckets: dirtyBuckets,
     });
 
-    const mutualImpacts = stepAsteroidMutualCollisions({
+    stepAsteroidMutualCollisions({
       state,
       hash: spatialHash,
       dt: safeDt,
@@ -3153,7 +3153,7 @@ export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHan
           mesh.setColorAt(local, flashColorScratch);
           dirtyColorBuckets[b] = 1;
           wasFlashing[i] = 1;
-        } else if (wasFlashing[i] === 1 || mutualImpacts > 0) {
+        } else if (wasFlashing[i] === 1) {
           mesh.setColorAt(local, colors[i]);
           dirtyColorBuckets[b] = 1;
           wasFlashing[i] = 0;

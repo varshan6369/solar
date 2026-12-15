@@ -5,6 +5,14 @@ import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { loadIfFlagEnabled, resolveRenderingFlags } from './featureFlags';
 import { VIZ_FILL_DISCLOSURE, VIZ_FILL_INTENSITY } from './pr45Runtime';
 import {
+  computeShadowMapSpec,
+  computeTargetPixelRatio,
+  detectIsMobileDevice,
+  queryMaxWebglRenderDimension,
+  readBrowserSystemSpecs,
+  type ResolutionPreset,
+} from './displayResolution';
+import {
   classifyExoplanet,
   ExoplanetDerivedPhysics,
   ExoplanetRecord,
@@ -43,6 +51,7 @@ export interface ExoplanetViewportProps {
   followLeader?: boolean;
   onUserBreakFollow?: () => void;
   onCameraPose?: (pos: [number, number, number], target: [number, number, number]) => void;
+  resolutionPreset?: ResolutionPreset;
 }
 
 function detectSoftwareGl(): boolean {
@@ -346,6 +355,7 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
   followLeader,
   onUserBreakFollow,
   onCameraPose,
+  resolutionPreset = 'auto',
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const starElevRef = useRef<number>(starElevationDeg);
@@ -355,6 +365,7 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
   const followRef = useRef(Boolean(followLeader));
   const onBreakFollowRef = useRef(onUserBreakFollow);
   const onPoseRef = useRef(onCameraPose);
+  const resPresetRef = useRef<ResolutionPreset>(resolutionPreset);
   const [entryFlash, setEntryFlash] = useState(false);
 
   starElevRef.current = starElevationDeg;
@@ -364,6 +375,7 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
   followRef.current = Boolean(followLeader);
   onBreakFollowRef.current = onUserBreakFollow;
   onPoseRef.current = onCameraPose;
+  resPresetRef.current = resolutionPreset;
 
   const prevModeRef = useRef(mode);
   useEffect(() => {
@@ -385,6 +397,7 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+    const isMobileDevice = detectIsMobileDevice();
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
@@ -392,11 +405,29 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = mode === 'surface' ? 1.1 : 1.15;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(
-      container.clientWidth || window.innerWidth,
-      container.clientHeight || window.innerHeight
+    const initW = container.clientWidth || window.innerWidth;
+    const initH = Math.max(1, container.clientHeight || window.innerHeight);
+    const maxRenderDim = queryMaxWebglRenderDimension(renderer.getContext());
+    const systemSpecs = readBrowserSystemSpecs(
+      isMobileDevice,
+      isSoftwareGl,
+      isSoftwareGl ? 'fallback' : 'high',
+      maxRenderDim
     );
+    renderer.setPixelRatio(
+      computeTargetPixelRatio({
+        cssWidth: initW,
+        cssHeight: initH,
+        devicePixelRatio: window.devicePixelRatio || 1,
+        isMobileDevice,
+        isSoftwareGl,
+        gpuTier: isSoftwareGl ? 'fallback' : 'high',
+        maxRenderDim,
+        resolutionPreset: resPresetRef.current,
+        systemSpecs,
+      })
+    );
+    renderer.setSize(initW, initH);
     renderer.shadowMap.enabled = !isSoftwareGl && mode === 'surface';
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
@@ -1052,15 +1083,24 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
 
       // Balanced 3-point warm/cool outdoor lighting rig
       keyLight = new THREE.DirectionalLight(starColor, 2.85);
-      keyLight.castShadow = !isSoftwareGl;
+      const shadowSpec = computeShadowMapSpec(
+        isMobileDevice,
+        isSoftwareGl,
+        isSoftwareGl ? 'fallback' : 'high',
+        resPresetRef.current
+      );
+      keyLight.castShadow = shadowSpec.enabled;
       if (keyLight.castShadow) {
-        keyLight.shadow.mapSize.set(1024, 1024);
-        keyLight.shadow.camera.left = -48;
-        keyLight.shadow.camera.right = 48;
-        keyLight.shadow.camera.top = 48;
-        keyLight.shadow.camera.bottom = -48;
-        keyLight.shadow.bias = -0.0005;
-        keyLight.shadow.normalBias = 0.03;
+        keyLight.shadow.mapSize.set(shadowSpec.mapSize, shadowSpec.mapSize);
+        keyLight.shadow.camera.near = 1;
+        keyLight.shadow.camera.far = 180;
+        keyLight.shadow.camera.left = -42;
+        keyLight.shadow.camera.right = 42;
+        keyLight.shadow.camera.top = 42;
+        keyLight.shadow.camera.bottom = -42;
+        keyLight.shadow.bias = shadowSpec.bias;
+        keyLight.shadow.normalBias = shadowSpec.normalBias;
+        keyLight.shadow.radius = shadowSpec.radius;
       }
       scene.add(keyLight);
 
@@ -1470,6 +1510,19 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
       const h = Math.max(1, container.clientHeight || window.innerHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(
+        computeTargetPixelRatio({
+          cssWidth: w,
+          cssHeight: h,
+          devicePixelRatio: window.devicePixelRatio || 1,
+          isMobileDevice,
+          isSoftwareGl,
+          gpuTier: isSoftwareGl ? 'fallback' : 'high',
+          maxRenderDim,
+          resolutionPreset: resPresetRef.current,
+          systemSpecs,
+        })
+      );
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
@@ -1481,6 +1534,7 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
     let nextMeteorAt = 4.5;
     let meteorStartAt = -10;
     let prevCamMode: SurfaceCameraMode = camModeRef.current;
+    let lastResPreset: ResolutionPreset = resPresetRef.current;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1705,6 +1759,28 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
         controls.target.x = THREE.MathUtils.damp(controls.target.x, _tmpTarget.x, lambda, rawDt);
         controls.target.y = THREE.MathUtils.damp(controls.target.y, _tmpTarget.y, lambda, rawDt);
         controls.target.z = THREE.MathUtils.damp(controls.target.z, _tmpTarget.z, lambda, rawDt);
+      }
+
+      if (resPresetRef.current !== lastResPreset) {
+        lastResPreset = resPresetRef.current;
+        onResize();
+        if (keyLight && keyLight.castShadow) {
+          const nextShadow = computeShadowMapSpec(
+            isMobileDevice,
+            isSoftwareGl,
+            isSoftwareGl ? 'fallback' : 'high',
+            lastResPreset
+          );
+          if (nextShadow.enabled && keyLight.shadow.mapSize.x !== nextShadow.mapSize) {
+            keyLight.shadow.map?.dispose();
+            keyLight.shadow.map = null;
+            keyLight.shadow.mapSize.set(nextShadow.mapSize, nextShadow.mapSize);
+            keyLight.shadow.bias = nextShadow.bias;
+            keyLight.shadow.normalBias = nextShadow.normalBias;
+            keyLight.shadow.radius = nextShadow.radius;
+            renderer.shadowMap.needsUpdate = true;
+          }
+        }
       }
 
       controls.update();

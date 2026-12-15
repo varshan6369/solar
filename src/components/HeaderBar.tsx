@@ -7,6 +7,7 @@ import {
   Globe,
   Info,
   Layers,
+  Monitor,
   Navigation,
   Orbit,
   Palette,
@@ -19,6 +20,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { CameraMode, GraphicsTheme, ViewMode } from '../three/SolarSystemCanvas';
+import { RESOLUTION_PRESETS, type ResolutionPreset } from '../three/displayResolution';
 import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
 
 interface HeaderBarProps {
@@ -27,6 +29,10 @@ interface HeaderBarProps {
   cameraMode: CameraMode;
   helicalMode: boolean;
   graphicsTheme: GraphicsTheme;
+  resolutionPreset: ResolutionPreset;
+  fourKSupported: boolean;
+  fourKReason: string;
+  onChangeResolutionPreset: (preset: ResolutionPreset) => void;
   showOrbits: boolean;
   showBelts: boolean;
   showLabels: boolean;
@@ -119,6 +125,10 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
   cameraMode,
   helicalMode,
   graphicsTheme,
+  resolutionPreset,
+  fourKSupported,
+  fourKReason,
+  onChangeResolutionPreset,
   showOrbits,
   showBelts,
   showLabels,
@@ -563,6 +573,53 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
                     </span>
                     <span className="font-mono text-[11px] text-slate-300">{themeLabel}</span>
                   </button>
+
+                  <div className="px-2.5 pt-1.5 pb-1 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 text-slate-300">
+                        <Monitor className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                        <span>Resolution</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-sky-300 uppercase">
+                        {resolutionPreset === '4k' && !fourKSupported ? '1440p' : resolutionPreset}
+                      </span>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="Render resolution preset"
+                      className="grid grid-cols-5 gap-0.5 p-0.5 rounded-lg glass-segment"
+                    >
+                      {RESOLUTION_PRESETS.map((opt) => {
+                        const disabled = opt.id === '4k' && !fourKSupported;
+                        const active = resolutionPreset === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`resolution-${opt.id}-btn`}
+                            disabled={disabled}
+                            aria-pressed={active}
+                            title={disabled ? fourKReason : `Set render resolution to ${opt.label}`}
+                            onClick={() => onChangeResolutionPreset(opt.id)}
+                            className={`py-1 rounded-md text-[10px] font-mono transition-colors ${
+                              disabled
+                                ? 'text-slate-600 cursor-not-allowed'
+                                : active
+                                  ? 'glass-control-active text-sky-200 cursor-pointer'
+                                  : 'text-slate-300 hover:text-white hover:bg-white/[0.08] cursor-pointer'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] leading-snug text-slate-400/90">
+                      {fourKSupported
+                        ? fourKReason
+                        : `4K locked: ${fourKReason}`}
+                    </p>
+                  </div>
 
                   <button
                     type="button"

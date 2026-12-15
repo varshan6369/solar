@@ -124,6 +124,8 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   helicalMode,
   graphicsTheme,
   exposureMode,
+  resolutionPreset,
+  onResolutionMeta,
   selectedId,
   selectedStellarId,
   selectedLocalBodyId,
@@ -241,6 +243,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
     helicalMode,
     graphicsTheme,
     exposureMode,
+    resolutionPreset,
     selectedId,
     selectedStellarId,
     selectedLocalBodyId,
@@ -296,6 +299,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       helicalMode,
       graphicsTheme,
       exposureMode,
+      resolutionPreset,
       selectedId,
       selectedStellarId,
       selectedLocalBodyId,
@@ -665,6 +669,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
 
       const activeHandles = sceneHandles;
       activeHandlesRef.current = activeHandles;
+      onResolutionMeta?.(activeHandles.fourKSupport);
       getSolarDirRef.current = () => {
         if (!activeHandles.camera || !activeHandles.solarGroup) {
           return { x: 0.38, y: 0.34, z: 0.86 };

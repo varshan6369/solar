@@ -6,6 +6,8 @@ import {
 } from '../astronomy/planetsData';
 import { NAKED_EYE_MAG_LIMIT, STELLAR_CATALOG_BY_ID } from '../astronomy/stellarCatalog';
 import { stellarAudio } from './stellarAudio';
+import { computeBloomBufferSize, computeTargetPixelRatio } from './displayResolution';
+import { frameBudget } from './frameBudget';
 import {
   CanvasRuntimeProps,
   isExoticView,
@@ -665,18 +667,57 @@ export function createInputController(ctx: InputControllerContext): InputControl
 
   const handleResize = () => {
     const w = container.clientWidth || window.innerWidth;
-    const h = container.clientHeight || window.innerHeight;
+    const h = Math.max(1, container.clientHeight || window.innerHeight);
     cachedCanvasW = w;
     cachedCanvasH = h;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    const adaptiveTier =
+      frameBudget.tier === 'fallback' ? 2 : frameBudget.tier === 'low-power' ? 1 : 0;
+    const targetPr =
+      adaptiveTier === 2
+        ? 0.85
+        : adaptiveTier === 1
+          ? Math.min(
+              1,
+              computeTargetPixelRatio({
+                cssWidth: w,
+                cssHeight: h,
+                devicePixelRatio: window.devicePixelRatio || 1,
+                isMobileDevice: sceneHandles.isMobileDevice,
+                isSoftwareGl: sceneHandles.isSoftwareGl,
+                gpuTier: 'low-power',
+                maxRenderDim: sceneHandles.maxRenderDim,
+                resolutionPreset: propsRef.current.resolutionPreset ?? 'auto',
+                systemSpecs: sceneHandles.systemSpecs,
+              })
+            )
+          : computeTargetPixelRatio({
+              cssWidth: w,
+              cssHeight: h,
+              devicePixelRatio: window.devicePixelRatio || 1,
+              isMobileDevice: sceneHandles.isMobileDevice,
+              isSoftwareGl: sceneHandles.isSoftwareGl,
+              gpuTier: sceneHandles.initialGpuTier,
+              maxRenderDim: sceneHandles.maxRenderDim,
+              resolutionPreset: propsRef.current.resolutionPreset ?? 'auto',
+              systemSpecs: sceneHandles.systemSpecs,
+            });
+    sceneHandles.renderer.setPixelRatio(targetPr);
     sceneHandles.renderer.setSize(w, h);
-    if (sceneHandles.composer) sceneHandles.composer.setSize(w, h);
+    if (sceneHandles.composer) {
+      sceneHandles.composer.setPixelRatio(targetPr);
+      sceneHandles.composer.setSize(w, h);
+    }
     if (sceneHandles.bloomPass) {
-      sceneHandles.bloomPass.setSize(
-        Math.min(1280, Math.max(1, Math.floor(w * 0.5))),
-        Math.min(720, Math.max(1, Math.floor(h * 0.5)))
+      const bloomSize = computeBloomBufferSize(
+        w,
+        h,
+        targetPr,
+        sceneHandles.isMobileDevice,
+        adaptiveTier
       );
+      sceneHandles.bloomPass.setSize(bloomSize.width, bloomSize.height);
     }
   };
   const resizeObs = new ResizeObserver(handleResize);

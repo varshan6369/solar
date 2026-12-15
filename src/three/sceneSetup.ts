@@ -5,6 +5,15 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
+  computeBloomBufferSize,
+  computeShadowMapSpec,
+  computeTargetPixelRatio,
+  detectIsMobileDevice,
+  evaluateFourKSupport,
+  queryMaxWebglRenderDimension,
+  readBrowserSystemSpecs,
+} from './displayResolution';
+import {
   CELESTIAL_BODIES,
   EXOTIC_ORDER,
   MoonId,
@@ -146,7 +155,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
 
   const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const isMobileDevice = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  const isMobileDevice = detectIsMobileDevice();
   const gpuProbe = runStartupGpuProbe(isMobileDevice);
   const isSoftwareGl = gpuProbe.isSoftware;
   const initialGpuTier = gpuProbe.tier;
@@ -162,12 +171,38 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.14;
-  const maxDpr = isSoftwareGl ? 1 : isMobileDevice ? 1.5 : Math.min(window.devicePixelRatio, 2);
+  const maxRenderDim = queryMaxWebglRenderDimension(renderer.getContext());
+  const systemSpecs = readBrowserSystemSpecs(
+    isMobileDevice,
+    isSoftwareGl,
+    initialGpuTier,
+    maxRenderDim
+  );
+  const fourKSupport = evaluateFourKSupport(systemSpecs);
+  const initialResolutionPreset = propsRef.current.resolutionPreset ?? 'auto';
+  const maxDpr = computeTargetPixelRatio({
+    cssWidth: width,
+    cssHeight: height,
+    devicePixelRatio: window.devicePixelRatio || 1,
+    isMobileDevice,
+    isSoftwareGl,
+    gpuTier: initialGpuTier,
+    maxRenderDim,
+    resolutionPreset: initialResolutionPreset,
+    systemSpecs,
+  });
   renderer.setPixelRatio(maxDpr);
   renderer.setSize(width, height);
-  // Bounded PCFSoftShadowMap for Saturn ring-on-moon & Earth-Moon shadows (high GPU tier only)
-  renderer.shadowMap.enabled = !isSoftwareGl && initialGpuTier === 'high';
+  // Bounded PCFSoftShadowMap for Saturn ring-on-moon & Earth-Moon shadows (demand-driven for frame budget)
+  const shadowSpec = computeShadowMapSpec(
+    isMobileDevice,
+    isSoftwareGl,
+    initialGpuTier,
+    initialResolutionPreset
+  );
+  renderer.shadowMap.enabled = shadowSpec.enabled;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
 
   // Initialize Draco loader support immediately after WebGLRenderer creation
   initRepoAssetLoaders(renderer);
@@ -238,17 +273,22 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     const maxSamples =
       typeof gl2.MAX_SAMPLES === 'number' ? Number(gl2.getParameter(gl2.MAX_SAMPLES)) || 0 : 0;
     const hdrSamples = isMobileDevice ? Math.min(2, maxSamples) : Math.min(4, maxSamples);
-    hdrTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
-      samples: hdrSamples,
-    });
+    hdrTarget = new THREE.WebGLRenderTarget(
+      Math.max(1, Math.round(width * maxDpr)),
+      Math.max(1, Math.round(height * maxDpr)),
+      {
+        type: THREE.HalfFloatType,
+        samples: hdrSamples,
+      }
+    );
     composer = new EffectComposer(renderer, hdrTarget);
+    composer.setPixelRatio(maxDpr);
+    composer.setSize(width, height);
     composer.addPass(new RenderPass(scene, camera));
-    // Smooth half-res bloom buffer capped at 1280x720 keeps halos crisp on 1440p/4K displays
-    const bloomW = Math.min(1280, Math.max(1, Math.floor(width * 0.5)));
-    const bloomH = Math.min(720, Math.max(1, Math.floor(height * 0.5)));
+    // Half-res HDR bloom scaled up to 1920x1080 on 4K desktop PCs (1280x720 max on mobile)
+    const bloomSize = computeBloomBufferSize(width, height, maxDpr, isMobileDevice, 0);
     bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(bloomW, bloomH),
+      new THREE.Vector2(bloomSize.width, bloomSize.height),
       0.46,
       0.65,
       1.04
@@ -309,16 +349,19 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   // Intensity stays 0 outside focal range so global solarLight exposure is completely unchanged.
   const focalShadowLight = new THREE.DirectionalLight(0xfff4dd, 0.0);
   focalShadowLight.name = 'bounded-focal-shadow-light';
-  focalShadowLight.castShadow = !isSoftwareGl && initialGpuTier === 'high';
-  focalShadowLight.shadow.mapSize.set(1024, 1024);
-  focalShadowLight.shadow.camera.near = 0.5;
-  focalShadowLight.shadow.camera.far = 56;
+  focalShadowLight.castShadow = shadowSpec.enabled;
+  if (shadowSpec.enabled) {
+    focalShadowLight.shadow.mapSize.set(shadowSpec.mapSize, shadowSpec.mapSize);
+    focalShadowLight.shadow.bias = shadowSpec.bias;
+    focalShadowLight.shadow.normalBias = shadowSpec.normalBias;
+    focalShadowLight.shadow.radius = shadowSpec.radius;
+  }
+  focalShadowLight.shadow.camera.near = 4;
+  focalShadowLight.shadow.camera.far = 52;
   focalShadowLight.shadow.camera.left = -14;
   focalShadowLight.shadow.camera.right = 14;
   focalShadowLight.shadow.camera.top = 14;
   focalShadowLight.shadow.camera.bottom = -14;
-  focalShadowLight.shadow.bias = -0.0008;
-  focalShadowLight.shadow.normalBias = 0.03;
   solarGroup.add(focalShadowLight);
   solarGroup.add(focalShadowLight.target);
 
@@ -760,6 +803,10 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     viewportEl,
     prefersReducedMotion,
     isSoftwareGl,
+    isMobileDevice,
+    maxRenderDim,
+    systemSpecs,
+    fourKSupport,
     initialGpuTier,
     renderer,
     canvas,
