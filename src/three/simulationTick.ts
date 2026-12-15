@@ -24,6 +24,7 @@ import { createEphemerisSyncState, syncSolarEphemerisFrame } from './simEphemeri
 import { createSurfaceTilesController } from './simSurfaceTiles';
 import { projectAutoMarkersToDom } from './simAutoMarkers';
 import { emitHudSnapshot } from './simHudEmitter';
+import { updateKeplerianOrbitPulse } from './orbitPulseShader';
 import {
   computeSolarGalacticPosition,
   computeSpacetimeMetricTelemetry,
@@ -173,6 +174,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
     asteroidBelt,
     asteroidBeltPhysics,
     kuiperBelt,
+    kuiperBeltPhysics,
     sun,
     solarFlares,
     planets,
@@ -259,6 +261,20 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   const logZoomState = createLogZoomState();
   const asteroidRecoilScratch = new THREE.Vector3();
   const shipSolarPosScratch = new THREE.Vector3();
+  const beltObstaclePool = Array.from({ length: PLANET_ORDER.length }, () => ({
+    x: 0,
+    y: 0,
+    z: 0,
+    radius: 0,
+    restitution: 0.62,
+  }));
+  const beltObstaclesActive: Array<{
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    restitution: number;
+  }> = [];
   const collisionPool = createCollisionSpherePool(180);
   const colBodyWorldScratch = new THREE.Vector3();
   let focusEaseElapsed = 0;
@@ -482,8 +498,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             const w = renderer.domElement.clientWidth || window.innerWidth;
             const h = renderer.domElement.clientHeight || window.innerHeight;
             bloomPass.setSize(
-              Math.min(640, Math.max(1, Math.floor(w * 0.5))),
-              Math.min(360, Math.max(1, Math.floor(h * 0.5)))
+              Math.min(720, Math.max(1, Math.floor(w * 0.5))),
+              Math.min(405, Math.max(1, Math.floor(h * 0.5)))
             );
           }
         }
@@ -605,10 +621,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         curViewMode === 'neighborhood'
           ? nbControls.bloom
           : isVibrant
-            ? 0.56
+            ? 0.62
             : isSpectral
-              ? 0.48
-              : 0.36;
+              ? 0.52
+              : 0.42;
     }
 
     // Hold camera safely at the boundary while waiting for React to commit AND on the landing frame
@@ -1056,6 +1072,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       if (curViewMode === 'solar') {
         anchor.copy(solarGroup.position);
       } else if (curViewMode === 'milkyway' && targetDist < 90) {
+        ensureMilkyWayStage();
         getBodyWorldPos('solar-galactic', anchor);
       }
       controls.target.copy(anchor);
@@ -1742,13 +1759,11 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       kuiperBelt.visible = beltsVis && solarDetailAlpha > 0.14;
       if (dtSim > 0 && beltsVis && solarDetailAlpha > 0.14) {
         const beltDrift = Math.min(0.4, speedDays * dtSim * 0.0008);
-        // Rotate unified belt group so GLB buckets, sparks, and collision physics stay aligned
+        // Rotate unified belt groups so GLB buckets, sparks, and collision physics stay aligned
         asteroidBelt.rotation.y -= beltDrift * 0.92;
-        for (let i = 0; i < kuiperBelt.children.length; i++) {
-          kuiperBelt.children[i].rotation.y -= beltDrift * (0.16 - i * 0.025);
-        }
+        kuiperBelt.rotation.y -= beltDrift * 0.14;
       }
-      if (asteroidBelt.visible) {
+      if (asteroidBelt.visible || kuiperBelt.visible) {
         const shipInSolar = Boolean(propsRef.current.spaceship?.active) && curCamMode === 'free';
         if (shipInSolar) {
           camera.getWorldDirection(scratch.forward);
@@ -1757,16 +1772,62 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             .addScaledVector(scratch.forward, Math.max(1.85, camera.near * 14.0))
             .sub(solarGroup.position);
         }
-        const impacts = asteroidBeltPhysics.step({
-          dt: rawDt,
-          shipActive: shipInSolar,
-          shipSolarPos: shipSolarPosScratch,
-          shipSolarVel: inputController.freeVelocity,
-          outShipRecoil: asteroidRecoilScratch,
-          shipRadius: 1.18,
-        });
-        if (impacts > 0 && shipInSolar) {
-          inputController.freeVelocity.add(asteroidRecoilScratch);
+        const fillBeltObstacles = (rotY: number, invScale: number, restitution: number) => {
+          beltObstaclesActive.length = 0;
+          const bCos = Math.cos(-rotY);
+          const bSin = Math.sin(-rotY);
+          let countIdx = 0;
+          for (const pId of PLANET_ORDER) {
+            const stP = latestStates[pId];
+            const pData = CELESTIAL_BODIES[pId];
+            if (!stP || !pData) continue;
+            const slot = beltObstaclePool[countIdx++];
+            slot.x = (stP.sceneX * bCos + stP.sceneZ * bSin) * invScale;
+            slot.y = stP.sceneY * invScale;
+            slot.z = (-stP.sceneX * bSin + stP.sceneZ * bCos) * invScale;
+            slot.radius = pData.sceneRadius * invScale;
+            slot.restitution = restitution;
+            beltObstaclesActive.push(slot);
+          }
+          return beltObstaclesActive;
+        };
+        if (asteroidBelt.visible) {
+          const obs = fillBeltObstacles(
+            asteroidBelt.rotation.y,
+            1 / Math.max(0.05, asteroidBelt.scale.x || 1),
+            0.62
+          );
+          const impacts = asteroidBeltPhysics.step({
+            dt: rawDt,
+            shipActive: shipInSolar,
+            shipSolarPos: shipSolarPosScratch,
+            shipSolarVel: inputController.freeVelocity,
+            outShipRecoil: asteroidRecoilScratch,
+            shipRadius: 1.18,
+            obstacles: obs,
+          });
+          if (impacts > 0 && shipInSolar) {
+            inputController.freeVelocity.add(asteroidRecoilScratch);
+          }
+        }
+        if (kuiperBelt.visible) {
+          const obs = fillBeltObstacles(
+            kuiperBelt.rotation.y,
+            1 / Math.max(0.05, kuiperBelt.scale.x || 1),
+            0.68
+          );
+          const kImpacts = kuiperBeltPhysics.step({
+            dt: rawDt,
+            shipActive: shipInSolar,
+            shipSolarPos: shipSolarPosScratch,
+            shipSolarVel: inputController.freeVelocity,
+            outShipRecoil: asteroidRecoilScratch,
+            shipRadius: 1.18,
+            obstacles: obs,
+          });
+          if (kImpacts > 0 && shipInSolar) {
+            inputController.freeVelocity.add(asteroidRecoilScratch);
+          }
         }
       }
 
@@ -1834,6 +1895,19 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         p.root.scale.setScalar(THREE.MathUtils.damp(curScale, targetPlanetScale, 8, rawDt));
         p.orbitLine.visible = orbitsVis && solarDetailAlpha > 0.02;
 
+        // Perceptually compressed inverse-square solar exposure (r^-0.22 anchored at 1 AU = 1.0):
+        // Mercury ~1.23×, Earth 1.00×, Jupiter ~0.70×, Saturn ~0.61×, Neptune ~0.47×.
+        // Raw 1/r² spans ~6,028× across Mercury→Neptune and blacks out the outer system without auto-exposure.
+        const surfMat = p.surfaceMesh.material;
+        if (surfMat instanceof THREE.MeshStandardMaterial) {
+          const solarExposure = THREE.MathUtils.clamp(
+            Math.pow(Math.max(0.25, st.distanceAU || 1), -0.22),
+            0.45,
+            1.35
+          );
+          surfMat.color.setScalar(solarExposure);
+        }
+
         if (isSpectral) {
           p.orbitMaterial.color.setHex(
             id === 'earth' ? 0x34d399 : id === 'mars' ? 0xfb7185 : id === 'jupiter' ? 0xfbbf24 : 0x38bdf8
@@ -1847,9 +1921,15 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         const baseOrbitOp = isVibrant ? 0.42 : 0.28;
         p.orbitMaterial.opacity = THREE.MathUtils.damp(
           p.orbitMaterial.opacity,
-          (isSel ? 0.92 : isHov ? 0.68 : baseOrbitOp) * solarDetailAlpha,
+          (isSel ? 0.94 : isHov ? 0.72 : baseOrbitOp) * solarDetailAlpha,
           10,
           rawDt
+        );
+        updateKeplerianOrbitPulse(
+          p.orbitMaterial,
+          ambientTime,
+          isSel ? 1.0 : isHov ? 0.62 : 0.14,
+          prefersReducedMotion
         );
 
         const reticleOp = (isSel ? 0.9 : isHov ? 0.58 : 0.0) * solarDetailAlpha;
@@ -2033,10 +2113,10 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         spacecraft.cassini.modelGroup.lookAt(junoFocusScratch);
       }
 
-      // Voyager 1 spin-stabilized roll & live JPL Horizons propagated interstellar escape
+      // Voyager 1 spin-stabilized roll & epoch-driven escape (visual range clamped 10–749 AU)
       spacecraft.voyager1.modelGroup.rotation.z = elapsedVisual * 0.14;
       const v1Prop = propagateMissionState('voyager1', simJd);
-      const v1Scale = THREE.MathUtils.clamp(v1Prop.distanceAU / 166.4, 0.22, 3.2);
+      const v1Scale = THREE.MathUtils.clamp(v1Prop.distanceAU / 166.4, 0.06, 4.5);
       spacecraft.voyager1.root.position.set(
         v1Prop.sceneDir[0] * 181 * v1Scale,
         v1Prop.sceneDir[1] * 181 * v1Scale + Math.sin(elapsedVisual * 0.35) * 0.22,
@@ -3521,40 +3601,14 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       prevClusterDist = 0;
     }
 
-    const dpr = renderer.getPixelRatio();
-    if (starfield.points.visible) {
-      const parallaxGain =
-        curViewMode === 'solar' && !isWarping
-          ? THREE.MathUtils.smoothstep(solarCamDistSun, 360, 740)
-          : 1.0;
-      const mwCamDist = curViewMode === 'milkyway' ? camera.position.length() : 0;
-      const nbCamDist = curViewMode === 'neighborhood' ? camera.position.length() : 0;
-      // Fade out inner Milky Way band AND individual local stars cleanly as camera exits the galaxy
-      const extragalacticMix =
-        curViewMode === 'milkyway'
-          ? THREE.MathUtils.smoothstep(mwCamDist, 42, 165)
-          : 0.0;
-      const starGlobalOpacity =
-        curViewMode === 'milkyway'
-          ? 1.0 - THREE.MathUtils.smoothstep(mwCamDist, 85, 320) * 0.94
-          : 1.0;
-      // Dark-adapted exposure: reveal more faint deep-field stars as camera zooms OUT
-      const starDensityBoost =
-        curViewMode === 'solar'
-          ? 0.22 + THREE.MathUtils.smoothstep(solarCamDistSun, 28, 560) * 0.78
-          : curViewMode === 'neighborhood'
-            ? 0.45 + THREE.MathUtils.smoothstep(nbCamDist, 16, 480) * 0.55
-            : curViewMode === 'milkyway'
-              ? 0.82 + THREE.MathUtils.smoothstep(mwCamDist, 30, 260) * 0.18
-              : 0.75;
-      // Compute active spaceship update first so real relativistic beta feeds the real starfield shader
-      const activeShipStatePre = propsRef.current.spaceship ?? DEFAULT_SPACESHIP_STATE;
-      if (activeShipStatePre.active && !playerShip) {
-        playerShip = createPlayerSpaceshipRig(scene, renderer);
-      }
-      let starRelBeta = 0;
-      if (playerShip) {
-        const shipStep = playerShip.update({
+    // Always update active spaceship & telemetry regardless of starfield visibility (fixes freeze in extragalactic tiers)
+    const activeShipStatePre = propsRef.current.spaceship ?? DEFAULT_SPACESHIP_STATE;
+    if (activeShipStatePre.active && !playerShip) {
+      playerShip = createPlayerSpaceshipRig(scene, renderer);
+    }
+    let starRelBeta = 0;
+    if (playerShip) {
+      const shipStep = playerShip.update({
           camera,
           rawDt,
           ambientTime,
@@ -3691,6 +3745,32 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           propsRef.current.onSpaceshipTelemetry(shipStep.telemetry);
         }
       }
+    const dpr = renderer.getPixelRatio();
+    if (starfield.points.visible) {
+      const parallaxGain =
+        curViewMode === 'solar' && !isWarping
+          ? THREE.MathUtils.smoothstep(solarCamDistSun, 360, 740)
+          : 1.0;
+      const mwCamDist = curViewMode === 'milkyway' ? camera.position.length() : 0;
+      const nbCamDist = curViewMode === 'neighborhood' ? camera.position.length() : 0;
+      // Fade out inner Milky Way band AND individual local stars cleanly as camera exits the galaxy
+      const extragalacticMix =
+        curViewMode === 'milkyway'
+          ? THREE.MathUtils.smoothstep(mwCamDist, 42, 165)
+          : 0.0;
+      const starGlobalOpacity =
+        curViewMode === 'milkyway'
+          ? 1.0 - THREE.MathUtils.smoothstep(mwCamDist, 85, 320) * 0.94
+          : 1.0;
+      // Dark-adapted exposure: reveal more faint deep-field stars as camera zooms OUT
+      const starDensityBoost =
+        curViewMode === 'solar'
+          ? 0.22 + THREE.MathUtils.smoothstep(solarCamDistSun, 28, 560) * 0.78
+          : curViewMode === 'neighborhood'
+            ? 0.45 + THREE.MathUtils.smoothstep(nbCamDist, 16, 480) * 0.55
+            : curViewMode === 'milkyway'
+              ? 0.82 + THREE.MathUtils.smoothstep(mwCamDist, 30, 260) * 0.18
+              : 0.75;
       camera.getWorldDirection(scratch.forward);
       if (!prefersReducedMotion && warpState.active) {
         const wu = Math.min(1, Math.max(0, warpState.progress));
@@ -3726,9 +3806,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       );
     }
 
-    // Progressive HiPS / HEALPix all-sky survey plates aligned to ICRS J2000
+    // Progressive HiPS / HEALPix all-sky survey plates aligned to ICRS J2000 (inside Milky Way only)
     hipsSkyDome.update(
-      curViewMode === 'universe' ? 'minimal-stars' : (propsRef.current.skySurvey ?? 'dss2-color'),
+      isExtragalactic ? 'minimal-stars' : (propsRef.current.skySurvey ?? 'dss2-color'),
       camera,
       now
     );

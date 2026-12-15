@@ -241,7 +241,11 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
       className="pointer-events-none fixed inset-0 z-30 select-none"
     >
       {/* Toggleable Precision Flight Deck Avionics Overlay */}
-      <FlightDeckHud telemetry={telemetry} visible={flightDeckOpen} />
+      <FlightDeckHud
+        telemetry={telemetry}
+        visible={flightDeckOpen}
+        hideTelemetry={fleetMenuOpen || viewMenuOpen}
+      />
 
       {/* First-Person Cockpit Canopy Struts (Cockpit view only) */}
       {isCockpit && (
@@ -350,7 +354,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
       </div>
 
       {/* TOP-LEFT CORNER: Tier Label + 13-Vehicle Fleet Selector + View */}
-      <div className="pointer-events-auto fixed top-3.5 left-3.5 sm:top-4 sm:left-5 flex flex-col gap-1.5 items-start">
+      <div className="pointer-events-auto fixed top-3.5 left-3.5 sm:top-4 sm:left-5 z-40 flex flex-col gap-1.5 items-start">
         <div className="flex items-center gap-2 text-xs">
           <Rocket className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
           <span className="font-display font-semibold tracking-tight text-white drop-shadow">
@@ -378,6 +382,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
               onClick={(e) => {
                 e.currentTarget.blur();
                 setFleetMenuOpen((v) => !v);
+                setViewMenuOpen(false);
                 setWarpMenuOpen(false);
               }}
               aria-expanded={fleetMenuOpen}
@@ -397,7 +402,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
             </button>
 
             {fleetMenuOpen && (
-              <div className="absolute left-0 top-full mt-2 w-64 max-h-[62vh] overflow-y-auto rounded-2xl glass-panel-elevated p-1.5 space-y-0.5 z-40">
+              <div className="absolute left-0 top-full mt-2 w-64 max-h-[calc(100vh-236px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated p-1.5 space-y-0.5 z-50">
                 <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400">
                   Fleet · Rockets &amp; Satellites ({SHIP_HULL_CATALOG.length})
                 </div>
@@ -455,7 +460,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
             </button>
 
             {viewMenuOpen && (
-              <div className="absolute left-0 top-full mt-2 w-44 rounded-2xl glass-panel-elevated p-1.5 space-y-0.5 z-40">
+              <div className="absolute left-0 top-full mt-2 w-44 max-h-[calc(100vh-236px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated p-1.5 space-y-0.5 z-50">
                 <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400">
                   Camera View (V)
                 </div>
@@ -514,7 +519,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
       </div>
 
       {/* TOP-RIGHT CORNER: Flight Deck Toggle + Warp Map Popover + Exit Ship */}
-      <div className="pointer-events-auto fixed top-3.5 right-3.5 sm:top-4 sm:right-5 flex items-center gap-2">
+      <div className="pointer-events-auto fixed top-3.5 right-3.5 sm:top-4 sm:right-5 z-40 flex items-center gap-2">
         <button
           type="button"
           onClick={(e) => {
@@ -539,6 +544,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
               e.currentTarget.blur();
               setWarpMenuOpen((v) => !v);
               setFleetMenuOpen(false);
+              setViewMenuOpen(false);
             }}
             aria-expanded={warpMenuOpen}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-medium transition-colors cursor-pointer ${
@@ -552,7 +558,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
           </button>
 
           {warpMenuOpen && (
-            <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl glass-panel-elevated p-1.5 space-y-0.5 z-40">
+            <div className="absolute right-0 top-full mt-2 w-56 max-h-[calc(100vh-140px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated p-1.5 space-y-0.5 z-50">
               <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400">
                 Jump to Tier (Keys 1–8)
               </div>
@@ -601,7 +607,7 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
       </div>
 
       {/* BOTTOM-LEFT CORNER: Speedometer, Relativistic β Factor, Throttle & Triggers */}
-      <div className="pointer-events-auto fixed bottom-4 left-3.5 sm:bottom-5 sm:left-5 w-[240px] flex flex-col gap-2">
+      <div className="pointer-events-auto fixed bottom-4 left-3.5 sm:bottom-5 sm:left-5 z-20 w-[240px] flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-2">
           <div
             className={`font-mono tabular-nums text-xl sm:text-2xl font-semibold tracking-tight drop-shadow ${

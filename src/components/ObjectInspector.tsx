@@ -77,7 +77,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
     <aside
       aria-label={`Object telemetry for ${entry.name}`}
       data-testid="neighborhood-object-inspector"
-      className="fixed top-[68px] right-4 z-20 w-[340px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-13.5rem)] flex flex-col rounded-2xl glass-panel-elevated overflow-hidden"
+      className="fixed top-[72px] right-3 sm:right-4 z-20 w-[340px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-260px)] flex flex-col rounded-2xl glass-panel-elevated overflow-hidden"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2 px-4 py-3 border-b border-white/[0.08] bg-white/[0.03]">
@@ -217,7 +217,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
 
         {/* Measured Shader Physics & Active Scale Mode Summary */}
         {phys && (
-          <div className="p-2.5 rounded-lg border border-slate-800 bg-[#0B1220] space-y-1.5 text-[11px]">
+          <div className="p-2.5 rounded-lg border-none bg-white/[0.08] space-y-1.5 text-[11px]">
             <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
               <span>SHADER PHYSICS</span>
               <span className="text-sky-300">
@@ -489,17 +489,17 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
         />
 
         {/* Authoritative Source Citation */}
-        <div className="p-2.5 rounded-lg bg-[#0A101D] border border-slate-800 flex items-start justify-between gap-2">
+        <div className="p-2.5 rounded-xl bg-white/[0.08] flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-[10px] font-mono uppercase text-slate-400">Source Citation</div>
-            <div className="text-[11px] font-medium text-sky-300 mt-0.5">{entry.sourceName}</div>
-            <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">{entry.sourceDetails}</p>
+            <div className="text-[10px] font-mono uppercase text-white/65">Source Citation</div>
+            <div className="text-[11px] font-medium text-sky-200 mt-0.5">{entry.sourceName}</div>
+            <p className="text-[10px] text-white/70 mt-0.5 leading-relaxed">{entry.sourceDetails}</p>
           </div>
           <a
             href={entry.sourceUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-700 bg-[#070B14] text-[10px] font-mono text-slate-200 hover:text-white hover:border-sky-400/50 shrink-0"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full glass-control text-[10px] font-mono text-white/90 hover:text-white shrink-0"
           >
             <span>Ref</span>
             <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />

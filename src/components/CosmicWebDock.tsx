@@ -54,7 +54,7 @@ export const CosmicWebDock: React.FC<CosmicWebDockProps> = ({
     <div
       ref={rootRef}
       data-testid="cosmic-web-dock"
-      className="fixed bottom-[64px] left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 pointer-events-auto"
+      className="relative z-20 pointer-events-auto max-w-[calc(100vw-1rem)] flex flex-col items-center gap-2"
     >
       {tuneOpen && (
         <div className="glass-panel-elevated w-[290px] sm:w-[320px] rounded-2xl p-3.5 text-xs text-slate-200 space-y-3">

@@ -30,7 +30,7 @@ import {
   createDeepSpaceNebulaDome,
   createEclipticReferenceGroup,
   createGravityWellGrid,
-  createKuiperBeltInstanced,
+  createKuiperBeltWithPhysics,
   createSolarFlareParticles,
   createSolarWindParticles,
   createSunAssembly,
@@ -77,6 +77,70 @@ export interface SceneSetupOptions {
   onContextLostChange: (lost: boolean) => void;
 }
 
+/**
+ * Generates a lightweight, zero-fetch deep-space equirectangular PMREM environment map
+ * so metallic spacecraft (gold foil, titanium trusses, HGA dishes, solar arrays) render
+ * with crisp specular reflections from frame 1 — even before svs_milkyway_1k.exr finishes
+ * decoding or when the EXR flag is disabled.
+ */
+function createDeepSpaceIblEnv(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget | null {
+  try {
+    const w = 128;
+    const h = 64;
+    const data = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      const v = (y + 0.5) / h;
+      const theta = v * Math.PI; // 0 = north pole, pi = south pole
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+      for (let x = 0; x < w; x++) {
+        const u = (x + 0.5) / w;
+        const phi = u * Math.PI * 2;
+        const dx = sinT * Math.cos(phi);
+        const dy = cosT;
+        const dz = sinT * Math.sin(phi);
+
+        // Tilted Milky Way galactic band (soft cool-blue & warm dust core)
+        const galPlane = Math.abs(dy * 0.86 + dx * 0.34 - dz * 0.38);
+        const band = Math.exp(-galPlane * galPlane * 16.0);
+        const coreDir = Math.max(0, dx * 0.65 + dz * 0.72 - dy * 0.24);
+        const core = Math.pow(coreDir, 6.0) * band;
+
+        // Restrained directional solar specular lobe for gold-foil & metal edge highlights
+        const sunDir = Math.max(0, dx * 0.76 + dy * 0.38 + dz * 0.52);
+        const sunSpec = Math.pow(sunDir, 28.0);
+        const sunHalo = Math.pow(sunDir, 5.0);
+
+        // Subtle cool starlight bounce so dark metallic silhouettes retain readable form
+        const r = Math.min(255, Math.round(14 + band * 54 + core * 95 + sunHalo * 52 + sunSpec * 235));
+        const g = Math.min(255, Math.round(18 + band * 68 + core * 88 + sunHalo * 48 + sunSpec * 222));
+        const b = Math.min(255, Math.round(28 + band * 96 + core * 82 + sunHalo * 40 + sunSpec * 198));
+
+        const idx = (y * w + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = 255;
+      }
+    }
+    const equirect = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+    equirect.colorSpace = THREE.SRGBColorSpace;
+    equirect.mapping = THREE.EquirectangularReflectionMapping;
+    equirect.minFilter = THREE.LinearFilter;
+    equirect.magFilter = THREE.LinearFilter;
+    equirect.needsUpdate = true;
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const rt = pmrem.fromEquirectangular(equirect);
+    equirect.dispose();
+    pmrem.dispose();
+    return rt;
+  } catch {
+    return null;
+  }
+}
+
 export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles {
   const { container, viewportEl, propsRef, transitionRef, onContextLostChange } = options;
 
@@ -91,14 +155,14 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const height = container.clientHeight || window.innerHeight;
 
   const renderer = new THREE.WebGLRenderer({
-    // EffectComposer renders into its own HDR target on GPU; skip redundant backbuffer MSAA resolve
-    antialias: false,
+    // GPU EffectComposer renders into its own HDR target; keep native AA on software WebGL (no composer)
+    antialias: isSoftwareGl,
     powerPreference: 'high-performance',
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
-  const maxDpr = isSoftwareGl ? 1 : isMobileDevice ? 1.25 : Math.min(window.devicePixelRatio, 1.5);
+  renderer.toneMappingExposure = 1.14;
+  const maxDpr = isSoftwareGl ? 1 : isMobileDevice ? 1.5 : Math.min(window.devicePixelRatio, 2);
   renderer.setPixelRatio(maxDpr);
   renderer.setSize(width, height);
   // No light in the scene casts shadow maps; keep shadowMap disabled to avoid dead shader/pass cost
@@ -130,16 +194,20 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const scene = new THREE.Scene();
   const bgColor = new THREE.Color(0x000000);
   scene.background = bgColor;
-  scene.fog = new THREE.FogExp2(0x000000, 0.00018);
+  // Vacuum of space: zero atmospheric fog (FogExp2 previously dimmed distant bodies by ~43% at maxDistance)
+  scene.fog = null;
 
-  // Deep-space vacuum baseline (no studio environment box).
-  // SVS 1K Milky Way EXR IBL loads asynchronously only when enableSvsSpaceIbl is enabled.
-  const envTex: THREE.Texture | null = null;
-  scene.environment = null;
+  // Instant deep-space PMREM IBL on frame 1 so metallic spacecraft never render black;
+  // upgraded automatically when svs_milkyway_1k.exr finishes loading in pr45Runtime.
+  let fallbackEnvRt: THREE.WebGLRenderTarget | null = createDeepSpaceIblEnv(renderer);
+  let envTex: THREE.Texture | null = fallbackEnvRt?.texture ?? null;
+  scene.environment = envTex;
+  scene.environmentIntensity = 1.15;
+
+  // Visualization fill light scoped strictly to solarGroup below (never leaks into TON 618 / Cosmic Web)
   const vizFillLight = new THREE.HemisphereLight(0x8aa4d6, 0x161922, VIZ_FILL_INTENSITY);
   vizFillLight.name = 'visualization-fill-light';
   vizFillLight.userData.disclosure = VIZ_FILL_DISCLOSURE;
-  scene.add(vizFillLight);
 
   const initialSolarDist = OVERVIEW_CAM_POS.distanceTo(OVERVIEW_TARGET);
   const initialFrustum = computeDynamicCameraFrustum({
@@ -165,21 +233,24 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   let composer: EffectComposer | null = null;
   let bloomPass: UnrealBloomPass | null = null;
   if (!isSoftwareGl) {
-    const hdrSamples = isMobileDevice || maxDpr > 1.25 ? 0 : 2;
+    const gl2 = renderer.getContext() as WebGL2RenderingContext;
+    const maxSamples =
+      typeof gl2.MAX_SAMPLES === 'number' ? Number(gl2.getParameter(gl2.MAX_SAMPLES)) || 0 : 0;
+    const hdrSamples = isMobileDevice ? Math.min(2, maxSamples) : Math.min(4, maxSamples);
     hdrTarget = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
       samples: hdrSamples,
     });
     composer = new EffectComposer(renderer, hdrTarget);
     composer.addPass(new RenderPass(scene, camera));
-    // Capped bloom buffer (max 640x360) cuts GPU Gaussian fill-rate dramatically on 1440p/4K screens
-    const bloomW = Math.min(640, Math.max(1, Math.floor(width * 0.5)));
-    const bloomH = Math.min(360, Math.max(1, Math.floor(height * 0.5)));
+    // Smooth half-res bloom buffer capped at 960x540 keeps planet limbs, corona & stars razor crisp
+    const bloomW = Math.min(960, Math.max(1, Math.floor(width * 0.5)));
+    const bloomH = Math.min(540, Math.max(1, Math.floor(height * 0.5)));
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(bloomW, bloomH),
-      0.42,
-      0.6,
-      1.06
+      0.46,
+      0.65,
+      1.04
     );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
@@ -226,9 +297,12 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   solarGroup.name = 'solar-system-stage';
   scene.add(solarGroup);
 
-  const solarLight = new THREE.PointLight(0xfff4dd, 3.25, 0, 0);
+  const solarLight = new THREE.PointLight(0xfff4dd, 3.65, 0, 0);
   solarLight.position.set(0, 0, 0);
+  solarLight.userData.disclosure =
+    'Compressed solar exposure (r^-0.22 anchored at 1 AU; not raw 1/r² inverse-square falloff)';
   solarGroup.add(solarLight);
+  solarGroup.add(vizFillLight);
 
   const initialJd = dateToJulianDate(new Date());
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -247,7 +321,8 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const asteroidBelt = asteroidBeltPhysics.group;
   solarGroup.add(asteroidBelt);
 
-  const kuiperBelt = createKuiperBeltInstanced(520);
+  const kuiperBeltPhysics = createKuiperBeltWithPhysics(520);
+  const kuiperBelt = kuiperBeltPhysics.group;
   solarGroup.add(kuiperBelt);
 
   const sun = createSunAssembly();
@@ -319,13 +394,14 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   planets.saturn?.root.add(cassiniOrbitGroup);
 
   const voyagerInitProp = propagateMissionState('voyager1', initialJd);
-  const voyagerInitScale = THREE.MathUtils.clamp(voyagerInitProp.distanceAU / 166.4, 0.22, 3.2);
+  const voyagerInitScale = THREE.MathUtils.clamp(voyagerInitProp.distanceAU / 166.4, 0.06, 4.5);
   const voyagerBasePos = new THREE.Vector3(
     voyagerInitProp.sceneDir[0] * 181 * voyagerInitScale,
     voyagerInitProp.sceneDir[1] * 181 * voyagerInitScale,
     voyagerInitProp.sceneDir[2] * 181 * voyagerInitScale
   );
   spacecraft.voyager1.root.position.copy(voyagerBasePos);
+  spacecraft.voyager1.root.userData.epochRangeNote = 'Visual distance clamped to 10–749 AU';
   spacecraft.voyager1.modelGroup.lookAt(0, 0, 0);
   solarGroup.add(spacecraft.voyager1.root);
 
@@ -354,6 +430,13 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     moonMap,
     initialJd,
     initialGpuTier,
+    onEnvReady: (exrEnvTex) => {
+      envTex = exrEnvTex;
+      if (fallbackEnvRt) {
+        fallbackEnvRt.dispose();
+        fallbackEnvRt = null;
+      }
+    },
   });
 
   const solarSkyBridge = createSolarSkyBridge();
@@ -629,6 +712,11 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     neighborhoodStage?.dispose();
     extragalacticStage?.dispose();
     pr45Runtime.dispose();
+    if (fallbackEnvRt) {
+      fallbackEnvRt.dispose();
+      fallbackEnvRt = null;
+    }
+    envTex = null;
     hdrTarget?.dispose();
     composer?.dispose();
     scene.traverse((obj) => {
@@ -657,7 +745,10 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     renderer,
     canvas,
     scene,
-    envTex,
+    get envTex() {
+      return envTex;
+    },
+    getEnvTex: () => envTex,
     vizFillLight,
     camera,
     hdrTarget,
@@ -676,6 +767,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     asteroidBelt,
     asteroidBeltPhysics,
     kuiperBelt,
+    kuiperBeltPhysics,
     sun,
     solarFlares,
     planets,

@@ -78,21 +78,21 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
   };
 
   return (
-    <div ref={rootRef} className="pointer-events-auto relative flex flex-col items-center">
+    <div ref={rootRef} className="pointer-events-auto relative z-30 flex flex-col items-center px-2">
       {guideOpen && (
         <div
           role="dialog"
           aria-label="Observatory Guide"
-          className="mb-2 w-[min(92vw,390px)] bg-[#04070f]/94 backdrop-blur-md border border-white/[0.14] px-4 py-3.5 text-left text-[12px] leading-relaxed text-slate-200"
+          className="absolute bottom-full mb-2.5 left-1/2 -translate-x-1/2 w-[min(92vw,400px)] rounded-2xl glass-panel-elevated px-4 py-3.5 text-left text-[12px] leading-relaxed text-slate-200 z-40"
         >
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/[0.09]">
-            <h3 className="text-[13px] font-semibold text-slate-50 tracking-tight">
+          <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-white/[0.1]">
+            <h3 className="font-display text-[13px] font-semibold text-white tracking-tight">
               Observatory guide
             </h3>
             <button
               type="button"
               onClick={() => setGuideOpen(false)}
-              className="min-h-[28px] px-2 text-[11px] text-slate-400 hover:text-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-300/70"
+              className="min-h-[28px] px-2.5 rounded-lg text-[11px] glass-control text-slate-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               Close
             </button>
@@ -122,7 +122,13 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
                 Switch real sky plates between visible color (DSS2), near-infrared (2MASS), or stars only. Near Mars, switch Viking true-color albedo with MOLA elevation relief.
               </dd>
             </div>
-            <div className="pt-1 border-t border-white/[0.08] font-mono text-[10.5px] text-slate-400 tabular-nums">
+            <div>
+              <dt className="font-medium text-amber-200">Solar Lighting (Compressed)</dt>
+              <dd className="text-slate-300/90">
+                Uses compressed heliocentric exposure (r<sup>−0.22</sup>, not raw 1/r²) so Mercury and Venus pop brighter while Jupiter–Neptune stay visible instead of dropping 6,028× into black.
+              </dd>
+            </div>
+            <div className="pt-1.5 border-t border-white/[0.08] font-mono text-[10.5px] text-slate-400 tabular-nums">
               AU = Earth–Sun distance · m/s² = gravity/drag · kg/m³ = air density · TTI = time to impact
             </div>
           </dl>
@@ -131,10 +137,10 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
 
       <div
         data-testid="observatory-provenance-strip"
-        className="flex items-center max-w-[calc(100vw-16px)] overflow-x-auto bg-[#04070f]/84 backdrop-blur-md border border-white/[0.11] text-[11px] font-medium text-slate-200 scrollbar-none"
+        className="flex items-center max-w-[calc(100vw-1rem)] overflow-x-auto scrollbar-none glass-panel rounded-full px-1 text-[10.5px] font-medium text-white/90"
       >
         <div
-          className="flex items-center gap-1.5 min-h-[40px] sm:min-h-[32px] px-2.5 border-r border-white/[0.09] whitespace-nowrap shrink-0"
+          className="flex items-center gap-1.5 min-h-[34px] sm:min-h-[28px] px-2.5 whitespace-nowrap shrink-0"
           title={
             isLive
               ? `Live JPL Horizons state vectors (${ephemerisFrame === 'ssb' ? 'SSB 500@0' : 'Heliocentric 500@10'})`
@@ -143,7 +149,7 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
         >
           <span
             className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-              isLive ? 'bg-emerald-400' : 'bg-amber-400/90'
+              isLive ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]' : 'bg-amber-400/90'
             }`}
             aria-hidden="true"
           />
@@ -155,7 +161,7 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
         <button
           type="button"
           onClick={onToggleScaleMode}
-          className={`min-h-[40px] sm:min-h-[32px] px-2.5 border-r border-white/[0.09] whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70 ${
+          className={`min-h-[34px] sm:min-h-[28px] px-2.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70 ${
             scaleMode === 'true-1to1' ? 'text-sky-200' : 'text-slate-300'
           }`}
         >
@@ -165,7 +171,7 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
         <button
           type="button"
           onClick={onToggleEphemerisFrame}
-          className={`min-h-[40px] sm:min-h-[32px] px-2.5 border-r border-white/[0.09] whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70 ${
+          className={`min-h-[34px] sm:min-h-[28px] px-2.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70 ${
             ephemerisFrame === 'ssb' ? 'text-sky-200' : 'text-slate-200'
           }`}
         >
@@ -175,7 +181,7 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
         <button
           type="button"
           onClick={onCycleMarkerMode}
-          className="min-h-[40px] sm:min-h-[32px] px-2.5 border-r border-white/[0.09] whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.07] text-slate-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70"
+          className="min-h-[34px] sm:min-h-[28px] px-2.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.09] text-slate-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70"
         >
           Markers: {MARKER_LABELS[markerMode]}
         </button>
@@ -183,7 +189,7 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
         <button
           type="button"
           onClick={handleCycleSurvey}
-          className="min-h-[40px] sm:min-h-[32px] px-2.5 border-r border-white/[0.09] whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.07] text-sky-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70"
+          className="min-h-[34px] sm:min-h-[28px] px-2.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.09] text-sky-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70"
         >
           Sky: {SURVEY_LABELS[skySurvey]}
         </button>
@@ -191,7 +197,7 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
         <button
           type="button"
           onClick={onToggleMarsLayer}
-          className={`min-h-[40px] sm:min-h-[32px] px-2.5 border-r border-white/[0.09] whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70 ${
+          className={`min-h-[34px] sm:min-h-[28px] px-2.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70 ${
             marsLayer === 'mars-mola' ? 'text-amber-200' : 'text-slate-200'
           }`}
         >
@@ -203,8 +209,8 @@ export const ObservatoryProvenanceStrip: React.FC<ObservatoryProvenanceStripProp
           onClick={() => setGuideOpen((v) => !v)}
           aria-expanded={guideOpen}
           aria-label="Open observatory guide"
-          className={`min-h-[40px] min-w-[40px] sm:min-h-[32px] sm:min-w-[32px] px-2.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70 ${
-            guideOpen ? 'bg-white/[0.1] text-sky-200' : 'text-slate-300'
+          className={`min-h-[34px] min-w-[34px] sm:min-h-[28px] sm:min-w-[30px] px-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-white/[0.1] rounded-r-xl focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-300/70 ${
+            guideOpen ? 'bg-sky-400/18 text-sky-200' : 'text-slate-300'
           }`}
         >
           ?

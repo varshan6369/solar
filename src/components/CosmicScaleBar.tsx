@@ -94,7 +94,7 @@ export const CosmicScaleBar: React.FC<CosmicScaleBarProps> = ({
   return (
     <div
       data-testid="cosmic-scale-bar"
-      className="fixed bottom-0 inset-x-0 z-30 pointer-events-auto glass-bar border-t border-white/12 px-3 sm:px-6 py-2 select-none"
+      className="relative w-full z-10 pointer-events-auto glass-bar px-3 sm:px-6 py-2 select-none"
     >
       <div className="max-w-[1440px] mx-auto flex flex-col gap-1.5">
         {isOnLadder && showStory && (

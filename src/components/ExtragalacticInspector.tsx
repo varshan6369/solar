@@ -38,7 +38,7 @@ export const ExtragalacticInspector: React.FC<ExtragalacticInspectorProps> = ({
   return (
     <aside
       data-testid="extragalactic-inspector"
-      className="fixed top-[68px] right-3 sm:right-5 z-30 w-[min(324px,calc(100vw-24px))] glass-panel-elevated rounded-2xl text-slate-100 overflow-hidden pointer-events-auto"
+      className="fixed top-[72px] right-3 sm:right-5 z-30 w-[min(324px,calc(100vw-24px))] max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll glass-panel-elevated rounded-2xl text-slate-100 pointer-events-auto"
     >
       {/* Accent hairline */}
       <div className="h-[2px] w-full" style={{ backgroundColor: entry.accentHex }} />
@@ -136,7 +136,7 @@ export const ExtragalacticInspector: React.FC<ExtragalacticInspectorProps> = ({
           <button
             type="button"
             onClick={() => onFocus(entry.id)}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-xs font-medium text-white transition-colors cursor-pointer"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full glass-control text-xs font-medium text-white cursor-pointer"
           >
             <Crosshair className="w-3.5 h-3.5 text-sky-300" />
             <span>Center View</span>

@@ -206,7 +206,7 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
 
   return (
     <header className="pointer-events-none fixed top-0 inset-x-0 z-30 px-2 sm:px-5 pt-2.5 sm:pt-3">
-      <div className="pointer-events-auto max-w-[1440px] mx-auto glass-panel rounded-2xl px-2 sm:px-5 h-12 flex items-center justify-between gap-1.5 sm:gap-5">
+      <div className="pointer-events-auto max-w-[1440px] mx-auto glass-panel rounded-full px-3 sm:px-5 h-12 flex items-center justify-between gap-1.5 sm:gap-5">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
@@ -413,269 +413,281 @@ const HeaderBarInner: React.FC<HeaderBarProps> = ({
               <span className="absolute inset-x-0 -bottom-[1px] h-[2px] rounded-full bg-sky-400" />
             )}
           </button>
-
-          {hasSelection && (
-            <button
-              type="button"
-              onClick={onReturnOverview}
-              className="hidden lg:inline-flex items-center gap-1 py-1.5 text-amber-300 hover:text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Compass className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Overview</span>
-            </button>
-          )}
         </nav>
 
-        {/* Zone 3: Clean Glass Utilities */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-
-          <button
-            type="button"
-            data-testid="camera-mode-btn"
-            onClick={onToggleCameraMode}
-            aria-pressed={cameraMode === 'free'}
-            title="Switch between Orbit and Free Fly camera (F)"
-            className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              cameraMode === 'free'
-                ? 'glass-control-amber'
-                : 'glass-control text-slate-200 hover:text-white'
-            }`}
-          >
-            {cameraMode === 'free' ? (
-              <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
-            ) : (
-              <Orbit className="w-3.5 h-3.5" aria-hidden="true" />
-            )}
-            <span>{cameraMode === 'free' ? 'Free Fly' : 'Orbit'}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="spaceship-pilot-btn"
-            onClick={onToggleSpaceship}
-            aria-pressed={spaceshipActive}
-            title="Pilot a 3D spaceship across the 8-tier universe (P)"
-            className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              spaceshipActive
-                ? 'glass-control-active text-white'
-                : 'glass-control text-slate-200 hover:text-white'
-            }`}
-          >
-            <Rocket className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{spaceshipActive ? 'Piloting' : 'Fly Ship'}</span>
-          </button>
-
-          {/* View & Layers Popover */}
-          <div ref={layersRef} className="relative shrink-0">
+        {/* Zone 3: Logically Grouped Frosted Glass Controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Group A: Flight & Camera */}
+          <div className="flex items-center gap-1 p-0.5 rounded-xl glass-segment">
             <button
               type="button"
-              data-testid="layers-menu-btn"
-              onClick={() => {
-                setLayersMenuOpen((v) => !v);
-                setDeepMenuOpen(false);
-              }}
-              aria-expanded={layersMenuOpen}
-              title="Display layers, color profile, audio & credits"
-              className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                layersMenuOpen
-                  ? 'glass-control-active'
-                  : 'glass-control text-slate-200 hover:text-white'
+              data-testid="camera-mode-btn"
+              onClick={onToggleCameraMode}
+              aria-pressed={cameraMode === 'free'}
+              title="Switch between Orbit and Free Fly camera (F)"
+              className={`hidden sm:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[9px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                cameraMode === 'free'
+                  ? 'glass-control-amber'
+                  : 'text-slate-200 hover:text-white hover:bg-white/[0.08]'
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">View</span>
+              {cameraMode === 'free' ? (
+                <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Orbit className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span className="hidden lg:inline">{cameraMode === 'free' ? 'Free Fly' : 'Orbit'}</span>
             </button>
 
-            {layersMenuOpen && (
-              <div className="absolute right-0 top-full mt-3 w-64 rounded-2xl glass-panel-elevated p-2 z-40 space-y-0.5 text-xs">
-                <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
-                  Scene Layers
-                </div>
-                {[
-                  { label: 'Orbit Lines', active: showOrbits, onClick: onToggleOrbits, show: !isDeepSpace },
-                  { label: 'Asteroid & Kuiper Belts', active: showBelts, onClick: onToggleBelts, show: viewMode === 'solar' },
-                  { label: 'Object Labels', active: showLabels, onClick: onToggleLabels, show: true },
-                  { label: 'Velocity & Gravity Vectors', active: showVectors, onClick: onToggleVectors, show: viewMode === 'solar' || viewMode === 'milkyway' },
-                  { label: 'Helical Vortex Path', active: helicalMode, onClick: onToggleHelical, show: viewMode === 'solar' },
-                  { label: 'Spacetime Gravity Well', active: showGravityWell, onClick: onToggleGravityWell, show: viewMode === 'solar' },
-                  { label: 'Constellations', active: showConstellations, onClick: onToggleConstellations, show: viewMode === 'milkyway' },
-                ]
-                  .filter((i) => i.show)
-                  .map((row) => (
+            <button
+              type="button"
+              data-testid="spaceship-pilot-btn"
+              onClick={onToggleSpaceship}
+              aria-pressed={spaceshipActive}
+              title="Pilot a 3D spaceship across the 8-tier universe (P)"
+              className={`inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-[9px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                spaceshipActive
+                  ? 'glass-control-active text-white'
+                  : 'text-slate-200 hover:text-white hover:bg-white/[0.08]'
+              }`}
+            >
+              <Rocket className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden lg:inline">{spaceshipActive ? 'Piloting' : 'Fly Ship'}</span>
+            </button>
+          </div>
+
+          {/* Group B: Observatory View & Tools */}
+          <div className="flex items-center gap-1 p-0.5 rounded-xl glass-segment">
+            <div ref={layersRef} className="relative shrink-0">
+              <button
+                type="button"
+                data-testid="layers-menu-btn"
+                onClick={() => {
+                  setLayersMenuOpen((v) => !v);
+                  setDeepMenuOpen(false);
+                }}
+                aria-expanded={layersMenuOpen}
+                title="Display layers, color profile, audio & credits"
+                className={`inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-[9px] text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                  layersMenuOpen
+                    ? 'glass-control-active'
+                    : 'text-slate-200 hover:text-white hover:bg-white/[0.08]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden md:inline">View</span>
+              </button>
+
+              {layersMenuOpen && (
+                <div className="absolute right-0 top-full mt-3 w-64 rounded-2xl glass-panel-elevated p-2 z-40 space-y-0.5 text-xs">
+                  <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
+                    Scene Layers
+                  </div>
+                  {[
+                    { label: 'Orbit Lines', active: showOrbits, onClick: onToggleOrbits, show: !isDeepSpace },
+                    { label: 'Asteroid & Kuiper Belts', active: showBelts, onClick: onToggleBelts, show: viewMode === 'solar' },
+                    { label: 'Object Labels', active: showLabels, onClick: onToggleLabels, show: true },
+                    { label: 'Velocity & Gravity Vectors', active: showVectors, onClick: onToggleVectors, show: viewMode === 'solar' || viewMode === 'milkyway' },
+                    { label: 'Helical Vortex Path', active: helicalMode, onClick: onToggleHelical, show: viewMode === 'solar' },
+                    { label: 'Spacetime Gravity Well', active: showGravityWell, onClick: onToggleGravityWell, show: viewMode === 'solar' },
+                    { label: 'Constellations', active: showConstellations, onClick: onToggleConstellations, show: viewMode === 'milkyway' },
+                  ]
+                    .filter((i) => i.show)
+                    .map((row) => (
+                      <button
+                        key={row.label}
+                        type="button"
+                        onClick={row.onClick}
+                        aria-pressed={row.active}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
+                      >
+                        <span>{row.label}</span>
+                        <span
+                          className={`font-mono text-[11px] ${
+                            row.active ? 'text-sky-300 font-medium' : 'text-slate-500'
+                          }`}
+                        >
+                          {row.active ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                    ))}
+
+                  {viewMode !== 'neighborhood' && !isExtragalactic && (
                     <button
-                      key={row.label}
                       type="button"
-                      onClick={row.onClick}
-                      aria-pressed={row.active}
+                      data-testid="spacetime-matrix-btn"
+                      onClick={onToggleSpacetimeMatrix}
+                      aria-pressed={showSpacetimeMatrix}
                       className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
                     >
-                      <span>{row.label}</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Box className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                        <span>3D Spacetime Matrix</span>
+                      </span>
                       <span
                         className={`font-mono text-[11px] ${
-                          row.active ? 'text-sky-300 font-medium' : 'text-slate-500'
+                          showSpacetimeMatrix ? 'text-sky-300 font-medium' : 'text-slate-500'
                         }`}
                       >
-                        {row.active ? 'On' : 'Off'}
+                        {showSpacetimeMatrix ? 'On' : 'Off'}
                       </span>
                     </button>
-                  ))}
+                  )}
 
-                {viewMode !== 'neighborhood' && !isExtragalactic && (
+                  {hasSelection && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLayersMenuOpen(false);
+                        onReturnOverview();
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-amber-200 hover:bg-amber-400/10 transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Compass className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                        <span>Return to Overview</span>
+                      </span>
+                    </button>
+                  )}
+
+                  <div className="my-1.5 mx-1.5 h-px glass-divider" />
+
                   <button
                     type="button"
-                    data-testid="spacetime-matrix-btn"
-                    onClick={onToggleSpacetimeMatrix}
-                    aria-pressed={showSpacetimeMatrix}
+                    onClick={onCycleTheme}
                     className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-1.5">
-                      <Box className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                      <span>3D Spacetime Matrix</span>
+                      <Palette className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                      <span>Color Profile</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-300">{themeLabel}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onSyncLive}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <RotateCcw className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                      <span>Sync Live UTC</span>
                     </span>
                     <span
                       className={`font-mono text-[11px] ${
-                        showSpacetimeMatrix ? 'text-sky-300 font-medium' : 'text-slate-500'
+                        isLiveMode ? 'text-sky-300 font-medium' : 'text-slate-400'
                       }`}
                     >
-                      {showSpacetimeMatrix ? 'On' : 'Off'}
+                      {isLiveMode ? 'Live' : 'Sync'}
                     </span>
                   </button>
-                )}
 
-                <div className="my-1.5 mx-1.5 h-px glass-divider" />
-
-                <button
-                  type="button"
-                  onClick={onCycleTheme}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Palette className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                    <span>Color Profile</span>
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-300">{themeLabel}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onSyncLive}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <RotateCcw className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                    <span>Sync Live UTC</span>
-                  </span>
-                  <span
-                    className={`font-mono text-[11px] ${
-                      isLiveMode ? 'text-sky-300 font-medium' : 'text-slate-400'
-                    }`}
+                  <button
+                    type="button"
+                    data-testid="audio-mute-btn"
+                    onClick={onToggleAudioMute}
+                    aria-pressed={audioMuted}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
                   >
-                    {isLiveMode ? 'Live' : 'Sync'}
-                  </span>
-                </button>
+                    <span className="inline-flex items-center gap-1.5">
+                      {audioMuted ? (
+                        <VolumeX className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5 text-teal-300" aria-hidden="true" />
+                      )}
+                      <span>Soundscape</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400">
+                      {audioMuted ? 'Muted' : 'On'}
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  data-testid="audio-mute-btn"
-                  onClick={onToggleAudioMute}
-                  aria-pressed={audioMuted}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    {audioMuted ? (
-                      <VolumeX className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5 text-teal-300" aria-hidden="true" />
-                    )}
-                    <span>Soundscape</span>
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-400">
-                    {audioMuted ? 'Muted' : 'On'}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLayersMenuOpen(false);
+                      onOpenCredits();
+                    }}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Info className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                      <span>Sources & Credits</span>
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLayersMenuOpen(false);
-                    onOpenCredits();
-                  }}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[9px] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Info className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                    <span>Sources & Credits</span>
-                  </span>
-                </button>
-              </div>
-            )}
+            <button
+              type="button"
+              data-testid="observatory-tools-btn"
+              onClick={onToggleTools}
+              aria-pressed={toolsOpen}
+              title="Observatory Tools: Mission Planner, NASA Trek Tiles, Gaia DR3, Profiles & Sync"
+              className={`inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-[9px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                toolsOpen
+                  ? 'glass-control-active text-white'
+                  : 'text-slate-200 hover:text-white hover:bg-white/[0.08]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+              <span className="hidden lg:inline">Tools</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            data-testid="observatory-tools-btn"
-            onClick={onToggleTools}
-            aria-pressed={toolsOpen}
-            title="Observatory Tools: Mission Planner, NASA Trek Tiles, Gaia DR3, Profiles & Sync"
-            className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              toolsOpen
-                ? 'glass-control-active text-white'
-                : 'glass-control text-slate-200 hover:text-white'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-            <span className="hidden lg:inline">Tools</span>
-          </button>
+          {/* Group C: Saved, Rooms & Live Feeds */}
+          <div className="flex items-center gap-1 p-0.5 rounded-xl glass-segment">
+            <button
+              type="button"
+              data-testid="bookmarks-btn"
+              onClick={onToggleBookmarks}
+              aria-pressed={bookmarksOpen}
+              title="Saved bookmarks and custom multi-stop tours"
+              className={`inline-flex items-center gap-1.5 h-7 px-2 rounded-[9px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                bookmarksOpen
+                  ? 'glass-control-active'
+                  : 'text-slate-200 hover:text-white hover:bg-white/[0.08]'
+              }`}
+            >
+              <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden xl:inline">Saved</span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="bookmarks-btn"
-            onClick={onToggleBookmarks}
-            aria-pressed={bookmarksOpen}
-            title="Saved bookmarks and custom multi-stop tours"
-            className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              bookmarksOpen
-                ? 'glass-control-active'
-                : 'glass-control text-slate-200 hover:text-white'
-            }`}
-          >
-            <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden xl:inline">Saved</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="together-btn"
-            onClick={onToggleTogether}
-            aria-pressed={togetherOpen}
-            title="Explore together in a shared real-time room"
-            className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              togetherOpen
-                ? 'glass-control-active'
-                : roomPeerCount > 0
-                  ? 'glass-control-amber'
-                  : 'glass-control text-slate-200 hover:text-white'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden md:inline">
-              {roomPeerCount > 0 ? `Room (${roomPeerCount})` : 'Together'}
-            </span>
-          </button>
+            <button
+              type="button"
+              data-testid="together-btn"
+              onClick={onToggleTogether}
+              aria-pressed={togetherOpen}
+              title="Explore together in a shared real-time room"
+              className={`inline-flex items-center gap-1.5 h-7 px-2 rounded-[9px] text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                togetherOpen
+                  ? 'glass-control-active'
+                  : roomPeerCount > 0
+                    ? 'glass-control-amber'
+                    : 'text-slate-200 hover:text-white hover:bg-white/[0.08]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden xl:inline">
+                {roomPeerCount > 0 ? `Room (${roomPeerCount})` : 'Together'}
+              </span>
+            </button>
+          </div>
 
           <button
             type="button"
             data-testid="live-feeds-btn"
             onClick={onToggleLiveFeeds}
             aria-pressed={liveFeedsOpen}
-            className={`inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
               liveFeedsOpen
-                ? 'bg-sky-400 text-slate-950 border border-sky-300'
+                ? 'bg-sky-400 text-slate-950 border border-sky-300 shadow-[0_0_16px_rgba(56,189,248,0.4)]'
                 : 'glass-control-active hover:bg-sky-400/28'
             }`}
           >
             <Radio className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Live Feeds</span>
+            <span className="hidden sm:inline">Live</span>
           </button>
         </div>
       </div>

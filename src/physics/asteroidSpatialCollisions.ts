@@ -49,176 +49,261 @@ export function stepAsteroidMutualCollisions(params: {
   hash: SpatialHashBuffers;
   dt: number;
   restitution?: number;
+  friction?: number;
   onlyActivePairs?: boolean;
   obstacles?: ReadonlyArray<SolidBodyObstacle>;
   onImpact?: (ev: AsteroidImpactEvent) => void;
   outDirtyBuckets?: Uint8Array;
+  outDirtyIndices?: number[];
 }): number {
   const {
     state,
     hash,
     dt,
     restitution = 0.65,
+    friction = 0.42,
     onlyActivePairs = false,
     obstacles = [],
     onImpact,
     outDirtyBuckets,
+    outDirtyIndices,
   } = params;
 
   const n = state.count;
-  if (n <= 1 || dt <= 0) return 0;
+  if (n === 0 || dt <= 0) return 0;
 
-  const { cellHeads, nextIdx, tableSize, cellSize } = hash;
-  const mask = tableSize - 1;
-  const invCell = 1 / cellSize;
-
-  // 1. Reset heads in O(tableSize) without allocating
-  cellHeads.fill(-1);
-
-  // 2. Insert asteroids into spatial hash
-  for (let i = 0; i < n; i++) {
-    if (onlyActivePairs && state.active[i] === 0) {
-      nextIdx[i] = -1;
-      continue;
-    }
-    const i3 = i * 3;
-    const cx = Math.floor(state.pos[i3] * invCell);
-    const cy = Math.floor(state.pos[i3 + 1] * invCell);
-    const cz = Math.floor(state.pos[i3 + 2] * invCell);
-    const bucket = hashCell(cx, cy, cz, mask);
-    nextIdx[i] = cellHeads[bucket];
-    cellHeads[bucket] = i;
-  }
-
+  const maxW = 11;
+  const maxWSq = maxW * maxW;
   let collisions = 0;
 
-  // 3. Query 27 neighboring cells for each candidate asteroid
-  for (let i = 0; i < n; i++) {
-    if (onlyActivePairs && state.active[i] === 0) continue;
-    const i3 = i * 3;
-    let xi = state.pos[i3];
-    let yi = state.pos[i3 + 1];
-    let zi = state.pos[i3 + 2];
-    const ri = state.radius[i];
-    const mi = Math.max(1e-6, state.mass[i]);
+  if (n > 1) {
+    const { cellHeads, nextIdx, tableSize, cellSize } = hash;
+    const mask = tableSize - 1;
+    const invCell = 1 / cellSize;
 
-    const cx = Math.floor(xi * invCell);
-    const cy = Math.floor(yi * invCell);
-    const cz = Math.floor(zi * invCell);
+    // 1. Reset heads in O(tableSize) without allocating
+    cellHeads.fill(-1);
 
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          let j = cellHeads[hashCell(cx + dx, cy + dy, cz + dz, mask)];
-          while (j !== -1) {
-            if (j > i) {
-              const j3 = j * 3;
-              const rx = state.pos[j3] - xi;
-              const ry = state.pos[j3 + 1] - yi;
-              const rz = state.pos[j3 + 2] - zi;
-              const minDist = ri + state.radius[j];
-              const distSq = rx * rx + ry * ry + rz * rz;
+    // 2. Insert asteroids into spatial hash
+    for (let i = 0; i < n; i++) {
+      if (onlyActivePairs && state.active[i] === 0) {
+        nextIdx[i] = -1;
+        continue;
+      }
+      const i3 = i * 3;
+      const cx = Math.floor(state.pos[i3] * invCell);
+      const cy = Math.floor(state.pos[i3 + 1] * invCell);
+      const cz = Math.floor(state.pos[i3 + 2] * invCell);
+      const bucket = hashCell(cx, cy, cz, mask);
+      nextIdx[i] = cellHeads[bucket];
+      cellHeads[bucket] = i;
+    }
 
-              if (distSq < minDist * minDist) {
-                const dist = Math.sqrt(Math.max(distSq, 1e-10));
-                const nx = dist > 1e-6 ? rx / dist : 1;
-                const ny = dist > 1e-6 ? ry / dist : 0;
-                const nz = dist > 1e-6 ? rz / dist : 0;
+    // 3. Query 27 neighboring cells for each candidate asteroid
+    for (let i = 0; i < n; i++) {
+      if (onlyActivePairs && state.active[i] === 0) continue;
+      const i3 = i * 3;
+      let xi = state.pos[i3];
+      let yi = state.pos[i3 + 1];
+      let zi = state.pos[i3 + 2];
+      const ri = Math.max(0.02, state.radius[i]);
+      const mi = Math.max(1e-6, state.mass[i]);
+      const invMi = 1 / mi;
+      // Solid sphere moment of inertia I = (2/5) m r^2 -> invI = 2.5 / (m r^2)
+      const invIi = 2.5 / (mi * ri * ri);
 
-                const mj = Math.max(1e-6, state.mass[j]);
-                const invMi = 1 / mi;
-                const invMj = 1 / mj;
-                const invMassSum = invMi + invMj;
+      const cx = Math.floor(xi * invCell);
+      const cy = Math.floor(yi * invCell);
+      const cz = Math.floor(zi * invCell);
 
-                // Positional separation proportional to inverse mass
-                const overlap = minDist - dist;
-                const sepScale = overlap / invMassSum;
-                xi -= nx * sepScale * invMi;
-                yi -= ny * sepScale * invMi;
-                zi -= nz * sepScale * invMi;
-                state.pos[i3] = xi;
-                state.pos[i3 + 1] = yi;
-                state.pos[i3 + 2] = zi;
-                state.pos[j3] += nx * sepScale * invMj;
-                state.pos[j3 + 1] += ny * sepScale * invMj;
-                state.pos[j3 + 2] += nz * sepScale * invMj;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            let j = cellHeads[hashCell(cx + dx, cy + dy, cz + dz, mask)];
+            while (j !== -1) {
+              if (j > i) {
+                const j3 = j * 3;
+                const rx = state.pos[j3] - xi;
+                const ry = state.pos[j3 + 1] - yi;
+                const rz = state.pos[j3 + 2] - zi;
+                const rj = Math.max(0.02, state.radius[j]);
+                const minDist = ri + rj;
+                const distSq = rx * rx + ry * ry + rz * rz;
 
-                // Normal impulse conserving linear momentum exactly
-                const rvx = state.vel[j3] - state.vel[i3];
-                const rvy = state.vel[j3 + 1] - state.vel[i3 + 1];
-                const rvz = state.vel[j3 + 2] - state.vel[i3 + 2];
-                const velAlongNormal = rvx * nx + rvy * ny + rvz * nz;
+                if (distSq < minDist * minDist) {
+                  const dist = Math.sqrt(Math.max(distSq, 1e-10));
+                  const nx = dist > 1e-6 ? rx / dist : 1;
+                  const ny = dist > 1e-6 ? ry / dist : 0;
+                  const nz = dist > 1e-6 ? rz / dist : 0;
 
-                if (velAlongNormal < 0) {
-                  const jImpulse = (-(1 + restitution) * velAlongNormal) / invMassSum;
-                  const impX = jImpulse * nx;
-                  const impY = jImpulse * ny;
-                  const impZ = jImpulse * nz;
+                  const mj = Math.max(1e-6, state.mass[j]);
+                  const invMj = 1 / mj;
+                  const invIj = 2.5 / (mj * rj * rj);
+                  const invMassSum = invMi + invMj;
 
-                  state.vel[i3] -= impX * invMi;
-                  state.vel[i3 + 1] -= impY * invMi;
-                  state.vel[i3 + 2] -= impZ * invMi;
-                  state.vel[j3] += impX * invMj;
-                  state.vel[j3 + 1] += impY * invMj;
-                  state.vel[j3 + 2] += impZ * invMj;
+                  // Positional separation proportional to inverse mass
+                  const overlap = minDist - dist;
+                  const sepScale = overlap / invMassSum;
+                  xi -= nx * sepScale * invMi;
+                  yi -= ny * sepScale * invMi;
+                  zi -= nz * sepScale * invMi;
+                  state.pos[i3] = xi;
+                  state.pos[i3 + 1] = yi;
+                  state.pos[i3 + 2] = zi;
+                  state.pos[j3] += nx * sepScale * invMj;
+                  state.pos[j3 + 1] += ny * sepScale * invMj;
+                  state.pos[j3 + 2] += nz * sepScale * invMj;
 
-                  // Grazing spin/tumble excitation from tangential velocity
-                  const tx = rvx - velAlongNormal * nx;
-                  const ty = rvy - velAlongNormal * ny;
-                  const tz = rvz - velAlongNormal * nz;
-                  const spinScale = 0.35 / Math.max(0.1, minDist);
-                  state.angVel[i3] += (ny * tz - nz * ty) * spinScale;
-                  state.angVel[i3 + 1] += (nz * tx - nx * tz) * spinScale;
-                  state.angVel[i3 + 2] += (nx * ty - ny * tx) * spinScale;
-                  state.angVel[j3] -= (ny * tz - nz * ty) * spinScale;
-                  state.angVel[j3 + 1] -= (nz * tx - nx * tz) * spinScale;
-                  state.angVel[j3 + 2] -= (nx * ty - ny * tx) * spinScale;
+                  // Lever arms from each body center to the contact point
+                  const rix = nx * ri;
+                  const riy = ny * ri;
+                  const riz = nz * ri;
+                  const rjx = -nx * rj;
+                  const rjy = -ny * rj;
+                  const rjz = -nz * rj;
 
-                  const impactSpeed = -velAlongNormal;
-                  if (impactSpeed > 0.05) {
-                    state.active[i] = 1;
-                    state.active[j] = 1;
-                    state.hitFlash[i] = Math.min(1, state.hitFlash[i] + 0.85);
-                    state.hitFlash[j] = Math.min(1, state.hitFlash[j] + 0.85);
-                    if (outDirtyBuckets) {
-                      const bi = state.bucketIdx[i];
-                      const bj = state.bucketIdx[j];
-                      if (bi >= 0 && bi < outDirtyBuckets.length) outDirtyBuckets[bi] = 1;
-                      if (bj >= 0 && bj < outDirtyBuckets.length) outDirtyBuckets[bj] = 1;
+                  // Contact-point velocities v + ω × r
+                  const wix = state.angVel[i3];
+                  const wiy = state.angVel[i3 + 1];
+                  const wiz = state.angVel[i3 + 2];
+                  const wjx = state.angVel[j3];
+                  const wjy = state.angVel[j3 + 1];
+                  const wjz = state.angVel[j3 + 2];
+
+                  const vix = state.vel[i3] + (wiy * riz - wiz * riy);
+                  const viy = state.vel[i3 + 1] + (wiz * rix - wix * riz);
+                  const viz = state.vel[i3 + 2] + (wix * riy - wiy * rix);
+
+                  const vjx = state.vel[j3] + (wjy * rjz - wjz * rjy);
+                  const vjy = state.vel[j3 + 1] + (wjz * rjx - wjx * rjz);
+                  const vjz = state.vel[j3 + 2] + (wjx * rjy - wjy * rjx);
+
+                  const rvx = vjx - vix;
+                  const rvy = vjy - viy;
+                  const rvz = vjz - viz;
+                  const velAlongNormal = rvx * nx + rvy * ny + rvz * nz;
+
+                  if (velAlongNormal < 0) {
+                    // Normal restitution impulse (conserves total linear momentum exactly)
+                    const jn = (-(1 + restitution) * velAlongNormal) / invMassSum;
+                    const impX = jn * nx;
+                    const impY = jn * ny;
+                    const impZ = jn * nz;
+
+                    state.vel[i3] -= impX * invMi;
+                    state.vel[i3 + 1] -= impY * invMi;
+                    state.vel[i3 + 2] -= impZ * invMi;
+                    state.vel[j3] += impX * invMj;
+                    state.vel[j3 + 1] += impY * invMj;
+                    state.vel[j3 + 2] += impZ * invMj;
+
+                    // Coulomb tangential friction impulse + exact lever-arm torque (conserves L & J)
+                    const txRaw = rvx - velAlongNormal * nx;
+                    const tyRaw = rvy - velAlongNormal * ny;
+                    const tzRaw = rvz - velAlongNormal * nz;
+                    const tLen = Math.hypot(txRaw, tyRaw, tzRaw);
+                    if (tLen > 1e-6 && friction > 0) {
+                      const tx = txRaw / tLen;
+                      const ty = tyRaw / tLen;
+                      const tz = tzRaw / tLen;
+
+                      // For spheres, r_k × t has magnitude r_k perpendicular to contact normal
+                      const effInvMassT = invMassSum + ri * ri * invIi + rj * rj * invIj;
+                      const jtRaw = -tLen / effInvMassT;
+                      const maxJt = friction * jn;
+                      const jt = jtRaw < -maxJt ? -maxJt : jtRaw > maxJt ? maxJt : jtRaw;
+
+                      const fImpX = jt * tx;
+                      const fImpY = jt * ty;
+                      const fImpZ = jt * tz;
+
+                      state.vel[i3] -= fImpX * invMi;
+                      state.vel[i3 + 1] -= fImpY * invMi;
+                      state.vel[i3 + 2] -= fImpZ * invMi;
+                      state.vel[j3] += fImpX * invMj;
+                      state.vel[j3 + 1] += fImpY * invMj;
+                      state.vel[j3 + 2] += fImpZ * invMj;
+
+                      // Angular impulse: Δω_i = I_i⁻¹ (r_i × (-fImp)), Δω_j = I_j⁻¹ (r_j × (+fImp))
+                      state.angVel[i3] -= (riy * fImpZ - riz * fImpY) * invIi;
+                      state.angVel[i3 + 1] -= (riz * fImpX - rix * fImpZ) * invIi;
+                      state.angVel[i3 + 2] -= (rix * fImpY - riy * fImpX) * invIi;
+                      state.angVel[j3] += (rjy * fImpZ - rjz * fImpY) * invIj;
+                      state.angVel[j3 + 1] += (rjz * fImpX - rjx * fImpZ) * invIj;
+                      state.angVel[j3 + 2] += (rjx * fImpY - rjy * fImpX) * invIj;
+
+                      const wiSq =
+                        state.angVel[i3] * state.angVel[i3] +
+                        state.angVel[i3 + 1] * state.angVel[i3 + 1] +
+                        state.angVel[i3 + 2] * state.angVel[i3 + 2];
+                      if (wiSq > maxWSq) {
+                        const s = maxW / Math.sqrt(wiSq);
+                        state.angVel[i3] *= s;
+                        state.angVel[i3 + 1] *= s;
+                        state.angVel[i3 + 2] *= s;
+                      }
+                      const wjSq =
+                        state.angVel[j3] * state.angVel[j3] +
+                        state.angVel[j3 + 1] * state.angVel[j3 + 1] +
+                        state.angVel[j3 + 2] * state.angVel[j3 + 2];
+                      if (wjSq > maxWSq) {
+                        const s = maxW / Math.sqrt(wjSq);
+                        state.angVel[j3] *= s;
+                        state.angVel[j3 + 1] *= s;
+                        state.angVel[j3 + 2] *= s;
+                      }
                     }
-                    if (onImpact) {
-                      onImpact({
-                        x: xi + nx * ri,
-                        y: yi + ny * ri,
-                        z: zi + nz * ri,
-                        nx,
-                        ny,
-                        nz,
-                        speed: impactSpeed,
-                      });
+
+                    const impactSpeed = -velAlongNormal;
+                    if (impactSpeed > 0.05) {
+                      state.active[i] = 1;
+                      state.active[j] = 1;
+                      state.hitFlash[i] = Math.min(1, state.hitFlash[i] + 0.85);
+                      state.hitFlash[j] = Math.min(1, state.hitFlash[j] + 0.85);
+                      if (outDirtyBuckets) {
+                        const bi = state.bucketIdx[i];
+                        const bj = state.bucketIdx[j];
+                        if (bi >= 0 && bi < outDirtyBuckets.length) outDirtyBuckets[bi] = 1;
+                        if (bj >= 0 && bj < outDirtyBuckets.length) outDirtyBuckets[bj] = 1;
+                      }
+                      if (outDirtyIndices) {
+                        outDirtyIndices.push(i, j);
+                      }
+                      if (onImpact) {
+                        onImpact({
+                          x: xi + rix,
+                          y: yi + riy,
+                          z: zi + riz,
+                          nx,
+                          ny,
+                          nz,
+                          speed: impactSpeed,
+                        });
+                      }
                     }
+                    collisions++;
                   }
-                  collisions++;
                 }
               }
+              j = nextIdx[j];
             }
-            j = nextIdx[j];
           }
         }
       }
     }
   }
 
-  // 4. Resolve asteroid vs solid planetary/lunar obstacle impacts
+  // 4. Resolve asteroid vs solid planetary/lunar obstacle impacts with rigid-body bounce & friction
   for (let o = 0; o < obstacles.length; o++) {
     const obs = obstacles[o];
     for (let i = 0; i < n; i++) {
       if (onlyActivePairs && state.active[i] === 0) continue;
       const i3 = i * 3;
+      const ri = Math.max(0.02, state.radius[i]);
       const dx = state.pos[i3] - obs.x;
       const dy = state.pos[i3 + 1] - obs.y;
       const dz = state.pos[i3 + 2] - obs.z;
-      const minDist = obs.radius + state.radius[i];
+      const minDist = obs.radius + ri;
       const distSq = dx * dx + dy * dy + dz * dz;
       if (distSq >= minDist * minDist) continue;
 
@@ -230,17 +315,60 @@ export function stepAsteroidMutualCollisions(params: {
       state.pos[i3 + 1] = obs.y + ny * minDist;
       state.pos[i3 + 2] = obs.z + nz * minDist;
 
-      const vn = state.vel[i3] * nx + state.vel[i3 + 1] * ny + state.vel[i3 + 2] * nz;
+      // Contact point lever arm from asteroid center to planet surface
+      const rix = -nx * ri;
+      const riy = -ny * ri;
+      const riz = -nz * ri;
+      const wix = state.angVel[i3];
+      const wiy = state.angVel[i3 + 1];
+      const wiz = state.angVel[i3 + 2];
+      const vcx = state.vel[i3] + (wiy * riz - wiz * riy);
+      const vcy = state.vel[i3 + 1] + (wiz * rix - wix * riz);
+      const vcz = state.vel[i3 + 2] + (wix * riy - wiy * rix);
+
+      const vn = vcx * nx + vcy * ny + vcz * nz;
       if (vn < 0) {
-        const bounce = 1 + obs.restitution;
-        state.vel[i3] -= nx * vn * bounce;
-        state.vel[i3 + 1] -= ny * vn * bounce;
-        state.vel[i3 + 2] -= nz * vn * bounce;
+        const mi = Math.max(1e-6, state.mass[i]);
+        const invMi = 1 / mi;
+        const invIi = 2.5 / (mi * ri * ri);
+
+        const jn = -(1 + obs.restitution) * vn * mi;
+        state.vel[i3] += nx * jn * invMi;
+        state.vel[i3 + 1] += ny * jn * invMi;
+        state.vel[i3 + 2] += nz * jn * invMi;
+
+        // Coulomb tangential friction imparts realistic grazing spin when bouncing off a planet limb
+        const txRaw = vcx - vn * nx;
+        const tyRaw = vcy - vn * ny;
+        const tzRaw = vcz - vn * nz;
+        const tLen = Math.hypot(txRaw, tyRaw, tzRaw);
+        if (tLen > 1e-6 && friction > 0) {
+          const tx = txRaw / tLen;
+          const ty = tyRaw / tLen;
+          const tz = tzRaw / tLen;
+          const effInvMassT = invMi + ri * ri * invIi;
+          const jtRaw = -tLen / effInvMassT;
+          const maxJt = friction * jn;
+          const jt = jtRaw < -maxJt ? -maxJt : jtRaw > maxJt ? maxJt : jtRaw;
+          const fImpX = jt * tx;
+          const fImpY = jt * ty;
+          const fImpZ = jt * tz;
+          state.vel[i3] += fImpX * invMi;
+          state.vel[i3 + 1] += fImpY * invMi;
+          state.vel[i3 + 2] += fImpZ * invMi;
+          state.angVel[i3] += (riy * fImpZ - riz * fImpY) * invIi;
+          state.angVel[i3 + 1] += (riz * fImpX - rix * fImpZ) * invIi;
+          state.angVel[i3 + 2] += (rix * fImpY - riy * fImpX) * invIi;
+        }
+
         state.active[i] = 1;
         state.hitFlash[i] = 1;
         if (outDirtyBuckets) {
           const bi = state.bucketIdx[i];
           if (bi >= 0 && bi < outDirtyBuckets.length) outDirtyBuckets[bi] = 1;
+        }
+        if (outDirtyIndices) {
+          outDirtyIndices.push(i);
         }
         if (onImpact) {
           onImpact({

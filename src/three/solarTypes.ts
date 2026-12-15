@@ -351,6 +351,7 @@ export interface SolarSceneHandles {
   canvas: HTMLCanvasElement;
   scene: THREE.Scene;
   envTex: THREE.Texture | null;
+  getEnvTex: () => THREE.Texture | null;
   vizFillLight: THREE.HemisphereLight;
   camera: THREE.PerspectiveCamera;
   hdrTarget: THREE.WebGLRenderTarget | null;
@@ -379,9 +380,34 @@ export interface SolarSceneHandles {
       shipSolarVel: THREE.Vector3;
       outShipRecoil: THREE.Vector3;
       shipRadius?: number;
+      obstacles?: ReadonlyArray<{
+        x: number;
+        y: number;
+        z: number;
+        radius: number;
+        restitution: number;
+      }>;
     }) => number;
   };
   kuiperBelt: THREE.Group;
+  kuiperBeltPhysics: {
+    group: THREE.Group;
+    step: (params: {
+      dt: number;
+      shipActive: boolean;
+      shipSolarPos: THREE.Vector3;
+      shipSolarVel: THREE.Vector3;
+      outShipRecoil: THREE.Vector3;
+      shipRadius?: number;
+      obstacles?: ReadonlyArray<{
+        x: number;
+        y: number;
+        z: number;
+        radius: number;
+        restitution: number;
+      }>;
+    }) => number;
+  };
   sun: SunAssembly;
   solarFlares: SolarFlaresAssembly;
   planets: Record<PlanetId, PlanetAssembly>;

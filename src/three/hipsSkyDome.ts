@@ -115,8 +115,13 @@ export function createHipsSkyDome(isSoftwareGl: boolean): HipsSkyDomeHandle {
       lastScanMs = 0;
     }
 
-    // Anchor sky sphere on camera so parallax stays strictly at infinity
+    // Anchor sky sphere on camera so parallax stays strictly at infinity, and scale inside camera.far
+    // so tiles never clip or pop when dynamic frustum planes tighten across tiers.
     group.position.copy(camera.position);
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const safeRadius = Math.max(camera.near * 10, camera.far * 0.78);
+      group.scale.setScalar(Math.min(1, safeRadius / SKY_RADIUS));
+    }
 
     if (survey === 'minimal-stars') {
       group.visible = false;

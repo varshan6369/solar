@@ -17,6 +17,12 @@ import {
 import { GLSL_SIMPLEX_NOISE_3D, GLSL_VORONOI_3D } from './glslNoise';
 import { createSoftGlowSpriteTexture } from './proceduralTextures';
 import { loadNormalizedGltfScene } from './repoAssets';
+import {
+  attachOrbitArcLengthAttribute,
+  createKeplerianOrbitMaterial,
+  KeplerianOrbitMaterial,
+  updateKeplerianOrbitPulse,
+} from './orbitPulseShader';
 
 export interface ExoticBodyAssembly {
   id: ExoticBodyId;
@@ -25,7 +31,7 @@ export interface ExoticBodyAssembly {
   root: THREE.Group;
   coreGroup: THREE.Group;
   orbitLine: THREE.LineLoop;
-  orbitMaterial: THREE.LineBasicMaterial;
+  orbitMaterial: KeplerianOrbitMaterial;
   baseOrbitColor: THREE.Color;
   galacticVelocityArrow: THREE.ArrowHelper;
   galacticGravityArrow: THREE.ArrowHelper;
@@ -312,11 +318,16 @@ export function buildExoticAssemblies(): ExoticSystemAssemblies {
     const galOrbitPositions = sampleExoticGalacticOrbitPath(id, 192);
     const galOrbitGeo = new THREE.BufferGeometry();
     galOrbitGeo.setAttribute('position', new THREE.BufferAttribute(galOrbitPositions, 3));
+    attachOrbitArcLengthAttribute(galOrbitGeo, true);
     const baseOrbitColor = new THREE.Color(spec.accentColor);
-    const orbitMaterial = new THREE.LineBasicMaterial({
+    const orbitMaterial = createKeplerianOrbitMaterial({
       color: baseOrbitColor.clone(),
-      transparent: true,
       opacity: 0.34,
+      dashCount: 48,
+      dutyCycle: 0.54,
+      flowSpeed: 0.032,
+      pulseSpeed: 0.075,
+      phaseOffset: EXOTIC_ORDER.indexOf(id) * 0.23,
       depthWrite: false,
     });
     const orbitLine = new THREE.LineLoop(galOrbitGeo, orbitMaterial);
@@ -1646,6 +1657,11 @@ export function buildExoticAssemblies(): ExoticSystemAssemblies {
         isSelected ? 0.92 : isHighlighted ? 0.72 : 0.34,
         10,
         rawDt
+      );
+      updateKeplerianOrbitPulse(
+        orbitMaterial,
+        ambientTime,
+        isSelected ? 1.0 : isHighlighted ? 0.55 : 0.1
       );
 
       galacticVelocityArrow.visible = vectorsVis;

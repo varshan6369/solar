@@ -4,6 +4,7 @@ import type { SpaceshipTelemetry } from '../three/playerSpaceship';
 interface FlightDeckHudProps {
   telemetry: SpaceshipTelemetry;
   visible: boolean;
+  hideTelemetry?: boolean;
 }
 
 function formatAltitude(altKm: number | undefined): string {
@@ -18,7 +19,11 @@ function formatAltitude(altKm: number | undefined): string {
  * Displays artificial horizon ladder, live prograde velocity vector, nearest solid-body
  * gravity, barometric atmospheric drag, altitude, and impact alerts.
  */
-export const FlightDeckHud: React.FC<FlightDeckHudProps> = ({ telemetry, visible }) => {
+export const FlightDeckHud: React.FC<FlightDeckHudProps> = ({
+  telemetry,
+  visible,
+  hideTelemetry = false,
+}) => {
   if (!visible) return null;
 
   const pitch = Number.isFinite(telemetry.pitchDeg) ? telemetry.pitchDeg : 0;
@@ -33,10 +38,10 @@ export const FlightDeckHud: React.FC<FlightDeckHudProps> = ({ telemetry, visible
 
   const contactStyle =
     contact === 'impact'
-      ? 'border-rose-400/70 bg-rose-950/75 text-rose-100'
+      ? 'bg-rose-500/20 text-rose-100'
       : contact === 'atmosphere'
-        ? 'border-amber-400/60 bg-amber-950/60 text-amber-100'
-        : 'border-white/[0.11] bg-[#04070f]/75 text-emerald-200/90';
+        ? 'bg-amber-500/18 text-amber-100'
+        : 'text-emerald-200/95';
 
   const contactLabel =
     contact === 'impact'
@@ -48,7 +53,7 @@ export const FlightDeckHud: React.FC<FlightDeckHudProps> = ({ telemetry, visible
   return (
     <div
       data-testid="flight-deck-hud"
-      className="pointer-events-none fixed inset-0 z-20 select-none"
+      className="pointer-events-none fixed inset-0 z-10 select-none"
       aria-label="Flight Deck Avionics"
     >
       {/* Dynamic Artificial Horizon Pitch Ladder & Prograde Vector Pip */}
@@ -92,43 +97,47 @@ export const FlightDeckHud: React.FC<FlightDeckHudProps> = ({ telemetry, visible
         </div>
       </div>
 
-      {/* Compact Left Avionics Strip: Nearest Solid Body Telemetry */}
-      <div className="hidden sm:flex fixed left-5 top-1/2 -translate-y-1/2 flex-col bg-[#04070f]/78 backdrop-blur-md border border-white/[0.11] font-mono text-[10px] tabular-nums w-44 divide-y divide-white/[0.08]">
-        <div className="px-2.5 py-1.5 flex items-center justify-between text-slate-400 uppercase tracking-wider">
-          <span>REF</span>
-          <span className="text-sky-200 font-medium truncate ml-2">
-            {telemetry.nearestBodyName ?? telemetry.tierName}
-          </span>
-        </div>
-        <div className="px-2.5 py-1.5 flex items-center justify-between">
-          <span className="text-slate-400">ALT</span>
-          <span className="text-slate-100">{formatAltitude(telemetry.altitudeKm)}</span>
-        </div>
-        <div className="px-2.5 py-1.5 flex items-center justify-between">
-          <span className="text-slate-400">GRAV</span>
-          <span className="text-slate-100">
-            {grav >= 0.01 ? `${grav.toFixed(2)} m/s²` : `${(grav * 1000).toFixed(2)} mm/s²`}
-          </span>
-        </div>
-        <div className="px-2.5 py-1.5 flex items-center justify-between">
-          <span className="text-slate-400">DRAG</span>
-          <span className={drag > 0.1 ? 'text-amber-200' : 'text-slate-300'}>
-            {drag >= 0.01 ? `${drag.toFixed(2)} m/s²` : '0.00 m/s²'}
-          </span>
-        </div>
-        {atmo > 1e-6 && (
-          <div className="px-2.5 py-1.5 flex items-center justify-between">
-            <span className="text-slate-400">ATMO</span>
-            <span className="text-amber-200">{atmo.toExponential(1)} kg/m³</span>
+      {/* Compact Left Avionics Strip: bounded strictly between top-left controls and bottom-left throttle */}
+      {!hideTelemetry && (
+        <div className="hidden sm:flex fixed left-5 top-[88px] bottom-[152px] items-center">
+          <div className="flex flex-col glass-panel rounded-xl overflow-hidden font-mono text-[10px] tabular-nums w-44 max-h-full divide-y divide-white/[0.06]">
+            <div className="px-2.5 py-1.5 flex items-center justify-between text-slate-300/80 uppercase tracking-wider">
+              <span>REF</span>
+              <span className="text-sky-200 font-medium truncate ml-2">
+                {telemetry.nearestBodyName ?? telemetry.tierName}
+              </span>
+            </div>
+            <div className="px-2.5 py-1.5 flex items-center justify-between">
+              <span className="text-slate-300/75">ALT</span>
+              <span className="text-slate-100">{formatAltitude(telemetry.altitudeKm)}</span>
+            </div>
+            <div className="px-2.5 py-1.5 flex items-center justify-between">
+              <span className="text-slate-300/75">GRAV</span>
+              <span className="text-slate-100">
+                {grav >= 0.01 ? `${grav.toFixed(2)} m/s²` : `${(grav * 1000).toFixed(2)} mm/s²`}
+              </span>
+            </div>
+            <div className="px-2.5 py-1.5 flex items-center justify-between">
+              <span className="text-slate-300/75">DRAG</span>
+              <span className={drag > 0.1 ? 'text-amber-200' : 'text-slate-200'}>
+                {drag >= 0.01 ? `${drag.toFixed(2)} m/s²` : '0.00 m/s²'}
+              </span>
+            </div>
+            {atmo > 1e-6 && (
+              <div className="px-2.5 py-1.5 flex items-center justify-between">
+                <span className="text-slate-300/75">ATMO</span>
+                <span className="text-amber-200">{atmo.toExponential(1)} kg/m³</span>
+              </div>
+            )}
+            <div className={`px-2.5 py-1.5 flex items-center justify-between ${contactStyle}`}>
+              <span>{contactLabel}</span>
+              {tti !== null && tti < 120 && (
+                <span className="font-semibold">TTI {tti.toFixed(1)}s</span>
+              )}
+            </div>
           </div>
-        )}
-        <div className={`px-2.5 py-1.5 flex items-center justify-between border-t ${contactStyle}`}>
-          <span>{contactLabel}</span>
-          {tti !== null && tti < 120 && (
-            <span className="font-semibold">TTI {tti.toFixed(1)}s</span>
-          )}
         </div>
-      </div>
+      )}
     </div>
   );
 };

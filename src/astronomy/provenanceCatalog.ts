@@ -259,8 +259,13 @@ export const EXTRA_SOURCE_CREDITS = [
   },
   {
     name: 'NASA 3D Resources & JPL Radar',
-    detail: 'Spacecraft (ISS, JWST, Juno, Voyager 1), Phobos, Deimos, 101955 Bennu, Vesta, Eros, Itokawa',
+    detail: 'Spacecraft (ISS, JWST, Juno, Voyager 1, Cassini, Hubble, Parker), Phobos, Deimos, 101955 Bennu',
     license: 'Public Domain (NASA)',
+  },
+  {
+    name: 'Helios Asset Builder (Procedural PBR)',
+    detail: 'Europa Clipper, Perseverance rover pin, Comet 67P/C-G, and 25143 Itokawa stylized PBR reconstructions',
+    license: 'Project-authored (CC0)',
   },
   {
     name: 'Chandra X-Ray 3D / Smithsonian',

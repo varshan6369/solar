@@ -254,7 +254,7 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
 
   if (collapsed) {
     return (
-      <div className="pointer-events-none fixed bottom-[98px] sm:bottom-[108px] left-1/2 -translate-x-1/2 z-20">
+      <div className="relative z-20 pointer-events-none flex justify-center">
         <button
           type="button"
           data-testid="dock-collapse-toggle"
@@ -273,7 +273,7 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
     <div
       ref={containerRef}
       data-testid="control-dock"
-      className="pointer-events-none fixed bottom-[98px] sm:bottom-[108px] left-1/2 -translate-x-1/2 z-20 max-w-[calc(100vw-2rem)] flex flex-col items-center gap-2.5"
+      className="relative z-20 pointer-events-none max-w-[calc(100vw-1rem)] flex flex-col items-center gap-2"
     >
       {/* Progressive Disclosure Popover Tray (at most one open at a time) */}
       {openPopover === 'explore' && (
@@ -831,222 +831,227 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
       )}
 
       {/* Slim Single-Row Floating Frosted Glass Dock */}
-      <div className="pointer-events-auto glass-panel rounded-2xl p-1.5 flex items-center gap-1.5 text-xs">
-        {/* Play / Pause */}
-        <button
-          type="button"
-          data-testid="play-pause-btn"
-          onClick={onTogglePlay}
-          title={isPlaying ? 'Pause simulation (Space)' : 'Resume simulation (Space)'}
-          aria-label={isPlaying ? 'Pause simulation' : 'Resume simulation'}
-          className={`w-8 h-8 rounded-[10px] inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-            isPlaying
-              ? 'glass-control-active'
-              : 'glass-control text-slate-200 hover:text-white'
-          }`}
-        >
-          {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
-        </button>
-
-        {/* Time & Epoch Popover Trigger */}
-        <button
-          type="button"
-          data-testid="dock-time-btn"
-          onClick={() => togglePop('time')}
-          aria-expanded={openPopover === 'time'}
-          className={`h-8 px-2.5 rounded-[10px] inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-            openPopover === 'time'
-              ? 'glass-control-active'
-              : 'glass-control text-slate-200 hover:text-white'
-          }`}
-        >
-          <Gauge className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-          <span>{formatSpeedLabel(speedDaysPerSec)}</span>
-          {isSolar && (
-            <>
-              <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
-              <span className="text-slate-400 hidden sm:inline">{currentYear}</span>
-            </>
-          )}
-        </button>
-
-        <span className="w-px h-5 glass-divider shrink-0" aria-hidden="true" />
-
-        {/* Contextual Middle Controls */}
-        {isGalaxy ? (
-          <div className="flex items-center gap-1">
-            {(
-              [
-                { kind: 'core', label: 'Core' },
-                { kind: 'disk', label: 'Disk' },
-                { kind: 'halo', label: 'Halo' },
-              ] as const
-            ).map((z) => (
-              <button
-                key={z.kind}
-                type="button"
-                onClick={() => onMilkyWayZoom(z.kind)}
-                className="h-8 px-2.5 rounded-[10px] glass-control text-[11px] font-medium text-slate-200 hover:text-white cursor-pointer"
-              >
-                {z.label}
-              </button>
-            ))}
-          </div>
-        ) : isTon618 || isExoticHero ? (
-          <div className="flex items-center gap-1">
-            {(isTon618
-              ? ([
-                  { preset: 'ton618-core', label: 'Core' },
-                  { preset: 'ton618-disk', label: 'Disk' },
-                  { preset: 'ton618-jet', label: 'Jet' },
-                ] as const)
-              : ([
-                  { preset: 'hero-core', label: 'Core' },
-                  { preset: 'hero-disk', label: 'Shell' },
-                  { preset: 'hero-companion', label: 'Wide' },
-                ] as const)
-            ).map((p) => (
-              <button
-                key={p.preset}
-                type="button"
-                onClick={() => onSelectPreset(p.preset)}
-                className="h-8 px-2.5 rounded-[10px] glass-control text-[11px] font-medium text-slate-200 hover:text-white cursor-pointer"
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {/* Explore Destinations Popover Trigger */}
-        <button
-          type="button"
-          data-testid="dock-explore-btn"
-          onClick={() => togglePop('explore')}
-          aria-expanded={openPopover === 'explore'}
-          className={`h-8 px-3 rounded-[10px] inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-            openPopover === 'explore'
-              ? 'glass-control-active'
-              : 'glass-control text-slate-100 hover:text-white'
-          }`}
-        >
-          <Globe2 className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-          <span>{selectedLabel ?? (isSolar ? 'Explore' : 'Destinations')}</span>
-        </button>
-
-        {/* Physics & Optics Popover Trigger */}
-        <button
-          type="button"
-          data-testid="dock-physics-btn"
-          onClick={() => togglePop('physics')}
-          aria-expanded={openPopover === 'physics'}
-          title="Physics overlays, exposure & camera angles"
-          className={`h-8 px-2.5 rounded-[10px] inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-            openPopover === 'physics' || showSpacetimeMatrix
-              ? 'glass-control-active'
-              : 'glass-control text-slate-200 hover:text-white'
-          }`}
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">Optics</span>
-        </button>
-
-        {isSolar && onToggleEventTimeline && (
+      <div className="pointer-events-auto glass-panel rounded-full px-1.5 py-1 flex items-center gap-1 text-xs max-w-[calc(100vw-1rem)] overflow-x-auto scrollbar-none">
+        {/* Group 1: Playback & Epoch */}
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            data-testid="dock-events-btn"
-            onClick={onToggleEventTimeline}
-            aria-pressed={eventTimelineOpen}
-            title="Astronomical event timeline (eclipses, Europa Clipper, 67P)"
-            aria-label="Toggle event timeline"
-            className={`h-8 px-2.5 rounded-[10px] inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              eventTimelineOpen
+            data-testid="play-pause-btn"
+            onClick={onTogglePlay}
+            title={isPlaying ? 'Pause simulation (Space)' : 'Resume simulation (Space)'}
+            aria-label={isPlaying ? 'Pause simulation' : 'Resume simulation'}
+            className={`w-8 h-8 rounded-[10px] inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              isPlaying
                 ? 'glass-control-active'
-                : 'glass-control text-slate-300 hover:text-white'
+                : 'glass-control text-slate-200 hover:text-white'
             }`}
           >
-            <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden lg:inline">Events</span>
+            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
           </button>
-        )}
 
-        {onOpenScaleCompare && (
           <button
             type="button"
-            data-testid="dock-compare-btn"
-            onClick={onOpenScaleCompare}
-            title="Compare planet & moon diameters side-by-side"
-            aria-label="Open scale compare"
-            className="w-8 h-8 rounded-[10px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+            data-testid="dock-time-btn"
+            onClick={() => togglePop('time')}
+            aria-expanded={openPopover === 'time'}
+            className={`h-8 px-2.5 rounded-[10px] inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              openPopover === 'time'
+                ? 'glass-control-active'
+                : 'glass-control text-slate-200 hover:text-white'
+            }`}
           >
-            <Scale className="w-3.5 h-3.5" aria-hidden="true" />
+            <Gauge className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+            <span>{formatSpeedLabel(speedDaysPerSec)}</span>
+            {isSolar && (
+              <>
+                <span className="text-slate-500 hidden sm:inline" aria-hidden="true">·</span>
+                <span className="text-slate-300 hidden sm:inline">{currentYear}</span>
+              </>
+            )}
           </button>
-        )}
+        </div>
 
-        {(onHistoryBack || onHistoryForward) && (
-          <div className="hidden sm:flex items-center gap-0.5">
+        <span className="w-px h-4 glass-divider shrink-0 mx-0.5" aria-hidden="true" />
+
+        {/* Group 2: Explore, Presets, Optics & Events */}
+        <div className="flex items-center gap-1 shrink-0">
+          {isGalaxy ? (
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { kind: 'core', label: 'Core' },
+                  { kind: 'disk', label: 'Disk' },
+                  { kind: 'halo', label: 'Halo' },
+                ] as const
+              ).map((z) => (
+                <button
+                  key={z.kind}
+                  type="button"
+                  onClick={() => onMilkyWayZoom(z.kind)}
+                  className="h-8 px-2.5 rounded-[10px] glass-control text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap cursor-pointer"
+                >
+                  {z.label}
+                </button>
+              ))}
+            </div>
+          ) : isTon618 || isExoticHero ? (
+            <div className="flex items-center gap-1">
+              {(isTon618
+                ? ([
+                    { preset: 'ton618-core', label: 'Core' },
+                    { preset: 'ton618-disk', label: 'Disk' },
+                    { preset: 'ton618-jet', label: 'Jet' },
+                  ] as const)
+                : ([
+                    { preset: 'hero-core', label: 'Core' },
+                    { preset: 'hero-disk', label: 'Shell' },
+                    { preset: 'hero-companion', label: 'Wide' },
+                  ] as const)
+              ).map((p) => (
+                <button
+                  key={p.preset}
+                  type="button"
+                  onClick={() => onSelectPreset(p.preset)}
+                  className="h-8 px-2.5 rounded-[10px] glass-control text-[11px] font-medium text-slate-200 hover:text-white whitespace-nowrap cursor-pointer"
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            data-testid="dock-explore-btn"
+            onClick={() => togglePop('explore')}
+            aria-expanded={openPopover === 'explore'}
+            className={`h-8 px-3 rounded-[10px] inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              openPopover === 'explore'
+                ? 'glass-control-active'
+                : 'glass-control text-slate-100 hover:text-white'
+            }`}
+          >
+            <Globe2 className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+            <span>{selectedLabel ?? (isSolar ? 'Explore' : 'Destinations')}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="dock-physics-btn"
+            onClick={() => togglePop('physics')}
+            aria-expanded={openPopover === 'physics'}
+            title="Physics overlays, exposure & camera angles"
+            className={`h-8 px-2.5 rounded-[10px] inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              openPopover === 'physics' || showSpacetimeMatrix
+                ? 'glass-control-active'
+                : 'glass-control text-slate-200 hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Optics</span>
+          </button>
+
+          {isSolar && onToggleEventTimeline && (
             <button
               type="button"
-              data-testid="dock-history-back-btn"
-              onClick={onHistoryBack}
-              disabled={!canGoBack}
-              title="Previous view (Alt+←)"
-              aria-label="Previous camera view"
-              className="w-7 h-8 rounded-[9px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+              data-testid="dock-events-btn"
+              onClick={onToggleEventTimeline}
+              aria-pressed={eventTimelineOpen}
+              title="Astronomical event timeline (eclipses, Europa Clipper, 67P)"
+              aria-label="Toggle event timeline"
+              className={`h-8 px-2.5 rounded-[10px] inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                eventTimelineOpen
+                  ? 'glass-control-active'
+                  : 'glass-control text-slate-300 hover:text-white'
+              }`}
             >
-              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden lg:inline">Events</span>
             </button>
+          )}
+        </div>
+
+        <span className="w-px h-4 glass-divider shrink-0 mx-0.5" aria-hidden="true" />
+
+        {/* Group 3: Secondary Utilities */}
+        <div className="flex items-center gap-1 shrink-0">
+          {onOpenScaleCompare && (
             <button
               type="button"
-              data-testid="dock-history-forward-btn"
-              onClick={onHistoryForward}
-              disabled={!canGoForward}
-              title="Next view (Alt+→)"
-              aria-label="Next camera view"
-              className="w-7 h-8 rounded-[9px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+              data-testid="dock-compare-btn"
+              onClick={onOpenScaleCompare}
+              title="Compare planet & moon diameters side-by-side"
+              aria-label="Open scale compare"
+              className="w-8 h-8 rounded-[10px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
             >
-              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              <Scale className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
-          </div>
-        )}
+          )}
 
-        {onCopyViewLink && (
+          {(onHistoryBack || onHistoryForward) && (
+            <div className="hidden sm:flex items-center gap-0.5">
+              <button
+                type="button"
+                data-testid="dock-history-back-btn"
+                onClick={onHistoryBack}
+                disabled={!canGoBack}
+                title="Previous view (Alt+←)"
+                aria-label="Previous camera view"
+                className="w-7 h-8 rounded-[9px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-testid="dock-history-forward-btn"
+                onClick={onHistoryForward}
+                disabled={!canGoForward}
+                title="Next view (Alt+→)"
+                aria-label="Next camera view"
+                className="w-7 h-8 rounded-[9px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+              >
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {onCopyViewLink && (
+            <button
+              type="button"
+              data-testid="dock-copy-link-btn"
+              onClick={onCopyViewLink}
+              title="Copy shareable deep link to this view & epoch"
+              aria-label="Copy shareable view link"
+              className="w-8 h-8 rounded-[10px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+            >
+              <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+
+          {onEnterZenMode && (
+            <button
+              type="button"
+              data-testid="dock-zen-btn"
+              onClick={onEnterZenMode}
+              title="Zen Mode — hide all UI (Z)"
+              aria-label="Enter Zen Mode"
+              className="w-8 h-8 rounded-[10px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+            >
+              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+
           <button
             type="button"
-            data-testid="dock-copy-link-btn"
-            onClick={onCopyViewLink}
-            title="Copy shareable deep link to this view & epoch"
-            aria-label="Copy shareable view link"
-            className="w-8 h-8 rounded-[10px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+            data-testid="dock-collapse-toggle"
+            onClick={onToggleCollapsed}
+            title="Hide controls bar (H)"
+            aria-label="Hide controls bar"
+            className="w-7 h-8 rounded-[10px] inline-flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
           >
-            <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
-        )}
-
-        {onEnterZenMode && (
-          <button
-            type="button"
-            data-testid="dock-zen-btn"
-            onClick={onEnterZenMode}
-            title="Zen Mode — hide all UI (Z)"
-            aria-label="Enter Zen Mode"
-            className="w-8 h-8 rounded-[10px] inline-flex items-center justify-center glass-control text-slate-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
-          >
-            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        )}
-
-        {/* Quick Collapse */}
-        <button
-          type="button"
-          data-testid="dock-collapse-toggle"
-          onClick={onToggleCollapsed}
-          title="Hide controls bar (H)"
-          aria-label="Hide controls bar"
-          className="w-7 h-8 rounded-[10px] inline-flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
-        >
-          <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
+        </div>
       </div>
     </div>
   );

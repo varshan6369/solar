@@ -1610,29 +1610,6 @@ export default function App() {
               onSelectMarker={(id) => handleSelectBody(id as CelestialBodyId)}
             />
           )}
-          <div className="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-20">
-            <ObservatoryProvenanceStrip
-              ephemerisSource={ephemerisSource}
-              ephemerisFrame={ephemerisFrame}
-              scaleMode={scaleMode}
-              markerMode={markerMode}
-              skySurvey={skySurvey}
-              marsLayer={marsLayer}
-              onToggleScaleMode={() =>
-                setScaleMode((m) => (m === 'true-1to1' ? 'comparison' : 'true-1to1'))
-              }
-              onCycleMarkerMode={() =>
-                setMarkerMode((m) => (m === 'auto' ? 'always' : m === 'always' ? 'off' : 'auto'))
-              }
-              onChangeSkySurvey={setSkySurvey}
-              onToggleMarsLayer={() =>
-                setMarsLayer((l) => (l === 'mars-viking' ? 'mars-mola' : 'mars-viking'))
-              }
-              onToggleEphemerisFrame={() =>
-                setEphemerisFrame((f) => (f === 'heliocentric' ? 'ssb' : 'heliocentric'))
-              }
-            />
-          </div>
           <HeaderBar
         isLiveMode={isLiveMode}
         viewMode={viewMode}
@@ -1742,74 +1719,78 @@ export default function App() {
         </Suspense>
       )}
 
-      {warpStatus.active && (
-        <div
-          data-testid="ton618-warp-banner"
-          className="pointer-events-none fixed top-[70px] left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-2xl glass-panel-elevated flex items-center gap-3 text-xs font-mono tracking-wider text-slate-100"
-        >
-          <span
-            className={`font-semibold ${
-              warpStatus.toStage === 'ton618' ? 'text-rose-300' : 'text-sky-300'
-            }`}
-          >
-            {warpStatus.fromStage === warpStatus.toStage
-              ? `Re-centering ${toInfo.short}`
-              : warpStatus.progress < 0.3
-                ? `Departing ${fromInfo.short}`
-                : warpStatus.progress < 0.7
-                  ? `${fromInfo.short} → ${toInfo.short}`
-                  : `Approaching ${toInfo.short}`}
-          </span>
-          <span className="text-slate-400 tabular-nums">
-            {Math.round(warpStatus.progress * 100)}%
-          </span>
-        </div>
-      )}
-
-      {!warpStatus.active && boundaryCue && (
-        <div
-          data-testid="boundary-crossing-banner"
-          className="pointer-events-none fixed top-[70px] left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-2xl glass-panel-elevated text-[11px] font-mono tracking-wide text-sky-200 whitespace-nowrap"
-        >
-          {boundaryCue}
-        </div>
-      )}
-
-      {activeCustomTour && (() => {
-        const stop = activeCustomTour.tour.stops[activeCustomTour.stopIndex];
-        if (!stop) return null;
-        return (
-          <div
-            data-testid="custom-tour-bar"
-            className="fixed top-[70px] left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-2xl glass-panel-elevated flex items-center gap-3 text-xs text-slate-100 max-w-[92vw]"
-          >
-            <span className="font-mono text-[10.5px] text-amber-300 tabular-nums shrink-0">
-              {activeCustomTour.stopIndex + 1} / {activeCustomTour.tour.stops.length}
-            </span>
-            <div className="min-w-0">
-              <div className="font-medium text-white truncate">
-                {activeCustomTour.tour.title} · {stop.title}
-              </div>
-              {stop.caption && (
-                <div className="text-[11px] text-slate-400 truncate">{stop.caption}</div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={handleStopCustomTour}
-              className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-400/40 transition-colors cursor-pointer"
+      {(warpStatus.active || boundaryCue || activeCustomTour) && (
+        <div className="pointer-events-none fixed top-[72px] left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[94vw]">
+          {warpStatus.active && (
+            <div
+              data-testid="ton618-warp-banner"
+              className="px-4 py-2 rounded-2xl glass-panel-elevated flex items-center gap-3 text-xs font-mono tracking-wider text-slate-100 whitespace-nowrap"
             >
-              Stop
-            </button>
-          </div>
-        );
-      })()}
+              <span
+                className={`font-semibold ${
+                  warpStatus.toStage === 'ton618' ? 'text-rose-300' : 'text-sky-300'
+                }`}
+              >
+                {warpStatus.fromStage === warpStatus.toStage
+                  ? `Re-centering ${toInfo.short}`
+                  : warpStatus.progress < 0.3
+                    ? `Departing ${fromInfo.short}`
+                    : warpStatus.progress < 0.7
+                      ? `${fromInfo.short} → ${toInfo.short}`
+                      : `Approaching ${toInfo.short}`}
+              </span>
+              <span className="text-slate-400 tabular-nums">
+                {Math.round(warpStatus.progress * 100)}%
+              </span>
+            </div>
+          )}
+
+          {!warpStatus.active && boundaryCue && (
+            <div
+              data-testid="boundary-crossing-banner"
+              className="px-4 py-1.5 rounded-2xl glass-panel-elevated text-[11px] font-mono tracking-wide text-sky-200 whitespace-nowrap"
+            >
+              {boundaryCue}
+            </div>
+          )}
+
+          {activeCustomTour && (() => {
+            const stop = activeCustomTour.tour.stops[activeCustomTour.stopIndex];
+            if (!stop) return null;
+            return (
+              <div
+                data-testid="custom-tour-bar"
+                className="pointer-events-auto px-4 py-2 rounded-2xl glass-panel-elevated flex items-center gap-3 text-xs text-slate-100 max-w-[92vw]"
+              >
+                <span className="font-mono text-[10.5px] text-amber-300 tabular-nums shrink-0">
+                  {activeCustomTour.stopIndex + 1} / {activeCustomTour.tour.stops.length}
+                </span>
+                <div className="min-w-0">
+                  <div className="font-medium text-white truncate">
+                    {activeCustomTour.tour.title} · {stop.title}
+                  </div>
+                  {stop.caption && (
+                    <div className="text-[11px] text-slate-400 truncate">{stop.caption}</div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleStopCustomTour}
+                  className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-400/40 transition-colors cursor-pointer"
+                >
+                  Stop
+                </button>
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {pickedSkyStar && !spaceship.active && (
         <aside
           aria-label={`${pickedSkyStar.name} star astrometry`}
           data-testid="sky-star-card"
-          className="fixed bottom-24 left-3 sm:left-5 z-20 w-[290px] rounded-2xl glass-panel-elevated p-3.5 text-slate-100 space-y-2.5"
+          className="fixed top-[72px] left-3 sm:left-5 z-20 w-[min(290px,calc(100vw-1.5rem))] rounded-2xl glass-panel-elevated p-3.5 text-slate-100 space-y-2.5"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -1921,82 +1902,6 @@ export default function App() {
         </Suspense>
       )}
 
-      {!spaceship.active &&
-        (viewMode === 'virgo' ||
-          viewMode === 'supercluster' ||
-          viewMode === 'cosmicweb' ||
-          viewMode === 'universe') && (
-          <Suspense fallback={null}>
-            <CosmicWebDock
-              settings={cosmicWebSettings}
-              tierLabel={
-                viewMode === 'universe'
-                  ? 'Observable Universe · 93 Gly'
-                  : viewMode === 'cosmicweb'
-                    ? 'Cosmic Web · 2.5 Gly'
-                    : viewMode === 'virgo'
-                      ? 'Virgo Supercluster · 110 Mly'
-                      : 'Laniakea Supercluster · 520 Mly'
-              }
-              onChange={setCosmicWebSettings}
-            />
-          </Suspense>
-        )}
-
-      {!isNeighborhood && !isExtragalactic && !spaceship.active && viewMode === 'solar' && eventTimelineOpen && (
-        <Suspense fallback={null}>
-          <EventTimelineStrip
-            open={eventTimelineOpen}
-            currentJulianDate={snapshot.julianDate}
-            onSelectEvent={handleSelectTimelineEvent}
-            onClose={() => setEventTimelineOpen(false)}
-          />
-        </Suspense>
-      )}
-
-      {!isNeighborhood && !isExtragalactic && !spaceship.active && (
-        <ControlDock
-          viewMode={viewMode}
-          cameraMode={cameraMode}
-          flySpeed={flySpeed}
-          isPlaying={isPlaying}
-          speedDaysPerSec={speedDaysPerSec}
-          currentJulianDate={snapshot.julianDate}
-          currentYear={snapshot.utcDate.getUTCFullYear()}
-          selectedId={selectedId}
-          showSolarFlares={showSolarFlares}
-          trueScalePlanets={trueScalePlanets}
-          onToggleTrueScalePlanets={() => setTrueScalePlanets((v) => !v)}
-          exposureMode={exposureMode}
-          showSpacetimeMatrix={showSpacetimeMatrix}
-          matrixWarpStrength={matrixWarpStrength}
-          collapsed={dockCollapsed}
-          onTogglePlay={handleTogglePlay}
-          onChangeSpeed={setSpeedDaysPerSec}
-          onScrubEpoch={handleScrubEpoch}
-          onVisitBody={handleVisitBody}
-          onReturnOverview={handleReturnOverview}
-          onToggleSolarFlares={handleToggleSolarFlares}
-          onToggleExposureMode={handleToggleExposureMode}
-          onToggleSpacetimeMatrix={handleToggleSpacetimeMatrix}
-          onChangeMatrixWarp={setMatrixWarpStrength}
-          onMilkyWayZoom={handleMilkyWayZoom}
-          onToggleCollapsed={handleToggleDockCollapsed}
-          onSelectPreset={handlePreset}
-          onTriggerDestinationWarp={handleLaunchDeepSpaceWarp}
-          onChangeViewMode={handleChangeViewMode}
-          canGoBack={cameraHistory.canGoBack}
-          canGoForward={cameraHistory.canGoForward}
-          onHistoryBack={cameraHistory.goBack}
-          onHistoryForward={cameraHistory.goForward}
-          eventTimelineOpen={eventTimelineOpen}
-          onToggleEventTimeline={handleToggleEventTimeline}
-          onOpenScaleCompare={handleOpenScaleCompare}
-          onCopyViewLink={handleCopyViewLink}
-          onEnterZenMode={handleEnterZenMode}
-        />
-      )}
-
       {isNeighborhood && !spaceship.active && (
         <Suspense fallback={null}>
           <CatalogDrawer
@@ -2020,23 +1925,6 @@ export default function App() {
               onClose={handleReturnOverview}
             />
           )}
-
-          <NeighborhoodDock
-            controls={neighborhoodControls}
-            selectedStellarId={selectedStellarId}
-            cameraDistanceLy={snapshot.cameraDistanceUnits}
-            autoTourActive={autoTourActive}
-            onChangeControls={handleChangeNeighborhoodControls}
-            onSelectStellarId={handleSelectStellar}
-            onZoomIn={handleZoomInNeighborhood}
-            onZoomOut={handleZoomOutNeighborhood}
-            onReset={handleNeighborhoodReset}
-            onRandomize={handleNeighborhoodRandomize}
-            onToggleAutoTour={handleToggleAutoTour}
-            onWarpOut={handleWarpOutNeighborhood}
-            onExportPng={handleExportPng}
-            onOpenCredits={handleOpenCredits}
-          />
         </Suspense>
       )}
 
@@ -2070,19 +1958,142 @@ export default function App() {
         </>
       )}
 
+      {/* Single Unified Bottom Chrome Stack — Zero Overlap Across All Tiers & Viewports */}
       {!activeExoplanet && !spaceship.active && !zenMode && (
-        <CosmicScaleBar
-          viewMode={viewMode}
-          cameraDistanceUnits={snapshot.cameraDistanceUnits}
-          selectedId={selectedId}
-          tour={cosmicTour}
-          onToggleTour={handleToggleCosmicTour}
-          onStartUniverseToEarth={handleStartUniverseToEarth}
-          onToggleDirection={handleToggleTourDirection}
-          onCycleSpeed={handleCycleTourSpeed}
-          onSeekLogU={handleSeekCosmicLogU}
-          onSelectCheckpoint={handleSelectCosmicCheckpoint}
-        />
+        <div className="pointer-events-none fixed bottom-0 inset-x-0 z-20 flex flex-col items-center gap-1.5">
+          {!isNeighborhood && !isExtragalactic && viewMode === 'solar' && eventTimelineOpen && (
+            <Suspense fallback={null}>
+              <EventTimelineStrip
+                open={eventTimelineOpen}
+                currentJulianDate={snapshot.julianDate}
+                onSelectEvent={handleSelectTimelineEvent}
+                onClose={() => setEventTimelineOpen(false)}
+              />
+            </Suspense>
+          )}
+
+          <ObservatoryProvenanceStrip
+            ephemerisSource={ephemerisSource}
+            ephemerisFrame={ephemerisFrame}
+            scaleMode={scaleMode}
+            markerMode={markerMode}
+            skySurvey={skySurvey}
+            marsLayer={marsLayer}
+            onToggleScaleMode={() =>
+              setScaleMode((m) => (m === 'true-1to1' ? 'comparison' : 'true-1to1'))
+            }
+            onCycleMarkerMode={() =>
+              setMarkerMode((m) => (m === 'auto' ? 'always' : m === 'always' ? 'off' : 'auto'))
+            }
+            onChangeSkySurvey={setSkySurvey}
+            onToggleMarsLayer={() =>
+              setMarsLayer((l) => (l === 'mars-viking' ? 'mars-mola' : 'mars-viking'))
+            }
+            onToggleEphemerisFrame={() =>
+              setEphemerisFrame((f) => (f === 'heliocentric' ? 'ssb' : 'heliocentric'))
+            }
+          />
+
+          {(viewMode === 'virgo' ||
+            viewMode === 'supercluster' ||
+            viewMode === 'cosmicweb' ||
+            viewMode === 'universe') && (
+            <Suspense fallback={null}>
+              <CosmicWebDock
+                settings={cosmicWebSettings}
+                tierLabel={
+                  viewMode === 'universe'
+                    ? 'Observable Universe · 93 Gly'
+                    : viewMode === 'cosmicweb'
+                      ? 'Cosmic Web · 2.5 Gly'
+                      : viewMode === 'virgo'
+                        ? 'Virgo Supercluster · 110 Mly'
+                        : 'Laniakea Supercluster · 520 Mly'
+                }
+                onChange={setCosmicWebSettings}
+              />
+            </Suspense>
+          )}
+
+          {!isNeighborhood && !isExtragalactic && (
+            <ControlDock
+              viewMode={viewMode}
+              cameraMode={cameraMode}
+              flySpeed={flySpeed}
+              isPlaying={isPlaying}
+              speedDaysPerSec={speedDaysPerSec}
+              currentJulianDate={snapshot.julianDate}
+              currentYear={snapshot.utcDate.getUTCFullYear()}
+              selectedId={selectedId}
+              showSolarFlares={showSolarFlares}
+              trueScalePlanets={trueScalePlanets}
+              onToggleTrueScalePlanets={() => setTrueScalePlanets((v) => !v)}
+              exposureMode={exposureMode}
+              showSpacetimeMatrix={showSpacetimeMatrix}
+              matrixWarpStrength={matrixWarpStrength}
+              collapsed={dockCollapsed}
+              onTogglePlay={handleTogglePlay}
+              onChangeSpeed={setSpeedDaysPerSec}
+              onScrubEpoch={handleScrubEpoch}
+              onVisitBody={handleVisitBody}
+              onReturnOverview={handleReturnOverview}
+              onToggleSolarFlares={handleToggleSolarFlares}
+              onToggleExposureMode={handleToggleExposureMode}
+              onToggleSpacetimeMatrix={handleToggleSpacetimeMatrix}
+              onChangeMatrixWarp={setMatrixWarpStrength}
+              onMilkyWayZoom={handleMilkyWayZoom}
+              onToggleCollapsed={handleToggleDockCollapsed}
+              onSelectPreset={handlePreset}
+              onTriggerDestinationWarp={handleLaunchDeepSpaceWarp}
+              onChangeViewMode={handleChangeViewMode}
+              canGoBack={cameraHistory.canGoBack}
+              canGoForward={cameraHistory.canGoForward}
+              onHistoryBack={cameraHistory.goBack}
+              onHistoryForward={cameraHistory.goForward}
+              eventTimelineOpen={eventTimelineOpen}
+              onToggleEventTimeline={handleToggleEventTimeline}
+              onOpenScaleCompare={handleOpenScaleCompare}
+              onCopyViewLink={handleCopyViewLink}
+              onEnterZenMode={handleEnterZenMode}
+            />
+          )}
+
+          {isNeighborhood && (
+            <Suspense fallback={null}>
+              <NeighborhoodDock
+                controls={neighborhoodControls}
+                selectedStellarId={selectedStellarId}
+                cameraDistanceLy={snapshot.cameraDistanceUnits}
+                autoTourActive={autoTourActive}
+                onChangeControls={handleChangeNeighborhoodControls}
+                onSelectStellarId={handleSelectStellar}
+                onZoomIn={handleZoomInNeighborhood}
+                onZoomOut={handleZoomOutNeighborhood}
+                onReset={handleNeighborhoodReset}
+                onRandomize={handleNeighborhoodRandomize}
+                onToggleAutoTour={handleToggleAutoTour}
+                onWarpOut={handleWarpOutNeighborhood}
+                onExportPng={handleExportPng}
+                onOpenCredits={handleOpenCredits}
+              />
+            </Suspense>
+          )}
+
+          <div className="w-full mt-0.5">
+            <CosmicScaleBar
+              viewMode={viewMode}
+              cameraDistanceUnits={snapshot.cameraDistanceUnits}
+              selectedId={selectedId}
+              tour={cosmicTour}
+              onToggleTour={handleToggleCosmicTour}
+              onStartUniverseToEarth={handleStartUniverseToEarth}
+              onToggleDirection={handleToggleTourDirection}
+              onCycleSpeed={handleCycleTourSpeed}
+              onSeekLogU={handleSeekCosmicLogU}
+              onSelectCheckpoint={handleSelectCosmicCheckpoint}
+            />
+          </div>
+        </div>
       )}
 
       {zenMode && (

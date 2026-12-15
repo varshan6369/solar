@@ -88,7 +88,7 @@ const NeighborhoodDockInner: React.FC<NeighborhoodDockProps> = ({
     <section
       aria-label="Stellar Neighborhood Controls"
       data-testid="neighborhood-dock"
-      className="fixed bottom-[88px] sm:bottom-[96px] left-1/2 -translate-x-1/2 z-20 max-w-[calc(100vw-1.5rem)] flex flex-col items-center gap-2"
+      className="relative z-20 pointer-events-auto max-w-[calc(100vw-1rem)] flex flex-col items-center gap-2"
     >
       {/* Expandable Controls & Display Settings Popover (opens upward) */}
       {showSliders && (

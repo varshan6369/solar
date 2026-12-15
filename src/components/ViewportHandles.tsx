@@ -41,7 +41,7 @@ const ViewportHandlesInner: React.FC<ViewportHandlesProps> = ({
         onClick={() => setMinimized(false)}
         title="Expand camera gimbal and zoom controls"
         aria-label="Expand camera gimbal"
-        className="pointer-events-auto hidden md:flex items-center justify-center fixed bottom-[108px] left-4 z-20 w-10 h-10 rounded-2xl glass-panel text-sky-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+        className="pointer-events-auto hidden lg:flex items-center justify-center fixed bottom-[188px] left-4 z-20 w-10 h-10 rounded-2xl glass-panel text-sky-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
       >
         <div
           className="transition-transform duration-150"
@@ -57,14 +57,14 @@ const ViewportHandlesInner: React.FC<ViewportHandlesProps> = ({
     <div
       aria-label="Camera orientation and zoom handles"
       data-testid="viewport-handles"
-      className="pointer-events-auto hidden md:flex flex-col gap-2 fixed bottom-[108px] left-4 z-20 p-2.5 w-[132px] rounded-2xl glass-panel text-slate-200"
+      className="pointer-events-auto hidden lg:flex flex-col gap-2 fixed bottom-[188px] left-4 z-20 p-2.5 w-[132px] rounded-2xl glass-panel text-slate-200"
     >
       {/* Compact Gimbal Compass + Minimize */}
       <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-white/[0.08]">
         <div className="flex items-center gap-2 min-w-0">
           <div
             aria-hidden="true"
-            className="w-7 h-7 rounded-full border border-sky-400/35 bg-white/[0.04] flex items-center justify-center shrink-0"
+            className="w-7 h-7 rounded-full bg-white/[0.12] flex items-center justify-center shrink-0"
           >
             <div
               className="transition-transform duration-150"

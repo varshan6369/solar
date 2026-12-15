@@ -105,9 +105,9 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       <aside
         aria-label={`${moon.name} lunar details`}
         data-testid="planet-inspector"
-        className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
+        className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
       >
-        <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
+        <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-white/[0.11]">
           <div>
             <div className="flex items-center gap-2">
               <span
@@ -133,22 +133,22 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 border-b border-slate-800">
-          <div className="p-3.5 border-r border-b border-slate-800">
+        <div className="grid grid-cols-2 border-b border-white/[0.11]">
+          <div className="p-3.5 border-r border-b border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Diameter</div>
             <div className="mt-1 font-mono text-base font-semibold text-white tabular-nums">
               {moon.diameterKm.toLocaleString('en-US')}
               <span className="text-[11px] font-normal text-slate-400 ml-1">km</span>
             </div>
           </div>
-          <div className="p-3.5 border-b border-slate-800">
+          <div className="p-3.5 border-b border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Distance from {parent.name}</div>
             <div className="mt-1 font-mono text-base font-semibold text-white tabular-nums">
               {moon.distanceFromParentKm.toLocaleString('en-US')}
               <span className="text-[11px] font-normal text-slate-400 ml-1">km</span>
             </div>
           </div>
-          <div className="p-3.5 border-r border-slate-800">
+          <div className="p-3.5 border-r border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Orbital Period</div>
             <div className="mt-1 font-mono text-base font-semibold text-white tabular-nums">
               {Math.abs(moon.orbitalPeriodDays).toFixed(2)}
@@ -167,7 +167,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
         </div>
 
         {moon.tidalHeatingGW !== undefined && (
-          <div className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between text-xs">
+          <div className="px-4 py-2.5 border-b border-white/[0.11] flex items-center justify-between text-xs">
             <span className="text-[11px] text-slate-400">Tidal Heating Power</span>
             <span
               data-testid="moon-tidal-heating"
@@ -187,7 +187,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </ul>
 
           {moon.id === 'moon' && onJumpToEclipse && (
-            <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+            <div className="pt-2 border-t border-white/[0.11]/80 space-y-1.5">
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
                 <Moon className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
                 <span>Eclipse Epochs (NASA/JPL)</span>
@@ -198,7 +198,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
                     key={ep.id}
                     type="button"
                     onClick={() => onJumpToEclipse(ep)}
-                    className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-amber-400/40 transition-colors cursor-pointer"
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-white/[0.11] hover:border-amber-400/40 transition-colors cursor-pointer"
                   >
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-medium text-slate-200">{ep.label}</span>
@@ -255,9 +255,9 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       <aside
         aria-label={`${craft.name} spacecraft details`}
         data-testid="planet-inspector"
-        className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
+        className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
       >
-        <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
+        <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-white/[0.11]">
           <div>
             <div className="flex items-center gap-2">
               <Satellite className="w-4 h-4 shrink-0" style={{ color: craft.accentColor }} aria-hidden="true" />
@@ -279,21 +279,21 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 border-b border-slate-800">
-          <div className="p-3.5 border-r border-b border-slate-800">
+        <div className="grid grid-cols-2 border-b border-white/[0.11]">
+          <div className="p-3.5 border-r border-b border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Span / Size</div>
             <div className="mt-1 font-mono text-base font-semibold text-white tabular-nums">
               {craft.diameterMeters}
               <span className="text-[11px] font-normal text-slate-400 ml-1">m</span>
             </div>
           </div>
-          <div className="p-3.5 border-b border-slate-800">
+          <div className="p-3.5 border-b border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Orbit / Distance</div>
             <div className="mt-1 font-mono text-xs font-semibold text-white">
               {craft.distanceLabel}
             </div>
           </div>
-          <div className="p-3.5 border-r border-slate-800">
+          <div className="p-3.5 border-r border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Orbital Period</div>
             <div className="mt-1 font-mono text-xs font-semibold text-white">
               {craft.orbitalPeriodLabel}
@@ -312,7 +312,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           const liveEphem = propagateMissionState(bodyId, simJd);
           const provenance = getMissionProvenanceLabel(liveEphem);
           return (
-            <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/40 space-y-2">
+            <div className="px-4 py-3 border-b border-white/[0.11] bg-white/[0.035] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[10.5px] text-sky-300 tracking-wide">
                   {provenance}
@@ -417,9 +417,9 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       <aside
         aria-label={`${region.name} details`}
         data-testid="planet-inspector"
-        className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
+        className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
       >
-        <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
+        <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-white/[0.11]">
           <div>
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 shrink-0" style={{ color: region.accentColor }} aria-hidden="true" />
@@ -439,16 +439,16 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 border-b border-slate-800">
-          <div className="p-3.5 border-r border-b border-slate-800">
+        <div className="grid grid-cols-2 border-b border-white/[0.11]">
+          <div className="p-3.5 border-r border-b border-white/[0.11]">
             <div className="text-[11px] text-slate-400">{isTon618 ? 'Mass & Shadow' : 'Span / Mass'}</div>
             <div className="mt-1 font-mono text-xs font-semibold text-white">{region.sizeLabel}</div>
           </div>
-          <div className="p-3.5 border-b border-slate-800">
+          <div className="p-3.5 border-b border-white/[0.11]">
             <div className="text-[11px] text-slate-400">{isTon618 ? 'Comoving Distance' : 'Distance'}</div>
             <div className="mt-1 font-mono text-xs font-semibold text-white">{region.distanceLabel}</div>
           </div>
-          <div className="p-3.5 border-r border-slate-800">
+          <div className="p-3.5 border-r border-white/[0.11]">
             <div className="text-[11px] text-slate-400">{isTon618 ? 'Bolometric Output' : 'Orbital Period'}</div>
             <div className="mt-1 font-mono text-xs font-semibold text-white">{region.periodLabel}</div>
           </div>
@@ -467,7 +467,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
         </div>
 
         {isTon618 && (
-          <div className="px-4 py-3 border-b border-slate-800 grid grid-cols-3 gap-2 text-xs">
+          <div className="px-4 py-3 border-b border-white/[0.11] grid grid-cols-3 gap-2 text-xs">
             <div>
               <div className="text-[11px] text-slate-400">Redshift</div>
               <div className="mt-0.5 font-mono text-rose-300 tabular-nums">z = 2.219</div>
@@ -484,7 +484,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
         )}
 
         {isSolarGal && galacticState && (
-          <div className="px-4 py-3 border-b border-slate-800 grid grid-cols-3 gap-2 text-xs">
+          <div className="px-4 py-3 border-b border-white/[0.11] grid grid-cols-3 gap-2 text-xs">
             <div>
               <div className="text-[11px] text-slate-400">Gal. Phase</div>
               <div className="mt-0.5 font-mono text-amber-300 tabular-nums">
@@ -560,9 +560,9 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       <aside
         aria-label={`${comet.name} comet telemetry`}
         data-testid="planet-inspector"
-        className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
+        className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
       >
-        <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
+        <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-white/[0.11]">
           <div>
             <div className="flex items-center gap-2">
               <span
@@ -591,8 +591,8 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 border-b border-slate-800">
-          <div className="p-3.5 border-r border-b border-slate-800">
+        <div className="grid grid-cols-2 border-b border-white/[0.11]">
+          <div className="p-3.5 border-r border-b border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Nucleus Diameter</div>
             <div className="mt-1 font-mono text-base font-semibold text-white tabular-nums">
               {comet.nucleusDiameterKm}
@@ -601,7 +601,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             <div className="mt-0.5 font-mono text-[11px] text-slate-400">Icy bilobed core</div>
           </div>
 
-          <div className="p-3.5 border-b border-slate-800">
+          <div className="p-3.5 border-b border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Distance from Sun</div>
             <div
               data-testid="comet-distance-au"
@@ -615,7 +615,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </div>
           </div>
 
-          <div className="p-3.5 border-r border-slate-800">
+          <div className="p-3.5 border-r border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Orbital Velocity</div>
             <div className="mt-1 font-mono text-base font-semibold text-emerald-300 tabular-nums">
               {liveState ? liveState.orbitalVelocityKmS.toFixed(2) : '—'}
@@ -641,7 +641,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </div>
         </div>
 
-        <div className="px-4 py-3 border-b border-slate-800 grid grid-cols-3 gap-2 text-xs">
+        <div className="px-4 py-3 border-b border-white/[0.11] grid grid-cols-3 gap-2 text-xs">
           <div>
             <div className="text-[11px] text-slate-400">Eccentricity</div>
             <div className="mt-0.5 font-mono text-slate-200 tabular-nums">
@@ -662,7 +662,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </div>
         </div>
 
-        <div className="px-4 py-2.5 border-b border-slate-800 grid grid-cols-2 gap-3 text-xs">
+        <div className="px-4 py-2.5 border-b border-white/[0.11] grid grid-cols-2 gap-3 text-xs">
           <div>
             <div className="text-[11px] text-slate-400">Solar Irradiance</div>
             <div className="mt-0.5 font-mono text-slate-200 tabular-nums">
@@ -727,9 +727,9 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       <aside
         aria-label={`${spec.name} astrophysics telemetry`}
         data-testid="planet-inspector"
-        className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
+        className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
       >
-        <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
+        <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-white/[0.11]">
           <div>
             <div className="flex items-center gap-2">
               <span
@@ -761,8 +761,8 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-2 border-b border-slate-800">
-          <div className="p-3.5 border-r border-b border-slate-800">
+        <div className="grid grid-cols-2 border-b border-white/[0.11]">
+          <div className="p-3.5 border-r border-b border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Mass &amp; Span</div>
             <div className="mt-1 font-mono text-xs font-semibold text-white">{spec.sizeLabel}</div>
             <div className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
@@ -770,7 +770,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </div>
           </div>
 
-          <div className="p-3.5 border-b border-slate-800">
+          <div className="p-3.5 border-b border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Galactocentric Radius</div>
             <div
               data-testid="exotic-gal-radius"
@@ -786,7 +786,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </div>
           </div>
 
-          <div className="p-3.5 border-r border-slate-800">
+          <div className="p-3.5 border-r border-white/[0.11]">
             <div className="text-[11px] text-slate-400">Galactic Velocity</div>
             <div
               data-testid="exotic-gal-velocity"
@@ -812,7 +812,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
         </div>
 
         {/* Precise J2000 Sky Location & Relativistic Thresholds */}
-        <div className="px-4 py-2.5 border-b border-slate-800 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+        <div className="px-4 py-2.5 border-b border-white/[0.11] grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
           <div>
             <div className="text-[11px] text-slate-400">J2000 (RA · Dec)</div>
             <div className="mt-0.5 font-mono text-[11px] text-slate-200 tabular-nums">
@@ -841,7 +841,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
 
         {/* Local Keplerian Binary Companion Telemetry (only shown when observationally confirmed) */}
         {spec.hasConfirmedCompanion ? (
-        <div className="px-4 py-3 border-b border-slate-800">
+        <div className="px-4 py-3 border-b border-white/[0.11]">
           <div className="text-[11px] font-medium text-cyan-300 mb-1.5">
             Local Keplerian Companion · {spec.companionOrbit.name}
           </div>
@@ -870,7 +870,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </div>
         </div>
         ) : (
-        <div className="px-4 py-2.5 border-b border-slate-800 text-[11px] text-slate-400">
+        <div className="px-4 py-2.5 border-b border-white/[0.11] text-[11px] text-slate-400">
           Isolated object — no observationally confirmed binary or planetary companion.
         </div>
         )}
@@ -931,10 +931,10 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
     <aside
       aria-label={`${body.name} planetary details`}
       data-testid="planet-inspector"
-      className="fixed top-[66px] sm:top-[70px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-205px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
+      className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
     >
       {/* Header */}
-      <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-slate-800">
+      <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-white/[0.11]">
         <div>
           <div className="flex items-center gap-2">
             <span
@@ -960,8 +960,8 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       </div>
 
       {/* Primary Requested Metrics */}
-      <div className="grid grid-cols-2 border-b border-slate-800">
-        <div className="p-3.5 border-r border-b border-slate-800">
+      <div className="grid grid-cols-2 border-b border-white/[0.11]">
+        <div className="p-3.5 border-r border-b border-white/[0.11]">
           <div className="text-[11px] text-slate-400">Size (Diameter)</div>
           <div className="mt-1 font-mono text-base font-semibold text-white tabular-nums">
             {body.diameterKm.toLocaleString('en-US')}
@@ -972,7 +972,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </div>
         </div>
 
-        <div className="p-3.5 border-b border-slate-800">
+        <div className="p-3.5 border-b border-white/[0.11]">
           <div className="text-[11px] text-slate-400">Distance from Sun</div>
           <div className="mt-1 font-mono text-base font-semibold text-white tabular-nums">
             {isSun ? '0.000' : distanceAU}
@@ -983,7 +983,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </div>
         </div>
 
-        <div className="p-3.5 border-r border-slate-800">
+        <div className="p-3.5 border-r border-white/[0.11]">
           <div className="text-[11px] text-slate-400">Orbital Period</div>
           <div className="mt-1 font-mono text-base font-semibold text-white tabular-nums">
             {isSun ? '225M' : body.orbitalPeriodDays.toLocaleString('en-US')}
@@ -1021,7 +1021,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       </div>
 
       {/* Live Ephemeris Coordinates & Physical Details */}
-      <div className="px-4 py-3 border-b border-slate-800 grid grid-cols-3 gap-2 text-xs">
+      <div className="px-4 py-3 border-b border-white/[0.11] grid grid-cols-3 gap-2 text-xs">
         <div>
           <div className="text-[11px] text-slate-400">Ecliptic Lon.</div>
           <div className="mt-0.5 font-mono text-slate-200 tabular-nums">
@@ -1044,7 +1044,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       {isSun && barycenterOffset && (
         <div
           data-testid="sun-barycenter-readout"
-          className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2 text-xs"
+          className="px-4 py-2.5 border-b border-white/[0.11] flex items-center justify-between gap-2 text-xs"
         >
           <div>
             <div className="text-[11px] text-slate-400">Solar Barycenter Offset · wobble exaggerated</div>
@@ -1061,7 +1061,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
       {!isSun && (
         <div
           data-testid="planet-astrophysics-grid"
-          className="px-4 py-3 border-b border-slate-800 grid grid-cols-2 gap-x-3 gap-y-2.5 text-xs"
+          className="px-4 py-3 border-b border-white/[0.11] grid grid-cols-2 gap-x-3 gap-y-2.5 text-xs"
         >
           <div>
             <div className="text-[11px] text-slate-400">Solar Irradiance</div>
@@ -1109,7 +1109,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
 
       {/* Visit Child Moons & Artificial Satellites */}
       {(body.moons.length > 0 || orbitingSpacecraft.length > 0) && (
-        <div className="px-4 py-3 border-b border-slate-800">
+        <div className="px-4 py-3 border-b border-white/[0.11]">
           <div className="text-[11px] font-medium text-slate-400 mb-2">
             Visit System Moons &amp; Satellites
           </div>
@@ -1172,7 +1172,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           const prov = getProvenanceForBody(body.id);
           if (!prov) return null;
           return (
-            <div className="pt-2.5 border-t border-slate-800/80 text-[10px] text-slate-500 leading-relaxed">
+            <div className="pt-2.5 border-t border-white/[0.11]/80 text-[10px] text-slate-500 leading-relaxed">
               <span className="text-slate-400">{prov.modelSource || prov.textureSource}</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{prov.missionOrCatalog}</span>
@@ -1183,7 +1183,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
         })()}
 
         {body.id === 'earth' && onJumpToEclipse && (
-          <div className="pt-2.5 border-t border-slate-800/80 space-y-1.5">
+          <div className="pt-2.5 border-t border-white/[0.11]/80 space-y-1.5">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
               <Moon className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
               <span>Eclipse Presets (Umbra / Penumbra)</span>
@@ -1194,7 +1194,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
                   key={ep.id}
                   type="button"
                   onClick={() => onJumpToEclipse(ep)}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-amber-400/40 transition-colors cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-white/[0.11] hover:border-amber-400/40 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-medium text-slate-200">{ep.label}</span>

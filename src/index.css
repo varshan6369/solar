@@ -61,55 +61,87 @@ input[type="range"].celestial-slider:focus-visible {
   outline-offset: 4px;
 }
 
-/* Shared Dark Observatory Surface Tokens (zero heavy backdrop-filter stalls over WebGL) */
+/* Near-Transparent Ultra-Clear Borderless Glassmorphism Tokens */
 .glass-panel {
-  background: rgba(8, 12, 22, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 14px 38px rgba(0, 0, 0, 0.52);
+  background: rgba(255, 255, 255, 0.035);
+  backdrop-filter: blur(10px) saturate(125%);
+  -webkit-backdrop-filter: blur(10px) saturate(125%);
+  border: none;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
 }
 
 .glass-panel-elevated {
-  background: rgba(10, 16, 30, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 20px 52px rgba(0, 0, 0, 0.68);
+  background: rgba(12, 16, 26, 0.14);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border: none;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.24);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
 }
 
 .glass-bar {
-  background: rgba(6, 10, 19, 0.92);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+  backdrop-filter: blur(10px) saturate(120%);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  border: none;
+  box-shadow: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.glass-segment {
+  background: rgba(0, 0, 0, 0.12);
+  border: none;
+  box-shadow: none;
 }
 
 .glass-control {
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 140ms ease;
+  background: rgba(255, 255, 255, 0.06);
+  border: none;
+  box-shadow: none;
+  transition: background-color 160ms ease, color 160ms ease, opacity 160ms ease;
 }
 
 .glass-control:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .glass-control-active {
-  background: rgba(56, 189, 248, 0.18);
-  border: 1px solid rgba(56, 189, 248, 0.46);
-  color: #e0f2fe;
-  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.2);
+  background: rgba(255, 255, 255, 0.2);
+  border: none;
+  color: #ffffff;
+  box-shadow: none;
 }
 
 .glass-control-amber {
-  background: rgba(245, 158, 11, 0.16);
-  border: 1px solid rgba(245, 158, 11, 0.42);
+  background: rgba(251, 191, 36, 0.2);
+  border: none;
   color: #fef3c7;
-  box-shadow: inset 0 1px 0 rgba(253, 230, 138, 0.2);
+  box-shadow: none;
 }
 
 .glass-divider {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .glass-panel {
+    background: rgba(66, 72, 84, 0.86);
+  }
+  .glass-panel-elevated {
+    background: rgba(74, 80, 92, 0.9);
+  }
+  .glass-bar {
+    background: rgba(60, 66, 78, 0.88);
+  }
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

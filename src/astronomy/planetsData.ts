@@ -488,7 +488,7 @@ export const SPACECRAFT_BY_ID: Record<SpacecraftId, SpacecraftSpec> = {
     classification: 'Interstellar Probe (Heliopause)',
     parentId: 'sun',
     diameterMeters: 3.7,
-    distanceLabel: '~166 AU at 2025 (+3.57 AU/yr, epoch-driven)',
+    distanceLabel: '~166 AU at 2025 (+3.57 AU/yr; visual range 10–749 AU)',
     orbitalPeriodLabel: 'Hyperbolic escape',
     velocityKmS: 16.9,
     accentColor: '#A78BFA',
@@ -1023,7 +1023,7 @@ export const COMETS_BY_ID: Record<CometId, CometSpec> = {
     summary:
       'Illustrative — not observed. A fictional icy periodic comet on a steep, highly eccentric 12.5-year orbit diving inside Venus at perihelion before swinging back beyond Saturn, venting dual ion and dust tails as solar heating peaks.',
     highlights: [
-      'Eccentricity e = 0.892 drives dramatic speed swings from 7.5 km/s near aphelion to over 52 km/s at perihelion.',
+      'Eccentricity e = 0.892 drives dramatic speed swings from ~3.1 km/s near aphelion to ~53.7 km/s at perihelion.',
       'Straight cyan plasma tail points directly anti-solar along the solar wind, while heavier golden dust curves behind orbital motion.',
       'Coma glow and tail span surge exponentially inside 3 AU as water ice and CO2 sublimate from the dark carbonaceous nucleus.',
     ],

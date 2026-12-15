@@ -29,7 +29,7 @@ export const PeerPresenceIndicators: React.FC<PeerPresenceIndicatorsProps> = ({
     <aside
       aria-label="Explorers in your room"
       data-testid="peer-presence-indicators"
-      className="pointer-events-none fixed top-[68px] left-3 sm:left-5 z-20 flex flex-col gap-1.5 max-w-[240px]"
+      className="pointer-events-none fixed top-[72px] left-3 sm:left-5 z-20 flex flex-col gap-1.5 max-w-[240px]"
     >
       {visible.map((peer) => {
         const sameTier = peer.tier === currentTier && !peer.exoplanetName;

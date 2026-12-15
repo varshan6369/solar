@@ -36,10 +36,10 @@ const SpacetimeMatrixPanelInner: React.FC<SpacetimeMatrixPanelProps> = ({
     <aside
       aria-label="3D Spacetime Matrix Viewer controls and relativistic probe"
       data-testid="spacetime-matrix-panel"
-      className="fixed top-[68px] left-3 sm:left-4 z-20 w-[272px] rounded-2xl glass-panel-elevated text-slate-100"
+      className="fixed top-[72px] left-3 sm:left-4 z-20 w-[min(272px,calc(100vw-1.5rem))] max-h-[calc(100vh-268px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
     >
       {/* Header */}
-      <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-2.5 border-b border-slate-800">
+      <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-2.5 border-b border-white/[0.11]">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <Box className="w-3.5 h-3.5 text-cyan-400 shrink-0" aria-hidden="true" />
@@ -63,11 +63,11 @@ const SpacetimeMatrixPanelInner: React.FC<SpacetimeMatrixPanelProps> = ({
       </div>
 
       {/* Mode Segmented Control */}
-      <div className="px-3.5 py-2.5 border-b border-slate-800 space-y-2.5">
+      <div className="px-3.5 py-2.5 border-b border-white/[0.11] space-y-2.5">
         <div
           role="group"
           aria-label="Spacetime metric lattice mode"
-          className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#060911] border border-slate-800"
+          className="grid grid-cols-3 gap-1 p-0.5 rounded-lg glass-segment"
         >
           {MATRIX_MODES.map((m) => {
             const active = mode === m.id;
@@ -78,10 +78,10 @@ const SpacetimeMatrixPanelInner: React.FC<SpacetimeMatrixPanelProps> = ({
                 data-testid={`matrix-mode-${m.id}`}
                 onClick={() => onChangeMode(m.id)}
                 aria-pressed={active}
-                className={`px-1.5 py-1 rounded-md text-[10.5px] font-medium transition-colors whitespace-nowrap ${
+                className={`px-1.5 py-1 rounded-full text-[10.5px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/45'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    ? 'bg-white/28 text-white'
+                    : 'text-white/65 hover:text-white'
                 }`}
               >
                 {m.label}
@@ -174,7 +174,7 @@ const SpacetimeMatrixPanelInner: React.FC<SpacetimeMatrixPanelProps> = ({
           </div>
         </div>
 
-        <p className="pt-1 border-t border-slate-800/80 text-[10.5px] leading-snug text-slate-400">
+        <p className="pt-1 border-t border-white/[0.11]/80 text-[10.5px] leading-snug text-slate-400">
           Move cursor across 3D matrix grid to probe local metric curvature.
         </p>
       </div>

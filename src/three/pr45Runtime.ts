@@ -35,10 +35,11 @@ import { loadNormalizedGltfScene } from './repoAssets';
 import type { MoonAssembly, PlanetAssembly } from './celestialModels';
 
 export const VIZ_FILL_DISCLOSURE = 'Visualization fill light — not physical illumination';
-export const VIZ_FILL_INTENSITY = 0.055; // Within pinned 0.03–0.08 range
+export const VIZ_FILL_INTENSITY = 0.075; // Within pinned 0.03–0.08 range
 
 export interface Pr45RuntimeHandle {
   flags: RenderingFlags;
+  getEnvTex(): THREE.Texture | null;
   update(params: {
     simJd: number;
     elapsedVisual: number;
@@ -56,9 +57,81 @@ const ATMOSPHERE_PLANET_MAP: Partial<Record<PlanetId, AtmospherePresetKind>> = {
   earth: 'earth',
   mars: 'mars',
   venus: 'venus',
+  jupiter: 'jupiter',
+  saturn: 'saturn',
   uranus: 'ice-giant',
   neptune: 'ice-giant',
 };
+
+/**
+ * Decodes a packed 16-bit RG8 height PNG (hi=R, lo=G) into a seamless Sobel tangent-space
+ * normal DataTexture once on CPU so Mars/Moon close-up relief pops without byte-wrap spikes.
+ */
+function buildSobelNormalFromPackedRg8(
+  tex: THREE.Texture,
+  strength: number
+): THREE.DataTexture | null {
+  const img = tex.image as HTMLImageElement | undefined;
+  if (!img || !img.width || !img.height || typeof document === 'undefined') return null;
+
+  const w = Math.min(1024, img.width);
+  const h = Math.min(512, img.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0, w, h);
+  const src = ctx.getImageData(0, 0, w, h).data;
+
+  const heights = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const hi = src[i * 4];
+    const lo = src[i * 4 + 1];
+    heights[i] = (hi * 256 + lo) / 65535;
+  }
+
+  const out = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const ym = y > 0 ? y - 1 : 0;
+    const yp = y < h - 1 ? y + 1 : h - 1;
+    for (let x = 0; x < w; x++) {
+      const xm = x > 0 ? x - 1 : w - 1;
+      const xp = x < w - 1 ? x + 1 : 0;
+      const tl = heights[ym * w + xm];
+      const tc = heights[ym * w + x];
+      const tr = heights[ym * w + xp];
+      const ml = heights[y * w + xm];
+      const mr = heights[y * w + xp];
+      const bl = heights[yp * w + xm];
+      const bc = heights[yp * w + x];
+      const br = heights[yp * w + xp];
+
+      const gx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
+      const gy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
+      const nx = -gx * strength;
+      const ny = -gy * strength;
+      const nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+
+      const idx = (y * w + x) * 4;
+      out[idx] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+      out[idx + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+      out[idx + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+      out[idx + 3] = 255;
+    }
+  }
+
+  const normalTex = new THREE.DataTexture(out, w, h, THREE.RGBAFormat);
+  normalTex.colorSpace = THREE.NoColorSpace;
+  normalTex.wrapS = THREE.RepeatWrapping;
+  normalTex.wrapT = THREE.ClampToEdgeWrapping;
+  normalTex.minFilter = THREE.LinearMipmapLinearFilter;
+  normalTex.magFilter = THREE.LinearFilter;
+  normalTex.generateMipmaps = true;
+  normalTex.needsUpdate = true;
+  return normalTex;
+}
 
 export function createPr45Runtime(params: {
   scene: THREE.Scene;
@@ -68,12 +141,14 @@ export function createPr45Runtime(params: {
   moonMap: Map<string, MoonAssembly>;
   initialJd: number;
   initialGpuTier: GpuQualityTier;
+  onEnvReady?: (tex: THREE.Texture) => void;
 }): Pr45RuntimeHandle {
-  const { scene, renderer, solarGroup, planets, moonMap, initialJd, initialGpuTier } = params;
+  const { scene, renderer, solarGroup, planets, moonMap, initialJd, initialGpuTier, onEnvReady } = params;
   const flags = resolveRenderingFlags();
   let disposed = false;
 
   // ── 1. Deep-Space SVS 1K EXR IBL (zero fetch when flag off) ──────────────
+  let iblEnvRt: THREE.WebGLRenderTarget | null = null;
   let iblEnvTex: THREE.Texture | null = null;
   const iblT0 = performance.now();
   loadIfFlagEnabled(flags.enableSvsSpaceIbl, async () => {
@@ -93,15 +168,21 @@ export function createPr45Runtime(params: {
       rt.dispose();
       return null;
     }
+    iblEnvRt = rt;
     iblEnvTex = rt.texture;
     scene.environment = iblEnvTex;
+    // Deep-space Milky Way EXR has low linear radiance; lift environmentIntensity slightly
+    // so metallic spacecraft (metalness ~0.85) gleam while dark planet night sides stay ~0.025.
+    scene.environmentIntensity = 1.45;
+    onEnvReady?.(iblEnvTex);
     recordCpuEma('ibl', performance.now() - iblT0);
     return iblEnvTex;
   }).catch(() => {
-    // Graceful silent fallback if EXR unavailable
+    // Graceful silent fallback if EXR unavailable (instant deep-space PMREM stays active)
   });
 
   // ── 2. Feature-Flagged Dual-Mesh Rayleigh/Mie Atmosphere Shells ──────────
+  // Keep FrontSide inner haze/aurora mesh visible & pair with upgraded BackSide raymarched halo.
   const atmosShells: Array<{ planetId: PlanetId; mesh: THREE.Mesh; planetRoot: THREE.Object3D }> = [];
   if (flags.enableDualAtmosphere) {
     const t0 = performance.now();
@@ -112,7 +193,7 @@ export function createPr45Runtime(params: {
       if (!pAsm || !preset) continue;
       const shell = createDualAtmosphereShell(CELESTIAL_BODIES[pid].sceneRadius, preset, initialGpuTier);
       if (shell) {
-        if (pAsm.atmosphereMesh) pAsm.atmosphereMesh.visible = false;
+        if (pAsm.atmosphereMesh) pAsm.atmosphereMesh.visible = true;
         if (pAsm.atmosphereOuterMesh) pAsm.atmosphereOuterMesh.visible = false;
         pAsm.root.add(shell);
         atmosShells.push({ planetId: pid, mesh: shell, planetRoot: pAsm.root });
@@ -131,11 +212,12 @@ export function createPr45Runtime(params: {
     requested: boolean;
     active: boolean;
     texture: THREE.Texture | null;
+    normalTex: THREE.DataTexture | null;
     highGeo: THREE.SphereGeometry | null;
     origGeo: THREE.BufferGeometry | null;
   }> = {
-    mars: { requested: false, active: false, texture: null, highGeo: null, origGeo: null },
-    moon: { requested: false, active: false, texture: null, highGeo: null, origGeo: null },
+    mars: { requested: false, active: false, texture: null, normalTex: null, highGeo: null, origGeo: null },
+    moon: { requested: false, active: false, texture: null, normalTex: null, highGeo: null, origGeo: null },
   };
 
   function ensureDemLoaded(body: 'mars' | 'moon', mesh: THREE.Mesh) {
@@ -154,13 +236,25 @@ export function createPr45Runtime(params: {
       tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.generateMipmaps = false;
       // Packed RG8 hi/lo bytes must use NearestFilter to avoid wrap artifacts during hardware filtering;
-      // shaders sample 4 nearest texels and decode before bilinear interpolation.
+      // Sobel decoding below reads exact 16-bit heights once on CPU into a smooth tangent-space normal map.
       const filter = heightFormat === 'RG8_PACKED' ? THREE.NearestFilter : THREE.LinearFilter;
       tex.minFilter = filter;
       tex.magFilter = filter;
       entry.texture = tex;
       entry.origGeo = mesh.geometry;
       entry.highGeo = new THREE.SphereGeometry(1, LOWPASS_MESH_SEGS_W, LOWPASS_MESH_SEGS_H);
+      const sobelNormal = buildSobelNormalFromPackedRg8(tex, body === 'mars' ? 9.5 : 11.0);
+      if (sobelNormal) {
+        sobelNormal.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        entry.normalTex = sobelNormal;
+        const stdMat = mesh.material;
+        if (stdMat instanceof THREE.MeshStandardMaterial) {
+          stdMat.bumpMap = null;
+          stdMat.normalMap = sobelNormal;
+          stdMat.normalScale.set(body === 'mars' ? 1.15 : 1.05, body === 'mars' ? 1.15 : 1.05);
+          stdMat.needsUpdate = true;
+        }
+      }
       mesh.userData.demHeightFormat = heightFormat;
       mesh.userData.demLoaded = true;
       recordCpuEma('relief', performance.now() - t0);
@@ -302,6 +396,7 @@ export function createPr45Runtime(params: {
 
   return {
     flags,
+    getEnvTex: () => iblEnvTex,
     update({ simJd, elapsedVisual, cameraPos, gpuTier, showOrbits, showTraverse }) {
       if (disposed) return;
 
@@ -380,10 +475,11 @@ export function createPr45Runtime(params: {
     },
     dispose() {
       disposed = true;
-      if (iblEnvTex) {
-        iblEnvTex.dispose();
-        iblEnvTex = null;
+      if (iblEnvRt) {
+        iblEnvRt.dispose();
+        iblEnvRt = null;
       }
+      iblEnvTex = null;
       for (const item of atmosShells) {
         item.mesh.parent?.remove(item.mesh);
         item.mesh.geometry.dispose();
@@ -391,6 +487,7 @@ export function createPr45Runtime(params: {
       }
       for (const body of ['mars', 'moon'] as const) {
         demCache[body].texture?.dispose();
+        demCache[body].normalTex?.dispose();
         demCache[body].highGeo?.dispose();
       }
       clipperTourLine.parent?.remove(clipperTourLine);

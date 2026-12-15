@@ -132,7 +132,7 @@ export const ScaleCompareModal: React.FC<ScaleCompareModalProps> = ({
       aria-modal="true"
       aria-label="Compare celestial body scales"
       data-testid="scale-compare-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35 backdrop-blur-md"
       onClick={onClose}
     >
       <div

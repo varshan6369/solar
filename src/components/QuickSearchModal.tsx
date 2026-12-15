@@ -314,7 +314,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       aria-modal="true"
       aria-label="Command palette and universal jump search"
       data-testid="command-palette-modal"
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/65"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/35 backdrop-blur-md"
       onClick={onClose}
     >
       <div

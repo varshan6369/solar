@@ -67,6 +67,12 @@ export interface StepAsteroidPhysicsParams {
   shipMass?: number;
   /** Coefficient of restitution (0 = inelastic, 1 = elastic). */
   restitution?: number;
+  /** Coulomb tangential friction coefficient for rigid-body spin exchange (default 0.42). */
+  friction?: number;
+  /** Optional linear space-drag damping rate (1/s, default 0.32). */
+  linearDragRate?: number;
+  /** Optional angular tumble damping rate (1/s, default 0.22). */
+  angularDragRate?: number;
   /** Optional output scratch buffer for recoil impulse added to shipLocalV. */
   outShipRecoil?: { dvx: number; dvy: number; dvz: number };
   /** Optional callback invoked for each impact (for sparks / audio feedback). */
@@ -179,6 +185,9 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
     shipRadius = 1.05,
     shipMass = 3.2,
     restitution = 0.72,
+    friction = 0.42,
+    linearDragRate = 0.32,
+    angularDragRate = 0.22,
     outShipRecoil,
     onImpact,
     outDirtyIndices,
@@ -201,8 +210,8 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
     shipRadial >= state.minRadius - shipRadius - 3.5 &&
     shipRadial <= state.maxRadius + shipRadius + 3.5;
 
-  const linearDrag = Math.exp(-0.32 * safeDt);
-  const angularDrag = Math.exp(-0.22 * safeDt);
+  const linearDrag = Math.exp(-linearDragRate * safeDt);
+  const angularDrag = Math.exp(-angularDragRate * safeDt);
   const springK = 0.0; // Free ballistic drift with gentle space drag
   const shipInvMass = 1 / Math.max(0.05, shipMass);
 
@@ -218,7 +227,8 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
       const dx = state.pos[i3] - shipLocalX;
       const dy = state.pos[i3 + 1] - shipLocalY;
       const dz = state.pos[i3 + 2] - shipLocalZ;
-      const minDist = state.radius[i] + shipRadius;
+      const ri = Math.max(0.02, state.radius[i]);
+      const minDist = ri + shipRadius;
       const distSq = dx * dx + dy * dy + dz * dz;
 
       if (distSq < minDist * minDist) {
@@ -245,7 +255,9 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
         }
 
         const overlap = minDist - dist;
-        const astInvMass = 1 / Math.max(0.05, state.mass[i]);
+        const astMass = Math.max(0.05, state.mass[i]);
+        const astInvMass = 1 / astMass;
+        const astInvI = 2.5 / (astMass * ri * ri);
         const invMassSum = shipInvMass + astInvMass;
         const astSepRatio = astInvMass / invMassSum;
 
@@ -254,10 +266,18 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
         state.pos[i3 + 1] += ny * overlap * (0.65 + 0.35 * astSepRatio);
         state.pos[i3 + 2] += nz * overlap * (0.65 + 0.35 * astSepRatio);
 
-        // Relative velocity of asteroid w.r.t. ship along normal
-        const rvx = state.vel[i3] - shipLocalVx;
-        const rvy = state.vel[i3 + 1] - shipLocalVy;
-        const rvz = state.vel[i3 + 2] - shipLocalVz;
+        // Lever arm from asteroid center to ship contact point (points opposite outward normal)
+        const rx = -nx * ri;
+        const ry = -ny * ri;
+        const rz = -nz * ri;
+        const wx = state.angVel[i3];
+        const wy = state.angVel[i3 + 1];
+        const wz = state.angVel[i3 + 2];
+
+        // Relative velocity at contact point: (v_ast + ω × r) - v_ship
+        const rvx = state.vel[i3] + (wy * rz - wz * ry) - shipLocalVx;
+        const rvy = state.vel[i3 + 1] + (wz * rx - wx * rz) - shipLocalVy;
+        const rvz = state.vel[i3 + 2] + (wx * ry - wy * rx) - shipLocalVz;
         const relAlongNormal = rvx * nx + rvy * ny + rvz * nz;
 
         // Even a slow brush applies a crisp outward deflection so collisions always feel physical
@@ -266,18 +286,48 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
         if (relAlongNormal < 0) {
           impulseMag = (-(1 + restitution) * relAlongNormal) / invMassSum;
         } else {
-          impulseMag = minKickSpeed * state.mass[i] * 0.45;
+          impulseMag = minKickSpeed * astMass * 0.45;
         }
         const effectiveImpactSpeed = Math.max(Math.abs(relAlongNormal), minKickSpeed);
-        if (impulseMag < minKickSpeed * 0.35 / invMassSum) {
+        if (impulseMag < (minKickSpeed * 0.35) / invMassSum) {
           impulseMag = (minKickSpeed * 0.35) / invMassSum;
         }
 
-        // Apply asteroid linear impulse (capped to prevent NaN/teleportation at extreme warp speeds)
+        // Apply asteroid linear normal impulse (capped to prevent NaN/teleportation at extreme warp speeds)
         const maxAstSpeed = 42;
         state.vel[i3] += nx * impulseMag * astInvMass;
         state.vel[i3 + 1] += ny * impulseMag * astInvMass;
         state.vel[i3 + 2] += nz * impulseMag * astInvMass;
+
+        // Coulomb tangential friction impulse + physical lever-arm torque Δω = I⁻¹ (r × J_t)
+        let fImpX = 0;
+        let fImpY = 0;
+        let fImpZ = 0;
+        const txRaw = rvx - relAlongNormal * nx;
+        const tyRaw = rvy - relAlongNormal * ny;
+        const tzRaw = rvz - relAlongNormal * nz;
+        const tLen = Math.hypot(txRaw, tyRaw, tzRaw);
+        if (tLen > 1e-6 && friction > 0) {
+          const tx = txRaw / tLen;
+          const ty = tyRaw / tLen;
+          const tz = tzRaw / tLen;
+          const effInvMassT = invMassSum + ri * ri * astInvI;
+          const jtRaw = -tLen / effInvMassT;
+          const maxJt = friction * impulseMag;
+          const jt = jtRaw < -maxJt ? -maxJt : jtRaw > maxJt ? maxJt : jtRaw;
+          fImpX = jt * tx;
+          fImpY = jt * ty;
+          fImpZ = jt * tz;
+
+          state.vel[i3] += fImpX * astInvMass;
+          state.vel[i3 + 1] += fImpY * astInvMass;
+          state.vel[i3 + 2] += fImpZ * astInvMass;
+
+          state.angVel[i3] += (ry * fImpZ - rz * fImpY) * astInvI;
+          state.angVel[i3 + 1] += (rz * fImpX - rx * fImpZ) * astInvI;
+          state.angVel[i3 + 2] += (rx * fImpY - ry * fImpX) * astInvI;
+        }
+
         const astSpeed = Math.hypot(state.vel[i3], state.vel[i3 + 1], state.vel[i3 + 2]);
         if (astSpeed > maxAstSpeed) {
           const clampRatio = maxAstSpeed / astSpeed;
@@ -286,22 +336,13 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
           state.vel[i3 + 2] *= clampRatio;
         }
 
-        // Apply gentle tactile recoil back onto the player ship
+        // Apply tactile recoil (normal + friction reaction) back onto the player ship
         if (outShipRecoil) {
           const recoilScale = shipInvMass * 0.55;
-          outShipRecoil.dvx -= nx * impulseMag * recoilScale;
-          outShipRecoil.dvy -= ny * impulseMag * recoilScale;
-          outShipRecoil.dvz -= nz * impulseMag * recoilScale;
+          outShipRecoil.dvx -= (nx * impulseMag + fImpX) * recoilScale;
+          outShipRecoil.dvy -= (ny * impulseMag + fImpY) * recoilScale;
+          outShipRecoil.dvz -= (nz * impulseMag + fImpZ) * recoilScale;
         }
-
-        // Angular tumble impulse proportional to tangential velocity (n × r_vel)
-        const tx = ny * rvz - nz * rvy;
-        const ty = nz * rvx - nx * rvz;
-        const tz = nx * rvy - ny * rvx;
-        const spinBoost = 1.6 + Math.min(6.5, effectiveImpactSpeed * 0.35);
-        state.angVel[i3] += (tx * 0.35 + (ny - nz) * 0.9) * spinBoost;
-        state.angVel[i3 + 1] += (ty * 0.35 + (nz - nx) * 0.9) * spinBoost;
-        state.angVel[i3 + 2] += (tz * 0.35 + (nx - ny) * 0.9) * spinBoost;
 
         // Clamp angular velocity
         const wSq =
@@ -324,9 +365,9 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
 
         if (onImpact) {
           onImpact(
-            state.pos[i3] - nx * state.radius[i],
-            state.pos[i3 + 1] - ny * state.radius[i],
-            state.pos[i3 + 2] - nz * state.radius[i],
+            state.pos[i3] + rx,
+            state.pos[i3 + 1] + ry,
+            state.pos[i3 + 2] + rz,
             nx,
             ny,
             nz,
@@ -379,6 +420,7 @@ export function stepAsteroidCollisionPhysics(params: StepAsteroidPhysicsParams):
         state.angVel[i3] = 0;
         state.angVel[i3 + 1] = 0;
         state.angVel[i3 + 2] = 0;
+        state.hitFlash[i] = 0;
         state.active[i] = 0;
       }
     }

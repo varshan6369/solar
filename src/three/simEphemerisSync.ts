@@ -22,6 +22,7 @@ import {
 } from '../astronomy/horizonsCache';
 import type { EphemerisFrame } from '../astronomy/horizonsVectors';
 import type { ScaleMode } from '../components/AutoMarkersOverlay';
+import { attachOrbitArcLengthAttribute } from './orbitPulseShader';
 
 export interface EphemerisSyncState {
   lastScaleMode: ScaleMode;
@@ -74,6 +75,7 @@ export function syncSolarEphemerisFrame(params: {
       if (nextPts.length > 0) {
         p.orbitLine.geometry.setAttribute('position', new THREE.BufferAttribute(nextPts, 3));
         p.orbitLine.geometry.attributes.position.needsUpdate = true;
+        attachOrbitArcLengthAttribute(p.orbitLine.geometry, true);
         p.orbitLine.geometry.computeBoundingSphere();
       }
     }

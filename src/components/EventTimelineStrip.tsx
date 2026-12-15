@@ -34,7 +34,7 @@ export const EventTimelineStrip: React.FC<EventTimelineStripProps> = ({
       data-testid="event-timeline-strip"
       role="region"
       aria-label="Astronomical event timeline"
-      className="fixed bottom-[154px] sm:bottom-[164px] left-1/2 -translate-x-1/2 z-20 max-w-[min(92vw,940px)] glass-panel-elevated rounded-2xl px-3 py-2 flex items-center gap-2"
+      className="relative z-20 pointer-events-auto max-w-[min(94vw,940px)] glass-panel-elevated rounded-2xl px-3 py-1.5 flex items-center gap-2"
     >
       <div className="hidden sm:flex items-center gap-1.5 pr-2 border-r border-white/10 text-[11px] font-medium text-slate-300 shrink-0 whitespace-nowrap">
         <CalendarClock className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />

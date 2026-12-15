@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { STELLAR_ASSET_MANIFEST } from '../astronomy/assetManifest';
 import { UNIFIED_CREDITS_REGISTRY } from '../astronomy/creditsRegistry';
+import { EXTRA_SOURCE_CREDITS } from '../astronomy/provenanceCatalog';
 import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
 
 interface CreditsModalProps {
@@ -58,7 +59,7 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
       aria-modal="true"
       aria-labelledby="credits-modal-title"
       data-testid="credits-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35 backdrop-blur-md"
       onClick={onClose}
     >
       <div
@@ -110,7 +111,7 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
                 : 'bg-[#0B1220] text-slate-400 border-slate-800 hover:text-slate-200'
             }`}
           >
-            Unified Credits &amp; DOIs ({UNIFIED_CREDITS_REGISTRY.length})
+            Unified Credits &amp; DOIs ({UNIFIED_CREDITS_REGISTRY.length + EXTRA_SOURCE_CREDITS.length})
           </button>
         </div>
 
@@ -198,6 +199,31 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
                   )}
                 </div>
               ))}
+          {tab === 'catalogs' && (
+            <div className="py-3.5 space-y-2.5">
+              <h3 className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                Additional Reference Catalogs &amp; Tooling
+              </h3>
+              <div className="space-y-2">
+                {EXTRA_SOURCE_CREDITS.map((src) => (
+                  <div
+                    key={src.name}
+                    className="rounded-lg border border-slate-800/90 bg-[#070B14] px-3 py-2 flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-100">{src.name}</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                        {src.detail}
+                      </p>
+                    </div>
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300 shrink-0">
+                      {src.license}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between px-5 py-3 border-t border-slate-800 bg-[#070B14] text-[11px] text-slate-400">

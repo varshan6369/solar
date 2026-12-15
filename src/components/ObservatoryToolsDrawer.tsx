@@ -392,10 +392,10 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
       role="dialog"
       aria-label="Observatory Tools"
       data-testid="observatory-tools-drawer"
-      className="fixed top-16 right-3 sm:right-5 bottom-4 z-40 w-[min(430px,calc(100vw-1.5rem))] glass-panel-elevated rounded-2xl flex flex-col overflow-hidden border border-white/15 shadow-2xl"
+      className="fixed top-16 right-3 sm:right-5 bottom-4 z-40 w-[min(430px,calc(100vw-1.5rem))] glass-panel-elevated rounded-[24px] flex flex-col overflow-hidden"
     >
       {/* Drawer Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-black/20">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-white/[0.03]">
         <div>
           <h2 className="font-display text-sm font-semibold text-white tracking-tight">
             Observatory Tools
@@ -415,7 +415,7 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
       </div>
 
       {/* 5-Tab Bar */}
-      <div className="grid grid-cols-5 gap-1 p-1.5 border-b border-white/10 bg-black/25 text-[11px] font-medium">
+      <div className="grid grid-cols-5 gap-1 p-1.5 border-b border-white/10 bg-white/[0.035] text-[11px] font-medium">
         {(
           [
             { id: 'mission', label: 'Mission', icon: Orbit },
@@ -560,19 +560,19 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
 
                 {/* Δv Readout Grid */}
                 <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-xl bg-black/35 border border-white/10 p-2.5">
+                  <div className="rounded-xl bg-white/[0.04] border border-white/10 p-2.5">
                     <div className="text-[10px] text-slate-400">Departure Δv₁</div>
                     <div className="font-mono text-sm font-semibold text-sky-300 mt-0.5">
                       {computedPlan.dvDepartureKmS.toFixed(2)} km/s
                     </div>
                   </div>
-                  <div className="rounded-xl bg-black/35 border border-white/10 p-2.5">
+                  <div className="rounded-xl bg-white/[0.04] border border-white/10 p-2.5">
                     <div className="text-[10px] text-slate-400">Arrival Δv₂</div>
                     <div className="font-mono text-sm font-semibold text-emerald-300 mt-0.5">
                       {computedPlan.dvArrivalKmS.toFixed(2)} km/s
                     </div>
                   </div>
-                  <div className="rounded-xl bg-black/35 border border-white/10 p-2.5">
+                  <div className="rounded-xl bg-white/[0.04] border border-white/10 p-2.5">
                     <div className="text-[10px] text-slate-400">Total Ideal Δv</div>
                     <div className="font-mono text-sm font-semibold text-white mt-0.5">
                       {computedPlan.totalDvKmS.toFixed(2)} km/s
@@ -580,7 +580,7 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-black/30 border border-white/10 p-2.5 grid grid-cols-2 gap-y-1.5 text-[11px]">
+                <div className="rounded-xl bg-white/[0.035] border border-white/10 p-2.5 grid grid-cols-2 gap-y-1.5 text-[11px]">
                   <span className="text-slate-400">Regime</span>
                   <span className="font-mono text-right capitalize text-slate-100">
                     {computedPlan.transferRegime}
@@ -604,7 +604,7 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
                 </div>
 
                 {/* Manual Maneuver Trim Sliders */}
-                <div className="space-y-2 rounded-xl bg-black/25 border border-white/10 p-3">
+                <div className="space-y-2 rounded-xl bg-white/[0.07] p-3">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
                       Maneuver Node Trim (km/s)
@@ -650,7 +650,7 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
                 </div>
 
                 {/* Mission Coast Playback */}
-                <div className="space-y-1.5 rounded-xl bg-black/25 border border-white/10 p-3">
+                <div className="space-y-1.5 rounded-xl bg-white/[0.07] p-3">
                   <div className="flex items-center justify-between">
                     <button
                       type="button"
@@ -870,7 +870,7 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
         {tab === 'gaia' && (
           <>
             {gpuProfile && (
-              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-black/35 border border-white/10 text-[10px]">
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-[10px]">
                 <span className="inline-flex items-center gap-1.5 text-slate-300">
                   <Cpu className="w-3.5 h-3.5 text-sky-400" />
                   <span>{gpuProfile.label}</span>
@@ -1012,7 +1012,7 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
             </div>
 
             {gaiaStars.length > 0 && (
-              <div className="rounded-xl border border-white/10 overflow-hidden divide-y divide-white/5 max-h-[260px] overflow-y-auto bg-black/30">
+              <div className="rounded-xl border border-white/10 overflow-hidden divide-y divide-white/5 max-h-[260px] overflow-y-auto bg-white/[0.035]">
                 {gaiaStars.slice(0, 60).map((s) => (
                   <div
                     key={s.sourceId}
@@ -1114,7 +1114,7 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
         {/* ═══ TAB 5: MULTIPLAYER PLANETARIUM SYNC ═══ */}
         {tab === 'sync' && (
           <>
-            <div className="rounded-xl bg-black/35 border border-white/10 p-3 space-y-2">
+            <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-white">Planetarium Room Status</span>
                 <span
@@ -1151,7 +1151,7 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
               <span>{roomCode ? 'Manage Active Room' : 'Create or Join Shared Room'}</span>
             </button>
 
-            <div className="rounded-xl bg-black/25 border border-white/10 p-3 space-y-1.5 text-[10px]">
+            <div className="rounded-xl bg-white/[0.07] p-3 space-y-1.5 text-[10px]">
               <div className="font-semibold text-slate-200">Multiplayer Transport</div>
               <div className="font-mono text-sky-300 break-all">{wsOriginInfo.resolved}/ws/rooms</div>
               <p className="text-slate-400 leading-relaxed">

@@ -7,6 +7,12 @@ import {
 } from '../astronomy/ephemeris';
 import { COMETS_BY_ID } from '../astronomy/planetsData';
 import { loadNormalizedGltfParts } from './repoAssets';
+import {
+  attachOrbitArcLengthAttribute,
+  createKeplerianOrbitMaterial,
+  KeplerianOrbitMaterial,
+  updateKeplerianOrbitPulse,
+} from './orbitPulseShader';
 
 export interface CometAssembly {
   root: THREE.Group;
@@ -15,7 +21,7 @@ export interface CometAssembly {
   selectionGroup: THREE.Group;
   selectionRing: THREE.LineLoop;
   orbitLine: THREE.LineLoop;
-  orbitMaterial: THREE.LineBasicMaterial;
+  orbitMaterial: KeplerianOrbitMaterial;
   tailPoints: THREE.Points;
   tailPlumeGroup: THREE.Group;
   updateComet: (
@@ -341,14 +347,19 @@ export function createCometAssembly(
   selectionGroup.add(selectionRing);
   root.add(selectionGroup);
 
-  // 4. Elliptical Inclined Keplerian Orbit Line
+  // 4. Elliptical Inclined Keplerian Orbit Line (pulsing dash-offset trajectory)
   const orbitPositions = sampleCometOrbitPath('comet', initialJd, 256);
   const orbitGeo = new THREE.BufferGeometry();
   orbitGeo.setAttribute('position', new THREE.BufferAttribute(orbitPositions, 3));
-  const orbitMaterial = new THREE.LineBasicMaterial({
+  attachOrbitArcLengthAttribute(orbitGeo, true);
+  const orbitMaterial = createKeplerianOrbitMaterial({
     color: new THREE.Color(spec.accentColor),
-    transparent: true,
     opacity: 0.42,
+    dashCount: 54,
+    dutyCycle: 0.52,
+    flowSpeed: 0.055,
+    pulseSpeed: 0.12,
+    phaseOffset: 0.27,
   });
   const orbitLine = new THREE.LineLoop(orbitGeo, orbitMaterial);
   orbitLine.name = 'comet-orbit';
@@ -578,7 +589,7 @@ export function createCometAssembly(
     tailMat.uniforms.uIntensity.value = themeIntensity;
     tailMat.uniforms.uPixelRatio.value = pixelRatio;
 
-    // Selection reticle & elliptical orbit visibility
+    // Selection reticle & elliptical orbit visibility with pulsing dash-offset
     orbitLine.visible = orbitsVisible;
     orbitMaterial.opacity = THREE.MathUtils.damp(
       orbitMaterial.opacity,
@@ -586,6 +597,7 @@ export function createCometAssembly(
       10,
       rawDt
     );
+    updateKeplerianOrbitPulse(orbitMaterial, ambientTime, emphasized ? 1.0 : 0.22);
 
     const selMat = selectionRing.material as THREE.LineBasicMaterial;
     selMat.opacity = THREE.MathUtils.damp(selMat.opacity, emphasized ? 0.92 : 0.0, 10, rawDt);

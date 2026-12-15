@@ -1160,16 +1160,19 @@ export function createExtragalacticStage(
         lgSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
       } else if (activeTier === 'virgo') {
         vgRealGalaxies.group.visible = webSettings.showGalaxies;
+        vgRealGalaxies.setPixelRatio(pixelRatio);
         vgDeepField.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         vgWebLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         vgSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
       } else if (activeTier === 'supercluster') {
         scRealGalaxies.group.visible = webSettings.showGalaxies;
+        scRealGalaxies.setPixelRatio(pixelRatio);
         scGalCloud.visible = webSettings.showGalaxies;
         scWebLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         scSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
       } else if (activeTier === 'cosmicweb') {
         cwRealGalaxies.group.visible = webSettings.showGalaxies;
+        cwRealGalaxies.setPixelRatio(pixelRatio);
         cwWebLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         cwSwarmLayer.update(ambientTime, rawDt, pixelRatio, webSettings, reducedMotion);
         for (let i = 0; i < cwVoidWisps.length; i++) {

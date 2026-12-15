@@ -12,8 +12,14 @@ import {
 } from './asteroidPhysics';
 import {
   createSpatialHashBuffers,
+  SolidBodyObstacle,
   stepAsteroidMutualCollisions,
 } from '../physics/asteroidSpatialCollisions';
+import {
+  attachOrbitArcLengthAttribute,
+  createKeplerianOrbitMaterial,
+  KeplerianOrbitMaterial,
+} from './orbitPulseShader';
 export { DistantStarField } from './distantStarField';
 
 /**
@@ -192,7 +198,7 @@ export interface PlanetAssembly {
   hitProxy: THREE.Mesh;
   moons: MoonAssembly[];
   orbitLine: THREE.LineLoop;
-  orbitMaterial: THREE.LineBasicMaterial;
+  orbitMaterial: KeplerianOrbitMaterial;
   baseOrbitColor: THREE.Color;
 }
 
@@ -2278,11 +2284,17 @@ export function createPlanetAssembly(
   const orbitPositions = sampleOrbitPath(id, initialJd, 200);
   const orbitGeo = new THREE.BufferGeometry();
   orbitGeo.setAttribute('position', new THREE.BufferAttribute(orbitPositions, 3));
+  attachOrbitArcLengthAttribute(orbitGeo, true);
   const baseOrbitColor = new THREE.Color(data.accentColor);
-  const orbitMaterial = new THREE.LineBasicMaterial({
+  const pIdx = Math.max(0, PLANET_ORDER.indexOf(id));
+  const orbitMaterial = createKeplerianOrbitMaterial({
     color: baseOrbitColor,
-    transparent: true,
-    opacity: 0.34,
+    opacity: 0.36,
+    dashCount: Math.round(30 + pIdx * 5),
+    dutyCycle: 0.56,
+    flowSpeed: Math.max(0.018, 0.062 - pIdx * 0.0055),
+    pulseSpeed: Math.max(0.038, 0.115 - pIdx * 0.01),
+    phaseOffset: pIdx * 0.19,
   });
   const orbitLine = new THREE.LineLoop(orbitGeo, orbitMaterial);
   orbitLine.name = `orbit:${id}`;
@@ -2315,7 +2327,7 @@ export function createPlanetAssembly(
 export interface AsteroidBeltPhysicsHandle {
   group: THREE.Group;
   state: AsteroidPhysicsState;
-  /** Advances belt collision impulses against player vehicle in solarGroup-local coordinates. */
+  /** Advances belt collision impulses against player vehicle, neighboring asteroids, and solid planets. */
   step: (params: {
     dt: number;
     shipActive: boolean;
@@ -2323,12 +2335,14 @@ export interface AsteroidBeltPhysicsHandle {
     shipSolarVel: THREE.Vector3;
     outShipRecoil: THREE.Vector3;
     shipRadius?: number;
+    obstacles?: ReadonlyArray<SolidBodyObstacle>;
   }) => number;
 }
 
 /**
  * Builds the Main Asteroid Belt (2.15 - 3.30 AU) as a Group of instanced rocky meshes
- * with live typed-array collision physics, angular tumble, drag damping, and impact sparks.
+ * with live typed-array collision physics, mutual asteroid-asteroid collisions, solid
+ * planet bounce obstacles, hit-flash glow, tumble damping, and impact sparks.
  * Works identically on the sculpted fallback dodecahedra and upgraded GLB rock packs.
  */
 export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsHandle {
@@ -2339,9 +2353,9 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
   const fallbackGeo = new THREE.DodecahedronGeometry(0.088, 0);
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.94,
-    metalness: 0.06,
-    envMapIntensity: 0.02,
+    roughness: 0.9,
+    metalness: 0.08,
+    envMapIntensity: 0.14,
   });
 
   const matrices: THREE.Matrix4[] = [];
@@ -2406,8 +2420,11 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
   let bucketScaleFactor = 1.0; // GLB parts are scaled by 0.118 to match fallback asteroid size
   const dirtyIndices: number[] = [];
   const dirtyBuckets = new Uint8Array(12);
+  const dirtyColorBuckets = new Uint8Array(12);
   const recoilScratch = { dvx: 0, dvy: 0, dvz: 0 };
   const updateDummy = new THREE.Object3D();
+  const flashColorScratch = new THREE.Color();
+  const impactFlashTint = new THREE.Color('#ffd38a');
   const spatialHash = createSpatialHashBuffers(count, 1.4, 4096);
   const onMutualImpact = (ev: {
     x: number;
@@ -2487,19 +2504,23 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
     shipSolarVel,
     outShipRecoil,
     shipRadius = 1.15,
+    obstacles,
   }) => {
     const safeDt = Math.max(0.001, Math.min(dt, 0.05));
     const rotY = group.rotation.y;
+    const invBeltScale = 1 / Math.max(0.05, group.scale.x || 1);
     const cosR = Math.cos(-rotY);
     const sinR = Math.sin(-rotY);
 
-    // Transform ship position & velocity from solarGroup-local space into rotating belt-local space
-    const sx = shipSolarPos.x * cosR + shipSolarPos.z * sinR;
-    const sy = shipSolarPos.y;
-    const sz = -shipSolarPos.x * sinR + shipSolarPos.z * cosR;
-    const svx = shipSolarVel.x * cosR + shipSolarVel.z * sinR;
-    const svy = shipSolarVel.y;
-    const svz = -shipSolarVel.x * sinR + shipSolarVel.z * cosR;
+    // Transform ship position & velocity from solarGroup-local space into rotating scaled belt-local space
+    const sx = (shipSolarPos.x * cosR + shipSolarPos.z * sinR) * invBeltScale;
+    const sy = shipSolarPos.y * invBeltScale;
+    const sz = (-shipSolarPos.x * sinR + shipSolarPos.z * cosR) * invBeltScale;
+    const svx = (shipSolarVel.x * cosR + shipSolarVel.z * sinR) * invBeltScale;
+    const svy = shipSolarVel.y * invBeltScale;
+    const svz = (-shipSolarVel.x * sinR + shipSolarVel.z * cosR) * invBeltScale;
+
+    dirtyColorBuckets.fill(0);
 
     const impacts = stepAsteroidCollisionPhysics({
       state,
@@ -2511,42 +2532,46 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
       shipLocalVx: svx,
       shipLocalVy: svy,
       shipLocalVz: svz,
-      shipRadius,
+      shipRadius: shipRadius * invBeltScale,
       shipMass: 3.4,
       restitution: 0.72,
+      friction: 0.44,
       outShipRecoil: recoilScratch,
       onImpact: spawnSparks,
       outDirtyIndices: dirtyIndices,
       outDirtyBuckets: dirtyBuckets,
     });
 
-    // Run O(n) spatial-hash mutual asteroid-asteroid collisions whenever any rock is disturbed
-    if (impacts > 0 || dirtyIndices.length > 0) {
-      stepAsteroidMutualCollisions({
-        state,
-        hash: spatialHash,
-        dt: safeDt,
-        restitution: 0.68,
-        onlyActivePairs: false,
-        onImpact: onMutualImpact,
-        outDirtyBuckets: dirtyBuckets,
-      });
-    }
+    // Run O(n) spatial-hash mutual asteroid-asteroid collisions + solid planet obstacle bounces
+    // Whenever any rock is active, struck, or obstacles are present, check pairs and immediately upload hit neighbors
+    const mutualImpacts = stepAsteroidMutualCollisions({
+      state,
+      hash: spatialHash,
+      dt: safeDt,
+      restitution: 0.74,
+      friction: 0.44,
+      onlyActivePairs: !shipActive && dirtyIndices.length === 0,
+      obstacles,
+      onImpact: onMutualImpact,
+      outDirtyBuckets: dirtyBuckets,
+      outDirtyIndices: dirtyIndices,
+    });
 
     // Rotate recoil back from belt-local space to solarGroup/world space
     if (impacts > 0) {
       const cosW = Math.cos(rotY);
       const sinW = Math.sin(rotY);
+      const sScale = Math.max(0.05, group.scale.x || 1);
       outShipRecoil.set(
-        recoilScratch.dvx * cosW + recoilScratch.dvz * sinW,
-        recoilScratch.dvy,
-        -recoilScratch.dvx * sinW + recoilScratch.dvz * cosW
+        (recoilScratch.dvx * cosW + recoilScratch.dvz * sinW) * sScale,
+        recoilScratch.dvy * sScale,
+        (-recoilScratch.dvx * sinW + recoilScratch.dvz * cosW) * sScale
       );
     } else {
       outShipRecoil.set(0, 0, 0);
     }
 
-    // Update only disturbed asteroid instance matrices (zero idle GPU upload cost)
+    // Update only disturbed asteroid instance matrices & hit-flash colors (zero idle GPU upload cost)
     if (dirtyIndices.length > 0) {
       for (let d = 0; d < dirtyIndices.length; d++) {
         const i = dirtyIndices[d];
@@ -2564,10 +2589,21 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
         );
         updateDummy.updateMatrix();
         mesh.setMatrixAt(local, updateDummy.matrix);
+        const flash = state.hitFlash[i];
+        if (flash > 0 || mutualImpacts > 0) {
+          flashColorScratch.copy(colors[i]).lerp(impactFlashTint, Math.min(1, flash) * 0.78);
+          mesh.setColorAt(local, flashColorScratch);
+          dirtyColorBuckets[b] = 1;
+        }
       }
       for (let b = 0; b < activeMeshes.length; b++) {
-        if (dirtyBuckets[b] === 1 && activeMeshes[b]) {
-          activeMeshes[b].instanceMatrix.needsUpdate = true;
+        const mesh = activeMeshes[b];
+        if (!mesh) continue;
+        if (dirtyBuckets[b] === 1) {
+          mesh.instanceMatrix.needsUpdate = true;
+        }
+        if (dirtyColorBuckets[b] === 1 && mesh.instanceColor) {
+          mesh.instanceColor.needsUpdate = true;
         }
       }
     }
@@ -2639,10 +2675,10 @@ export function createAsteroidBeltWithPhysics(count = 760): AsteroidBeltPhysicsH
         map: part.map,
         normalMap: part.normalMap,
         bumpMap: part.bumpMap,
-        bumpScale: part.bumpMap ? 0.035 : 0,
-        roughness: 0.9,
-        metalness: 0.08,
-        envMapIntensity: 0.06,
+        bumpScale: part.bumpMap ? 0.045 : 0,
+        roughness: 0.86,
+        metalness: 0.12,
+        envMapIntensity: 0.24,
       });
 
       const inst = new THREE.InstancedMesh(part.geometry, vMat, indices.length);
@@ -2685,19 +2721,21 @@ export function createAsteroidBeltInstanced(count = 760): THREE.Group {
 }
 
 /**
- * Builds the Kuiper Belt (32.5 - 44 AU beyond Neptune) as an instanced Group,
- * upgrading to sculpted 3D icy rock variants from `/models/asteroidPack.glb`.
+ * Builds the Kuiper Belt (32.5 - 44 AU beyond Neptune) as a Group of instanced icy bodies
+ * with full rigid-body collision physics, mutual KBO-KBO collisions, Coulomb friction spin,
+ * solid planet bounce obstacles, hit-flash tinting, and cyan-white impact sparks.
  */
-export function createKuiperBeltInstanced(count = 520): THREE.Group {
+export function createKuiperBeltWithPhysics(count = 520): AsteroidBeltPhysicsHandle {
   const group = new THREE.Group();
   group.name = 'kuiper-belt';
 
+  const state = createAsteroidPhysicsState(count);
   const fallbackGeo = new THREE.DodecahedronGeometry(0.115, 0);
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.80,
-    metalness: 0.04,
-    envMapIntensity: 0.02,
+    roughness: 0.78,
+    metalness: 0.06,
+    envMapIntensity: 0.16,
   });
 
   const matrices: THREE.Matrix4[] = [];
@@ -2714,12 +2752,20 @@ export function createKuiperBeltInstanced(count = 520): THREE.Group {
     const rScene = auToSceneRadius(rAU);
     const angle = rand() * Math.PI * 2;
     const spreadY = (rand() - 0.5) * 4.2;
+    const px = Math.cos(angle) * rScene;
+    const py = spreadY;
+    const pz = Math.sin(angle) * rScene;
+    const rx = rand() * Math.PI;
+    const ry = rand() * Math.PI;
+    const rz = rand() * Math.PI;
+    const sc = 0.55 + rand() * 0.85;
 
-    dummy.position.set(Math.cos(angle) * rScene, spreadY, Math.sin(angle) * rScene);
-    dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
-    dummy.scale.setScalar(0.55 + rand() * 0.85);
+    dummy.position.set(px, py, pz);
+    dummy.rotation.set(rx, ry, rz);
+    dummy.scale.setScalar(sc);
     dummy.updateMatrix();
     matrices.push(dummy.matrix.clone());
+    registerAsteroidBody(state, i, px, py, pz, rx, ry, rz, sc, sc, sc, 0.145);
 
     const baseColor = new THREE.Color();
     const shade = 0.28 + rand() * 0.22;
@@ -2741,6 +2787,220 @@ export function createKuiperBeltInstanced(count = 520): THREE.Group {
   fallbackMesh.computeBoundingSphere();
   fallbackMesh.frustumCulled = false;
   group.add(fallbackMesh);
+
+  let activeMeshes: THREE.InstancedMesh[] = [fallbackMesh];
+  let bucketScaleFactor = 1.0;
+  const dirtyIndices: number[] = [];
+  const dirtyBuckets = new Uint8Array(12);
+  const dirtyColorBuckets = new Uint8Array(12);
+  const recoilScratch = { dvx: 0, dvy: 0, dvz: 0 };
+  const updateDummy = new THREE.Object3D();
+  const flashColorScratch = new THREE.Color();
+  const impactFlashTint = new THREE.Color('#bae6fd');
+  const spatialHash = createSpatialHashBuffers(count, 2.2, 4096);
+
+  // Pre-allocated icy spark particle pool (72 sparks, zero GC)
+  const sparkCount = 72;
+  const sparkPositions = new Float32Array(sparkCount * 3);
+  const sparkVelocities = new Float32Array(sparkCount * 3);
+  const sparkLives = new Float32Array(sparkCount);
+  sparkPositions.fill(-99999);
+  let sparkCursor = 0;
+
+  const sparkGeo = new THREE.BufferGeometry();
+  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3));
+  const sparkTex = createSoftGlowSpriteTexture(32, 2.5);
+  const sparkMat = new THREE.PointsMaterial({
+    size: 0.56,
+    map: sparkTex,
+    color: new THREE.Color('#bae6fd'),
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+  const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
+  sparkPoints.name = 'kuiper-impact-sparks';
+  sparkPoints.frustumCulled = false;
+  group.add(sparkPoints);
+
+  const spawnSparks = (
+    x: number,
+    y: number,
+    z: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    speed: number
+  ) => {
+    const burst = Math.min(14, Math.max(6, Math.round(5 + speed * 0.75)));
+    for (let k = 0; k < burst; k++) {
+      const idx = sparkCursor % sparkCount;
+      sparkCursor++;
+      const i3 = idx * 3;
+      sparkPositions[i3] = x;
+      sparkPositions[i3 + 1] = y;
+      sparkPositions[i3 + 2] = z;
+      const h1 = Math.sin(idx * 17.31 + sparkCursor * 63.17) * 43758.5453;
+      const h2 = Math.sin(idx * 41.73 + sparkCursor * 19.41) * 24634.6345;
+      const h3 = Math.sin(idx * 89.29 + sparkCursor * 47.83) * 65123.1234;
+      const r1 = (h1 - Math.floor(h1)) * 2 - 1;
+      const r2 = (h2 - Math.floor(h2)) * 2 - 1;
+      const r3 = (h3 - Math.floor(h3)) * 2 - 1;
+      const jet = 2.8 + Math.min(11, speed * 0.55);
+      sparkVelocities[i3] = nx * jet * 0.85 + r1 * jet * 0.65;
+      sparkVelocities[i3 + 1] = ny * jet * 0.85 + r2 * jet * 0.65;
+      sparkVelocities[i3 + 2] = nz * jet * 0.85 + r3 * jet * 0.65;
+      sparkLives[idx] = 0.6 + Math.abs(r1) * 0.5;
+    }
+    sparkGeo.attributes.position.needsUpdate = true;
+  };
+  const onMutualImpact = (ev: {
+    x: number;
+    y: number;
+    z: number;
+    nx: number;
+    ny: number;
+    nz: number;
+    speed: number;
+  }) => {
+    spawnSparks(ev.x, ev.y, ev.z, ev.nx, ev.ny, ev.nz, ev.speed);
+  };
+
+  const step: AsteroidBeltPhysicsHandle['step'] = ({
+    dt,
+    shipActive,
+    shipSolarPos,
+    shipSolarVel,
+    outShipRecoil,
+    shipRadius = 1.15,
+    obstacles,
+  }) => {
+    const safeDt = Math.max(0.001, Math.min(dt, 0.05));
+    const rotY = group.rotation.y;
+    const invBeltScale = 1 / Math.max(0.05, group.scale.x || 1);
+    const cosR = Math.cos(-rotY);
+    const sinR = Math.sin(-rotY);
+
+    const sx = (shipSolarPos.x * cosR + shipSolarPos.z * sinR) * invBeltScale;
+    const sy = shipSolarPos.y * invBeltScale;
+    const sz = (-shipSolarPos.x * sinR + shipSolarPos.z * cosR) * invBeltScale;
+    const svx = (shipSolarVel.x * cosR + shipSolarVel.z * sinR) * invBeltScale;
+    const svy = shipSolarVel.y * invBeltScale;
+    const svz = (-shipSolarVel.x * sinR + shipSolarVel.z * cosR) * invBeltScale;
+
+    dirtyColorBuckets.fill(0);
+
+    const impacts = stepAsteroidCollisionPhysics({
+      state,
+      dt: safeDt,
+      shipActive,
+      shipLocalX: sx,
+      shipLocalY: sy,
+      shipLocalZ: sz,
+      shipLocalVx: svx,
+      shipLocalVy: svy,
+      shipLocalVz: svz,
+      shipRadius: shipRadius * invBeltScale,
+      shipMass: 3.4,
+      restitution: 0.78,
+      friction: 0.30,
+      linearDragRate: 0.24,
+      angularDragRate: 0.16,
+      outShipRecoil: recoilScratch,
+      onImpact: spawnSparks,
+      outDirtyIndices: dirtyIndices,
+      outDirtyBuckets: dirtyBuckets,
+    });
+
+    const mutualImpacts = stepAsteroidMutualCollisions({
+      state,
+      hash: spatialHash,
+      dt: safeDt,
+      restitution: 0.78,
+      friction: 0.30,
+      onlyActivePairs: !shipActive && dirtyIndices.length === 0,
+      obstacles,
+      onImpact: onMutualImpact,
+      outDirtyBuckets: dirtyBuckets,
+      outDirtyIndices: dirtyIndices,
+    });
+
+    if (impacts > 0) {
+      const cosW = Math.cos(rotY);
+      const sinW = Math.sin(rotY);
+      const sScale = Math.max(0.05, group.scale.x || 1);
+      outShipRecoil.set(
+        (recoilScratch.dvx * cosW + recoilScratch.dvz * sinW) * sScale,
+        recoilScratch.dvy * sScale,
+        (-recoilScratch.dvx * sinW + recoilScratch.dvz * cosW) * sScale
+      );
+    } else {
+      outShipRecoil.set(0, 0, 0);
+    }
+
+    if (dirtyIndices.length > 0) {
+      for (let d = 0; d < dirtyIndices.length; d++) {
+        const i = dirtyIndices[d];
+        const i3 = i * 3;
+        const b = state.bucketIdx[i];
+        const local = state.localIdx[i];
+        const mesh = activeMeshes[b];
+        if (!mesh) continue;
+        updateDummy.position.set(state.pos[i3], state.pos[i3 + 1], state.pos[i3 + 2]);
+        updateDummy.rotation.set(state.rot[i3], state.rot[i3 + 1], state.rot[i3 + 2]);
+        updateDummy.scale.set(
+          state.scale[i3] * bucketScaleFactor,
+          state.scale[i3 + 1] * bucketScaleFactor,
+          state.scale[i3 + 2] * bucketScaleFactor
+        );
+        updateDummy.updateMatrix();
+        mesh.setMatrixAt(local, updateDummy.matrix);
+        const flash = state.hitFlash[i];
+        if (flash > 0 || mutualImpacts > 0) {
+          flashColorScratch.copy(colors[i]).lerp(impactFlashTint, Math.min(1, flash) * 0.72);
+          mesh.setColorAt(local, flashColorScratch);
+          dirtyColorBuckets[b] = 1;
+        }
+      }
+      for (let b = 0; b < activeMeshes.length; b++) {
+        const mesh = activeMeshes[b];
+        if (!mesh) continue;
+        if (dirtyBuckets[b] === 1) mesh.instanceMatrix.needsUpdate = true;
+        if (dirtyColorBuckets[b] === 1 && mesh.instanceColor) {
+          mesh.instanceColor.needsUpdate = true;
+        }
+      }
+    }
+
+    let anySparkAlive = false;
+    for (let s = 0; s < sparkCount; s++) {
+      if (sparkLives[s] <= 0) continue;
+      anySparkAlive = true;
+      sparkLives[s] -= safeDt * 1.35;
+      const i3 = s * 3;
+      if (sparkLives[s] <= 0) {
+        sparkLives[s] = 0;
+        sparkPositions[i3] = -99999;
+        sparkPositions[i3 + 1] = -99999;
+        sparkPositions[i3 + 2] = -99999;
+      } else {
+        sparkPositions[i3] += sparkVelocities[i3] * safeDt;
+        sparkPositions[i3 + 1] += sparkVelocities[i3 + 1] * safeDt;
+        sparkPositions[i3 + 2] += sparkVelocities[i3 + 2] * safeDt;
+        const sd = Math.exp(-2.1 * safeDt);
+        sparkVelocities[i3] *= sd;
+        sparkVelocities[i3 + 1] *= sd;
+        sparkVelocities[i3 + 2] *= sd;
+      }
+    }
+    if (anySparkAlive) {
+      sparkGeo.attributes.position.needsUpdate = true;
+    }
+
+    return impacts;
+  };
 
   Promise.all([
     loadNormalizedGltfParts('/models/bennu.glb'),
@@ -2764,8 +3024,8 @@ export function createKuiperBeltInstanced(count = 520): THREE.Group {
     group.remove(fallbackMesh);
     fallbackGeo.dispose();
 
-    const scaleMat = new THREE.Matrix4().makeScale(0.145, 0.145, 0.145);
-    const composed = new THREE.Matrix4();
+    const upgradedMeshes: THREE.InstancedMesh[] = [];
+    const glbScale = 0.145;
 
     for (let v = 0; v < variantCount; v++) {
       const part = combinedParts[v];
@@ -2783,14 +3043,24 @@ export function createKuiperBeltInstanced(count = 520): THREE.Group {
         bumpScale: part.bumpMap ? 0.028 : 0,
         roughness: 0.78,
         metalness: 0.05,
-        envMapIntensity: 0.05,
+        envMapIntensity: 0.16,
       });
 
       const inst = new THREE.InstancedMesh(part.geometry, vMat, indices.length);
       for (let k = 0; k < indices.length; k++) {
         const srcIdx = indices[k];
-        composed.multiplyMatrices(matrices[srcIdx], scaleMat);
-        inst.setMatrixAt(k, composed);
+        const i3 = srcIdx * 3;
+        state.bucketIdx[srcIdx] = v;
+        state.localIdx[srcIdx] = k;
+        updateDummy.position.set(state.pos[i3], state.pos[i3 + 1], state.pos[i3 + 2]);
+        updateDummy.rotation.set(state.rot[i3], state.rot[i3 + 1], state.rot[i3 + 2]);
+        updateDummy.scale.set(
+          state.scale[i3] * glbScale,
+          state.scale[i3 + 1] * glbScale,
+          state.scale[i3 + 2] * glbScale
+        );
+        updateDummy.updateMatrix();
+        inst.setMatrixAt(k, updateDummy.matrix);
         inst.setColorAt(k, colors[srcIdx]);
       }
       inst.instanceMatrix.needsUpdate = true;
@@ -2798,10 +3068,21 @@ export function createKuiperBeltInstanced(count = 520): THREE.Group {
       inst.computeBoundingSphere();
       inst.frustumCulled = false;
       group.add(inst);
+      upgradedMeshes.push(inst);
     }
+
+    activeMeshes = upgradedMeshes;
+    bucketScaleFactor = glbScale;
   });
 
-  return group;
+  return { group, state, step };
+}
+
+/**
+ * Builds the Kuiper Belt (32.5 - 44 AU beyond Neptune) as an instanced Group.
+ */
+export function createKuiperBeltInstanced(count = 520): THREE.Group {
+  return createKuiperBeltWithPhysics(count).group;
 }
 
 export function createEclipticReferenceGroup(): THREE.Group {
