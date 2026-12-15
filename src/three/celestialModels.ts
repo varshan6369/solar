@@ -1714,8 +1714,10 @@ export function createPlanetAssembly(
 
   const surfaceMesh = new THREE.Mesh(sphereGeo, surfaceMat);
   surfaceMesh.scale.y = oblatenessScaleY;
-  surfaceMesh.castShadow = false;
-  surfaceMesh.receiveShadow = false;
+  // Saturn uses analytic Cassini ring shadows on its cloud deck; enable shadow map receiving on Earth only
+  // while Saturn & Earth both cast shadows for ring-on-moon and lunar/solar eclipse transits.
+  surfaceMesh.castShadow = id === 'earth' || id === 'saturn';
+  surfaceMesh.receiveShadow = id === 'earth';
   axialGroup.add(surfaceMesh);
 
   // Async hydrate NASA/Solar-System-3D/Solar System Scope planetary maps (normal-map preferred with bump fallback)
@@ -1756,7 +1758,7 @@ export function createPlanetAssembly(
     loadRepoTexture('/textures/earth_daymap.jpg', { ...anisoOpts, srgb: true }).then((t) => {
       if (t) { surfaceMat.map = t; surfaceMat.needsUpdate = true; }
     });
-    loadRepoTexture('/textures/earth_normalmap.jpg', { ...anisoOpts, srgb: false }).then((t) => {
+    loadRepoTexture('/textures/earth_normalmap.png', { ...anisoOpts, srgb: false }).then((t) => {
       if (t) {
         surfaceMat.bumpMap = null;
         surfaceMat.normalMap = t;
@@ -2030,6 +2032,15 @@ export function createPlanetAssembly(
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
     ringMesh.rotation.x = -Math.PI / 2;
     ringMesh.renderOrder = 4;
+    if (id === 'saturn') {
+      ringMesh.castShadow = true;
+      ringMesh.customDepthMaterial = new THREE.MeshDepthMaterial({
+        depthPacking: THREE.RGBADepthPacking,
+        map: textures.ringMap,
+        alphaTest: 0.25,
+        side: THREE.DoubleSide,
+      });
+    }
     axialGroup.add(ringMesh);
 
     const ringUrl = id === 'saturn' ? '/textures/saturn_ring.png' : '/textures/uranus_ring.png';
@@ -2043,6 +2054,10 @@ export function createPlanetAssembly(
         const radialTex = normalizeRingTextureToRadialStrip(t, maxAnisotropy);
         ringMat.map = radialTex;
         ringMat.needsUpdate = true;
+        if (id === 'saturn' && ringMesh.customDepthMaterial instanceof THREE.MeshDepthMaterial) {
+          ringMesh.customDepthMaterial.map = radialTex;
+          ringMesh.customDepthMaterial.needsUpdate = true;
+        }
         planetShaderUniforms.uRingMap.value = radialTex;
         planetShaderUniforms.uHasRingMap.value = 1.0;
       }
@@ -2086,6 +2101,8 @@ export function createPlanetAssembly(
       moonMat
     );
     moonMesh.name = `moon-${mSpec.id}`;
+    moonMesh.castShadow = id === 'earth' || id === 'saturn';
+    moonMesh.receiveShadow = id === 'earth' || id === 'saturn';
     const moonRadius = Math.max(0.085, r * mSpec.radiusRatio);
     moonMesh.scale.setScalar(moonRadius);
     moonMesh.position.set(orbitRadius, 0, 0);

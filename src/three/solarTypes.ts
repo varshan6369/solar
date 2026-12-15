@@ -367,6 +367,7 @@ export interface SolarSceneHandles {
   starfield: DistantStarField;
   solarGroup: THREE.Group;
   solarLight: THREE.PointLight;
+  focalShadowLight: THREE.DirectionalLight;
   eclipticGrid: THREE.Group;
   gravityWell: GravityWellAssembly;
   solarWind: SolarWindAssembly;

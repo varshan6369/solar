@@ -1,16 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 
 const dracoLoader = new DRACOLoader();
-const ktx2Loader = new KTX2Loader();
-ktx2Loader.setTranscoderPath('/basis/');
 
 const textureLoader = new THREE.TextureLoader();
 const gltfLoader = new GLTFLoader();
 
-let ktx2Supported = false;
 let dracoReadyPromise: Promise<boolean> | null = null;
 let dracoAttached = false;
 
@@ -119,23 +115,12 @@ export interface LoadTextureOptions {
 }
 
 /**
- * Initializes GPU format detection for KTX2Loader using the active WebGLRenderer.
- * Must be called once during renderer setup so KTX2 textures & KTX2-compressed GLBs decode cleanly.
+ * Kept as a lightweight initialization hook after WebGLRenderer creation.
+ * Basis/KTX2 transcoding was removed because no KTX2 assets ship in this build;
+ * Draco GLB decoding attaches lazily with validated JS + WASM bytes on demand.
  */
-export function initRepoAssetLoaders(renderer: THREE.WebGLRenderer): void {
-  try {
-    ktx2Loader.detectSupport(renderer);
-    const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
-    ktx2Loader.setTranscoderPath(`${base}basis/`);
-    checkRepoAssetExists(`${base}basis/basis_transcoder.js`).then((ok) => {
-      if (ok) {
-        gltfLoader.setKTX2Loader(ktx2Loader);
-        ktx2Supported = true;
-      }
-    });
-  } catch {
-    ktx2Supported = false;
-  }
+export function initRepoAssetLoaders(_renderer: THREE.WebGLRenderer): void {
+  // No-op: DRACOLoader attaches lazily in ensureDracoLoaderReady()
 }
 
 /**
@@ -196,27 +181,8 @@ function loadViaTextureLoader(
   });
 }
 
-function loadViaKtx2Loader(
-  url: string,
-  srgb: boolean,
-  maxAnisotropy: number,
-  wrapS: THREE.Wrapping,
-  wrapT: THREE.Wrapping
-): Promise<THREE.Texture | null> {
-  return new Promise((resolve) => {
-    ktx2Loader.load(
-      url,
-      (tex) => resolve(configureTexture(tex, srgb, maxAnisotropy, wrapS, wrapT)),
-      undefined,
-      () => resolve(null)
-    );
-  });
-}
-
 /**
  * Asynchronously loads and caches a texture from `/public/textures/...`:
- * - Automatically probes `.ktx2` companion first (if `ktx2Supported` & `tryKtx2 !== false`)
- * - Falls back cleanly to `.jpg` / `.png`
  * - Protects against Vite SPA HTML fallbacks for optional/missing maps
  * - Enforces `SRGBColorSpace` for albedo/emissive maps and `NoColorSpace` for linear data maps
  */
@@ -229,27 +195,15 @@ export function loadRepoTexture(
     maxAnisotropy = 4,
     wrapS = THREE.RepeatWrapping,
     wrapT = THREE.ClampToEdgeWrapping,
-    tryKtx2 = true,
   } = options;
 
-  const key = `${url}|${srgb ? 'srgb' : 'lin'}|${wrapS}|${wrapT}|${tryKtx2 ? 'k' : 'std'}`;
+  const key = `${url}|${srgb ? 'srgb' : 'lin'}|${wrapS}|${wrapT}`;
   const existing = texturePromiseCache.get(key);
   if (existing) return existing;
 
   const promise = (async (): Promise<THREE.Texture | null> => {
     if (url.toLowerCase().endsWith('.ktx2')) {
-      if (!ktx2Supported) return null;
-      const exists = await checkRepoAssetExists(url);
-      if (!exists) return null;
-      return loadViaKtx2Loader(url, srgb, maxAnisotropy, wrapS, wrapT);
-    }
-
-    if (tryKtx2 && ktx2Supported && /\.(jpe?g|png|webp)$/i.test(url)) {
-      const ktx2Url = url.replace(/\.(jpe?g|png|webp)$/i, '.ktx2');
-      if (await checkRepoAssetExists(ktx2Url)) {
-        const ktxTex = await loadViaKtx2Loader(ktx2Url, srgb, maxAnisotropy, wrapS, wrapT);
-        if (ktxTex) return ktxTex;
-      }
+      return null;
     }
 
     if (!(await checkRepoAssetExists(url))) {

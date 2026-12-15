@@ -165,10 +165,11 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   const maxDpr = isSoftwareGl ? 1 : isMobileDevice ? 1.5 : Math.min(window.devicePixelRatio, 2);
   renderer.setPixelRatio(maxDpr);
   renderer.setSize(width, height);
-  // No light in the scene casts shadow maps; keep shadowMap disabled to avoid dead shader/pass cost
-  renderer.shadowMap.enabled = false;
+  // Bounded PCFSoftShadowMap for Saturn ring-on-moon & Earth-Moon shadows (high GPU tier only)
+  renderer.shadowMap.enabled = !isSoftwareGl && initialGpuTier === 'high';
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-  // Initialize KTX2/Basis transcoder support detection immediately after WebGLRenderer creation
+  // Initialize Draco loader support immediately after WebGLRenderer creation
   initRepoAssetLoaders(renderer);
 
   const canvas = renderer.domElement;
@@ -243,9 +244,9 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     });
     composer = new EffectComposer(renderer, hdrTarget);
     composer.addPass(new RenderPass(scene, camera));
-    // Smooth half-res bloom buffer capped at 960x540 keeps planet limbs, corona & stars razor crisp
-    const bloomW = Math.min(960, Math.max(1, Math.floor(width * 0.5)));
-    const bloomH = Math.min(540, Math.max(1, Math.floor(height * 0.5)));
+    // Smooth half-res bloom buffer capped at 1280x720 keeps halos crisp on 1440p/4K displays
+    const bloomW = Math.min(1280, Math.max(1, Math.floor(width * 0.5)));
+    const bloomH = Math.min(720, Math.max(1, Math.floor(height * 0.5)));
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(bloomW, bloomH),
       0.46,
@@ -303,6 +304,23 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     'Compressed solar exposure (r^-0.22 anchored at 1 AU; not raw 1/r² inverse-square falloff)';
   solarGroup.add(solarLight);
   solarGroup.add(vizFillLight);
+
+  // Bounded orthographic shadow light strictly for close Saturn ring-on-moon & Earth-Moon shadows.
+  // Intensity stays 0 outside focal range so global solarLight exposure is completely unchanged.
+  const focalShadowLight = new THREE.DirectionalLight(0xfff4dd, 0.0);
+  focalShadowLight.name = 'bounded-focal-shadow-light';
+  focalShadowLight.castShadow = !isSoftwareGl && initialGpuTier === 'high';
+  focalShadowLight.shadow.mapSize.set(1024, 1024);
+  focalShadowLight.shadow.camera.near = 0.5;
+  focalShadowLight.shadow.camera.far = 56;
+  focalShadowLight.shadow.camera.left = -14;
+  focalShadowLight.shadow.camera.right = 14;
+  focalShadowLight.shadow.camera.top = 14;
+  focalShadowLight.shadow.camera.bottom = -14;
+  focalShadowLight.shadow.bias = -0.0008;
+  focalShadowLight.shadow.normalBias = 0.03;
+  solarGroup.add(focalShadowLight);
+  solarGroup.add(focalShadowLight.target);
 
   const initialJd = dateToJulianDate(new Date());
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -717,6 +735,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
       fallbackEnvRt = null;
     }
     envTex = null;
+    focalShadowLight.shadow.map?.dispose();
     hdrTarget?.dispose();
     composer?.dispose();
     scene.traverse((obj) => {
@@ -761,6 +780,7 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
     starfield,
     solarGroup,
     solarLight,
+    focalShadowLight,
     eclipticGrid,
     gravityWell,
     solarWind,

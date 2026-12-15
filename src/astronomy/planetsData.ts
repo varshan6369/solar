@@ -1267,7 +1267,7 @@ export const EXOTIC_BODIES_BY_ID: Record<ExoticBodyId, ExoticBodySpec> = {
     schwarzschildRadiusKm: 64.9,
     sizeLabel: '~1,840 (+310 / −360) R☉ (~1,480–2,150 R☉)',
     distanceFromEarthLy: 19_000,
-    galactocentricDistanceLy: 12_840,
+    galactocentricDistanceLy: 12_840, // ~12,765 ly using strict R₀ = 26,670 ly, ~12,840 ly with rounded RSGC2 baseline (~0.6% R₀ convention delta)
     spinOrTempLabel: '~3,200 K photosphere',
     gravityOrLuminosityLabel: '321,000 ± 115,000 L☉',
     escapeVelocityLabel: '~67 km/s (photosphere)',

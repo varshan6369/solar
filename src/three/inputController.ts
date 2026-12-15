@@ -674,8 +674,8 @@ export function createInputController(ctx: InputControllerContext): InputControl
     if (sceneHandles.composer) sceneHandles.composer.setSize(w, h);
     if (sceneHandles.bloomPass) {
       sceneHandles.bloomPass.setSize(
-        Math.min(960, Math.max(1, Math.floor(w * 0.5))),
-        Math.min(540, Math.max(1, Math.floor(h * 0.5)))
+        Math.min(1280, Math.max(1, Math.floor(w * 0.5))),
+        Math.min(720, Math.max(1, Math.floor(h * 0.5)))
       );
     }
   };

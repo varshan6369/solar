@@ -2096,6 +2096,30 @@ export default function App() {
         </div>
       )}
 
+      {viewMode === 'solar' && !zenMode && !spaceship.active && (
+        <button
+          type="button"
+          data-testid="solar-exposure-disclosure"
+          onClick={handleToggleExposureMode}
+          title={
+            exposureMode === 'auto-hdr'
+              ? 'Compressed solar exposure (r^-0.22 anchored at 1 AU) keeps outer planets legible instead of raw 1/r² dimming (~6,028× dimmer at Neptune). Click to toggle physical mode.'
+              : 'Physical inverse-square solar falloff (1/r²). Click to restore compressed Auto HDR exposure.'
+          }
+          className="fixed bottom-4 right-4 z-20 hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl glass-panel text-[10px] font-mono tracking-wide text-slate-200/85 hover:text-white transition-colors cursor-pointer"
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${exposureMode === 'auto-hdr' ? 'bg-amber-300/90' : 'bg-sky-300/90'}`}
+            aria-hidden="true"
+          />
+          <span>
+            {exposureMode === 'auto-hdr'
+              ? 'Compressed exposure · r⁻⁰·²² (not raw 1/r²)'
+              : 'Physical falloff · 1/r²'}
+          </span>
+        </button>
+      )}
+
       {zenMode && (
         <button
           type="button"

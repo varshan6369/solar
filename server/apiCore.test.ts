@@ -205,4 +205,66 @@ describe('Unified API Core', () => {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
+
+  it('safely handles malformed Host headers and bad URLs without crashing', async () => {
+    const res = await new Promise<{ status: number; body: string }>((resolve) => {
+      const req = {
+        url: 'http://[invalid-url',
+        headers: { host: 'bad host with spaces' },
+        socket: { remoteAddress: '10.0.0.2' },
+      } as unknown as http.IncomingMessage;
+      const chunks: Buffer[] = [];
+      const mockResObj = {
+        statusCode: 200,
+        headersSent: false,
+        writableEnded: false,
+        setHeader() {},
+        end(chunk?: unknown) {
+          if (chunk !== undefined) chunks.push(Buffer.from(String(chunk)));
+          mockResObj.writableEnded = true;
+          resolve({ status: mockResObj.statusCode, body: Buffer.concat(chunks).toString('utf8') });
+        },
+      };
+      void handleApiRequest(req, mockResObj as unknown as http.ServerResponse, {
+        runtime: 'serverless',
+        wsAvailable: false,
+      });
+    });
+    assert.ok(res.status === 400 || res.status === 404);
+    assert.doesNotThrow(() => JSON.parse(res.body));
+  });
+
+  it('catches unexpected synchronous throws inside handler and returns safe JSON 500', async () => {
+    const res = await new Promise<{ status: number; body: string }>((resolve) => {
+      const req = {
+        url: '/api/health',
+        headers: { host: 'localhost:3000' },
+        socket: { remoteAddress: '10.0.0.3' },
+      } as unknown as http.IncomingMessage;
+      const chunks: Buffer[] = [];
+      const mockResObj = {
+        statusCode: 200,
+        headersSent: false,
+        writableEnded: false,
+        setHeader() {},
+        end(chunk?: unknown) {
+          if (chunk !== undefined) chunks.push(Buffer.from(String(chunk)));
+          mockResObj.writableEnded = true;
+          resolve({ status: mockResObj.statusCode, body: Buffer.concat(chunks).toString('utf8') });
+        },
+      };
+      void handleApiRequest(req, mockResObj as unknown as http.ServerResponse, {
+        runtime: 'serverless',
+        wsAvailable: false,
+        wsStats: () => {
+          throw new Error('boom-secret-detail');
+        },
+      });
+    });
+    assert.equal(res.status, 500);
+    assert.ok(!res.body.includes('boom-secret-detail'));
+    const parsed = JSON.parse(res.body) as { error: string; errorId: string };
+    assert.equal(parsed.error, 'Internal server error.');
+    assert.ok(typeof parsed.errorId === 'string' && parsed.errorId.startsWith('api-'));
+  });
 });

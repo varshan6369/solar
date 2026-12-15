@@ -603,7 +603,7 @@ function resolveExoplanetPreset(id: string, fallbackHex: string, inHz: boolean):
   if (key === 'trappist-1e') {
     return {
       albedoUrl: '/textures/earth_daymap.jpg',
-      bumpUrl: '/textures/earth_normalmap.jpg',
+      bumpUrl: '/textures/earth_normalmap.png',
       tintHex: '#d8e4ec',
       roughness: 0.76,
       hasClouds: true,

@@ -4,7 +4,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index?__path=$1" },
-    { "source": "/((?!assets|models|textures|data|basis|draco|warp-speed\\.html|favicon\\.ico|api).*)", "destination": "/index.html" }
+    { "source": "/((?!assets|models|textures|data|draco|warp-speed\\.html|favicon\\.ico|api).*)", "destination": "/index.html" }
   ],
   "headers": [
     {
@@ -15,12 +15,6 @@
     },
     {
       "source": "/draco/(.*)",
-      "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=2592000, stale-while-revalidate=604800" }
-      ]
-    },
-    {
-      "source": "/basis/(.*)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=2592000, stale-while-revalidate=604800" }
       ]

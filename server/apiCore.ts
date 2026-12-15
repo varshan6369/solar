@@ -334,14 +334,58 @@ async function fetchJsonWithTimeout(
   }
 }
 
+function safeParseRequestUrl(req: IncomingMessage): URL | null {
+  try {
+    const rawReqUrl = (req as { originalUrl?: string }).originalUrl || req.url || '/';
+    const rawHost = Array.isArray(req.headers?.host) ? req.headers.host[0] : req.headers?.host;
+    const sanitizedHost =
+      typeof rawHost === 'string' && /^[a-zA-Z0-9.\-:\[\]]+$/.test(rawHost.trim())
+        ? rawHost.trim()
+        : 'localhost';
+    return new URL(rawReqUrl, `https://${sanitizedHost}`);
+  } catch {
+    return null;
+  }
+}
+
 export async function handleApiRequest(
   req: IncomingMessage,
   res: ServerResponse,
   ctx: ApiRuntimeContext = { runtime: 'express', wsAvailable: false }
 ): Promise<void> {
+  try {
+    await handleApiRequestInner(req, res, ctx);
+  } catch (err) {
+    const errId = `api-${Date.now().toString(36)}`;
+    console.error(`[${errId}] handleApiRequest failed:`, err instanceof Error ? err.message : 'unknown');
+    if (!res.headersSent && !res.writableEnded) {
+      sendJson(
+        res,
+        500,
+        { error: 'Internal server error.', errorId: errId },
+        'no-store, max-age=0'
+      );
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }
+}
+
+async function handleApiRequestInner(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ApiRuntimeContext
+): Promise<void> {
   const fetchImpl = ctx.fetchImpl ?? globalThis.fetch;
-  const rawReqUrl = (req as { originalUrl?: string }).originalUrl || req.url || '/';
-  const url = new URL(rawReqUrl, `https://${req.headers.host || 'localhost'}`);
+  if (typeof fetchImpl !== 'function') {
+    sendJson(res, 500, { error: 'Upstream fetch unavailable in runtime.' }, 'no-store, max-age=0');
+    return;
+  }
+  const url = safeParseRequestUrl(req);
+  if (!url) {
+    sendJson(res, 400, { error: 'Malformed request URL or Host header.' }, 'no-store, max-age=0');
+    return;
+  }
   const rewrittenPath = url.searchParams.get('__path');
   const rawPathname =
     rewrittenPath !== null && (url.pathname === '/api' || url.pathname === '/api/' || url.pathname === '/api/index')

@@ -709,6 +709,11 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
                 {exposureMode === 'auto-hdr' ? 'Auto HDR' : '1/r² Physical'}
               </span>
             </button>
+            <p className="px-1 -mt-1 text-[10px] leading-snug text-slate-400/90">
+              {exposureMode === 'auto-hdr'
+                ? 'Compressed r⁻⁰·²² curve (anchored at 1 AU) — outer planets stay legible vs raw 6,028× 1/r² dropoff.'
+                : 'Physical inverse-square intensity scaling — outer giants dim sharply with distance from the Sun.'}
+            </p>
 
             {onToggleTrueScalePlanets && viewMode === 'solar' && (
               <button

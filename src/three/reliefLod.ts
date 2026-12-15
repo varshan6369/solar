@@ -16,6 +16,7 @@
 
 export const DEM_WIDTH = 2048;
 export const DEM_HEIGHT = 1024;
+// 2048 px equator / 112 Nyquist cycles on a 224×112 high-detail sphere ≈ 18.29 texels/cycle
 export const FREQUENCY_SPLIT_TEXELS = 18;
 export const LOWPASS_MESH_SEGS_W = 224;
 export const LOWPASS_MESH_SEGS_H = 112;

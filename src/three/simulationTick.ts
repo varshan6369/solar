@@ -168,6 +168,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
     solarGroup,
     solarSkyBridge,
     solarLight,
+    focalShadowLight,
     eclipticGrid,
     gravityWell,
     solarWind,
@@ -494,6 +495,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         if (renderer.getPixelRatio() > 1) {
           renderer.setPixelRatio(1);
           composer?.setPixelRatio(1);
+          renderer.shadowMap.enabled = false;
+          focalShadowLight.castShadow = false;
+          focalShadowLight.intensity = 0;
           if (bloomPass) {
             const w = renderer.domElement.clientWidth || window.innerWidth;
             const h = renderer.domElement.clientHeight || window.innerHeight;
@@ -506,6 +510,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       } else if (tierStep.nextTier === 'fallback' && adaptiveTier < 2) {
         adaptiveTier = 2;
         setHdrMsaaSamplesZero();
+        renderer.shadowMap.enabled = false;
+        focalShadowLight.castShadow = false;
+        focalShadowLight.intensity = 0;
         if (renderer.getPixelRatio() > 0.85) {
           renderer.setPixelRatio(0.85);
           composer?.setPixelRatio(0.85);
@@ -1879,6 +1886,47 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       solarLight.position.copy(sun.root.position);
       scratch.vec2.copy(solarGroup.position).add(sun.root.position);
 
+      // Update bounded orthographic shadow frustum strictly for close Saturn ring-on-moon & Earth-Moon views
+      if (renderer.shadowMap.enabled && focalShadowLight.castShadow && solarDetailAlpha > 0.18) {
+        const satRoot = planets.saturn?.root;
+        const earRoot = planets.earth?.root;
+        const satDist = satRoot ? camera.position.distanceTo(satRoot.getWorldPosition(scratch.vec)) : Infinity;
+        const earDist = earRoot ? camera.position.distanceTo(earRoot.getWorldPosition(scratch.vec)) : Infinity;
+        const targetPlanet =
+          satRoot && satDist < 68 && (satDist <= earDist * 2.4 || earDist >= 28)
+            ? { root: satRoot, halfExtent: 14, maxIntensity: 0.65 }
+            : earRoot && earDist < 28
+              ? { root: earRoot, halfExtent: 5.5, maxIntensity: 0.6 }
+              : null;
+        if (targetPlanet) {
+          focalShadowLight.target.position.copy(targetPlanet.root.position);
+          scratch.delta
+            .copy(sun.root.position)
+            .sub(targetPlanet.root.position)
+            .normalize()
+            .multiplyScalar(28);
+          focalShadowLight.position.copy(targetPlanet.root.position).add(scratch.delta);
+          const sc = focalShadowLight.shadow.camera;
+          if (sc.right !== targetPlanet.halfExtent) {
+            sc.left = -targetPlanet.halfExtent;
+            sc.right = targetPlanet.halfExtent;
+            sc.top = targetPlanet.halfExtent;
+            sc.bottom = -targetPlanet.halfExtent;
+            sc.updateProjectionMatrix();
+          }
+          focalShadowLight.intensity = THREE.MathUtils.damp(
+            focalShadowLight.intensity,
+            targetPlanet.maxIntensity * solarDetailAlpha,
+            8,
+            rawDt
+          );
+        } else {
+          focalShadowLight.intensity = THREE.MathUtils.damp(focalShadowLight.intensity, 0, 10, rawDt);
+        }
+      } else {
+        focalShadowLight.intensity = 0;
+      }
+
       const planetFade = THREE.MathUtils.clamp(solarDetailAlpha * 1.4, 0, 1);
       for (const id of PLANET_ORDER) {
         const p = planets[id];
@@ -2113,8 +2161,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         spacecraft.cassini.modelGroup.lookAt(junoFocusScratch);
       }
 
-      // Voyager 1 spin-stabilized roll & epoch-driven escape (visual range clamped 10–749 AU)
-      spacecraft.voyager1.modelGroup.rotation.z = elapsedVisual * 0.14;
+      // Voyager 1 epoch-driven escape (visual range clamped 10–749 AU) with continuous HGA tracking toward Sun/Earth
       const v1Prop = propagateMissionState('voyager1', simJd);
       const v1Scale = THREE.MathUtils.clamp(v1Prop.distanceAU / 166.4, 0.06, 4.5);
       spacecraft.voyager1.root.position.set(
@@ -2122,6 +2169,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         v1Prop.sceneDir[1] * 181 * v1Scale + Math.sin(elapsedVisual * 0.35) * 0.22,
         v1Prop.sceneDir[2] * 181 * v1Scale
       );
+      // Aim dish at solar origin in world space first, then apply bore-sight spin-stabilized roll
+      spacecraft.voyager1.modelGroup.lookAt(scratch.vec2);
+      spacecraft.voyager1.modelGroup.rotateZ(elapsedVisual * 0.14);
 
       // Analytical dual-cone Earth-Moon lunar eclipse tint (copper-red umbra & penumbral dimming)
       const lunaAsm = sceneHandles.moonMap.get('moon');
