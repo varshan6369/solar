@@ -4,6 +4,7 @@ import { AlertTriangle, RotateCcw } from 'lucide-react';
 interface ErrorBoundaryProps {
   children: React.ReactNode;
   fallbackTitle?: string;
+  variant?: 'panel' | 'fullscreen';
 }
 
 const MAX_SOFT_RETRIES = 2;
@@ -57,8 +58,9 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   public override render(): React.ReactNode {
     if (this.state.hasError) {
       const canSoftRecover = this.state.retryCount <= MAX_SOFT_RETRIES;
+      const isFullscreen = (this.props.variant ?? 'fullscreen') === 'fullscreen';
       return (
-        <div className="fixed inset-0 z-50 bg-[#04070f] text-slate-100 flex items-center justify-center p-6">
+        <div className={isFullscreen ? "fixed inset-0 z-50 bg-[#04070f] text-slate-100 flex items-center justify-center p-6" : "relative w-full h-full min-h-[8rem] bg-slate-950/90 text-slate-100 flex items-center justify-center p-4 rounded-xl border border-white/15"}>
           <div className="max-w-md w-full rounded-2xl border border-white/15 bg-slate-900/90 p-6 space-y-4 shadow-2xl">
             <div className="flex items-center gap-3 text-amber-300">
               <AlertTriangle className="w-5 h-5 shrink-0" />

@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { createSoftGlowSpriteTexture } from './proceduralTextures';
 import { initRepoAssetLoaders, loadNormalizedGltfScene } from './repoAssets';
 import type { ViewMode } from './solarTypes';
+import { AU_METERS } from '../astronomy/floatingOrigin';
+import { TRUE_AU_SCENE_UNITS } from '../astronomy/ephemeris';
+
+const KM_PER_SOLAR_UNIT = AU_METERS / 1000 / TRUE_AU_SCENE_UNITS;
 
 export type ShipHullId =
   | 'interceptor'
@@ -215,8 +219,7 @@ export function formatShipPhysicalSpeed(viewMode: ViewMode, unitsPerSec: number)
   if (s < 0.001) return '0 km/s';
   switch (viewMode) {
     case 'solar': {
-      // ~1 AU ≈ 18 scene units => 1 unit = 149,597,870.7 / 18 ≈ 8,310,992.8 km/s
-      const kmS = s * (149597870.7 / 18);
+      const kmS = s * KM_PER_SOLAR_UNIT;
       const fracC = kmS / 299792.458;
       if (fracC >= 1.2) return `${fracC.toFixed(1)} c`;
       if (fracC >= 0.1) return `${fracC.toFixed(2)} c`;
