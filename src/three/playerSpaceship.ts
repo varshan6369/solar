@@ -2,10 +2,9 @@ import * as THREE from 'three';
 import { createSoftGlowSpriteTexture } from './proceduralTextures';
 import { initRepoAssetLoaders, loadNormalizedGltfScene } from './repoAssets';
 import type { ViewMode } from './solarTypes';
-import { AU_METERS } from '../astronomy/floatingOrigin';
-import { TRUE_AU_SCENE_UNITS } from '../astronomy/ephemeris';
+import { METERS_PER_SOLAR_SCENE_UNIT } from '../astronomy/ephemeris';
 
-const KM_PER_SOLAR_UNIT = AU_METERS / 1000 / TRUE_AU_SCENE_UNITS;
+const KM_PER_SOLAR_UNIT = METERS_PER_SOLAR_SCENE_UNIT / 1000;
 
 export type ShipHullId =
   | 'interceptor'

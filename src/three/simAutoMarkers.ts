@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { CELESTIAL_BODIES, PLANET_ORDER, type CelestialBodyId } from '../astronomy/planetsData';
-import { TRUE_AU_SCENE_UNITS, type HeliocentricState } from '../astronomy/ephemeris';
+import { TRUE_AU_SCENE_UNITS, METERS_PER_SOLAR_SCENE_UNIT, type HeliocentricState } from '../astronomy/ephemeris';
 import { AU_METERS } from '../astronomy/floatingOrigin';
 import { CELESTIAL_RIGID_BODIES } from '../physics/celestialRigidBodies';
 import type {
@@ -53,7 +53,7 @@ export function projectAutoMarkersToDom(params: {
     return;
   }
 
-  const metersPerSceneUnit = AU_METERS / TRUE_AU_SCENE_UNITS;
+  const metersPerSceneUnit = METERS_PER_SOLAR_SCENE_UNIT;
   const liveFovDeg = camera.fov || 48;
 
   // Invert auToSceneRadius(r) = 5.2 + 13.6 * r^0.62 in Compact mode so outer planets

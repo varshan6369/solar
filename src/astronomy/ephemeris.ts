@@ -136,6 +136,9 @@ export function auToSceneRadius(rAU: number): number {
 /** Linear 1:1 AU-to-scene factor preserving exact heliocentric spacing ratios (Earth = 18 u, Neptune = 541 u). */
 export const TRUE_AU_SCENE_UNITS = 18.0;
 
+/** Authoritative meters per solar scene unit (AU_METERS / TRUE_AU_SCENE_UNITS). */
+export const METERS_PER_SOLAR_SCENE_UNIT = AU_METERS / TRUE_AU_SCENE_UNITS;
+
 /**
  * Maps real AU orbital 3D vector to exact linear Three.js coordinates (zero distance compression)
  * while preserving exact heliocentric direction and orbital ratios.
