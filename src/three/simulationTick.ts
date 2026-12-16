@@ -3026,13 +3026,15 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           if (moveUp !== 0) scratch.delta.addScaledVector(scratch.up, moveUp);
           if (scratch.delta.lengthSq() > 0) {
             const throttleScale = isShipActive && curShip ? 0.5 + curShip.throttle * 2.2 : 1.0;
-            const flyMul = isNeighborhood ? (isShipActive ? 1.15 : 0.45) : 1.0;
+            const distToTarget = controls.target ? camera.position.distanceTo(controls.target) : camera.position.length();
+            const distScaling = Math.min(60.0, Math.max(1.0, Math.pow(distToTarget / 70.0, 0.46)));
+            const flyMul = (isNeighborhood ? (isShipActive ? 1.15 : 0.45) : 1.0) * distScaling;
             scratch.delta
               .normalize()
               .multiplyScalar(inputController.getFreeFlySpeed() * flyMul * throttleScale * boost);
           }
 
-          const accelAlpha = 1 - Math.exp(-(isShipActive ? 6.8 : 9.5) * rawDt);
+          const accelAlpha = 1 - Math.exp(-(isShipActive ? 7.2 : 11.0) * rawDt);
           inputController.freeVelocity.lerp(scratch.delta, accelAlpha);
         } else {
           const coastAlpha = 1 - Math.exp(-(isShipActive ? 3.2 : 7.5) * rawDt);

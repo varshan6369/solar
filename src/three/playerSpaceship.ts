@@ -215,16 +215,16 @@ export function formatShipPhysicalSpeed(viewMode: ViewMode, unitsPerSec: number)
   if (s < 0.001) return '0 km/s';
   switch (viewMode) {
     case 'solar': {
-      // ~1 AU ≈ 18 scene units => 1 unit ≈ 8.3M km
-      const kmS = s * 14000;
+      // ~1 AU ≈ 18 scene units => 1 unit = 149,597,870.7 / 18 ≈ 8,310,992.8 km/s
+      const kmS = s * (149597870.7 / 18);
       const fracC = kmS / 299792.458;
       if (fracC >= 1.2) return `${fracC.toFixed(1)} c`;
       if (fracC >= 0.1) return `${fracC.toFixed(2)} c`;
       return `${Math.round(kmS).toLocaleString('en-US')} km/s`;
     }
     case 'neighborhood': {
-      // Neighborhood uses light-years directly
-      const lyS = s * 1.4;
+      // Neighborhood uses light-years directly (1 unit = 1 ly)
+      const lyS = s;
       if (lyS < 0.1) return `${(lyS * 365.25).toFixed(1)} ld/s`;
       return `${lyS.toFixed(2)} ly/s`;
     }

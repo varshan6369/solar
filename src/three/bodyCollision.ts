@@ -69,8 +69,8 @@ export function resolveBodyCollisions(
     if (velocity) {
       const vn = velocity.x * nx + velocity.y * ny + velocity.z * nz;
       if (vn < 0) {
-        // Cancel inward radial speed and leave a tiny outward bounce cushion
-        const remove = vn * 1.04;
+        // Cancel inward radial speed completely (zero energy injection / rest contact)
+        const remove = vn;
         velocity.x -= nx * remove;
         velocity.y -= ny * remove;
         velocity.z -= nz * remove;
