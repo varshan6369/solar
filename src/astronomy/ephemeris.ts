@@ -1,5 +1,11 @@
 import * as Astronomy from 'astronomy-engine';
 import {
+  AU_KM,
+  AU_METERS,
+  SOLAR_RADIUS_M,
+  SPEED_OF_LIGHT_MS,
+} from './floatingOrigin';
+import {
   CELESTIAL_BODIES,
   CometId,
   COMETS_BY_ID,
@@ -38,15 +44,12 @@ export interface EclipsePrediction {
   magnitude?: number;
   durationMin?: number;
 }
-const AU_KM = 149_597_870.7;
-const AU_METERS = 149_597_870_700;
-const SOLAR_RADIUS_KM = 696_340;
+const SOLAR_RADIUS_KM = SOLAR_RADIUS_M / 1000;
 /** Standard gravitational parameter of the Sun in AU^3 / day^2 */
 const GM_SUN_AU_DAY = 0.0002959122082855911;
 /** Standard gravitational parameter of the Sun in m^3 / s^2 */
 const GM_SUN_M3_S2 = 1.32712440018e20;
 const SOLAR_CONSTANT_WM2 = 1361.0;
-const SPEED_OF_LIGHT_MS = 299_792_458;
 const SUN_MASS_EARTH = 332_946.0487;
 const SECONDS_PER_DAY = 86400;
 

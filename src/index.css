@@ -8,6 +8,12 @@
 }
 
 @layer base {
+  :root {
+    --ease-spring-in: cubic-bezier(0.22, 1.24, 0.36, 1.02);
+    --ease-spring-out: cubic-bezier(0.32, 0, 0.67, 0);
+    --ease-opacity-in: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
   html,
   body,
   #root {

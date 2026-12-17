@@ -1,4 +1,6 @@
 import React from 'react';
+import { motion } from 'motion/react';
+import { INSPECTOR_RIGHT_MOTION } from '../utils/panelMotion';
 import { Crosshair, X } from 'lucide-react';
 import { EXTRAGALACTIC_BY_ID } from '../astronomy/extragalacticCatalog';
 import { TelescopeMediaStrip } from './TelescopeMediaStrip';
@@ -36,7 +38,8 @@ export const ExtragalacticInspector: React.FC<ExtragalacticInspectorProps> = ({
     entry.id === 'uni-laniakea';
 
   return (
-    <aside
+    <motion.aside
+      {...INSPECTOR_RIGHT_MOTION}
       data-testid="extragalactic-inspector"
       className="fixed top-[72px] right-3 sm:right-5 z-30 w-[min(324px,calc(100vw-24px))] max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll glass-panel-elevated rounded-2xl text-slate-100 pointer-events-auto"
     >
@@ -152,6 +155,6 @@ export const ExtragalacticInspector: React.FC<ExtragalacticInspectorProps> = ({
           )}
         </div>
       </div>
-    </aside>
+    </motion.aside>
   );
 };

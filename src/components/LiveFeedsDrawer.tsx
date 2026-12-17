@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { motion } from 'motion/react';
+import { RIGHT_DRAWER_MOTION } from '../utils/panelMotion';
 import {
   Globe,
   Image as ImageIcon,
@@ -203,7 +205,8 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
             : { label: '▲ Reference Catalog · Upstream Fallback', cls: 'text-amber-300' };
 
   return (
-    <aside
+    <motion.aside
+      {...RIGHT_DRAWER_MOTION}
       data-testid="live-feeds-drawer"
       aria-label="Live NASA and JPL feeds"
       className="fixed top-[68px] right-3 sm:right-5 bottom-[104px] z-30 w-[min(410px,calc(100vw-24px))] flex flex-col glass-panel-elevated rounded-2xl overflow-hidden text-slate-100"
@@ -610,6 +613,6 @@ export const LiveFeedsDrawer: React.FC<LiveFeedsDrawerProps> = ({
           </div>
         )}
       </div>
-    </aside>
+    </motion.aside>
   );
 };

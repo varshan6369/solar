@@ -37,6 +37,17 @@ test('PR3: creditsRegistry includes mandatory attributions, MIT notices, DOIs, a
   for (const entry of UNIFIED_CREDITS_REGISTRY) {
     assert.ok(entry.url.startsWith('https://'), `Credit ${entry.id} must have a valid https URL`);
   }
+
+  const ids = UNIFIED_CREDITS_REGISTRY.map((c) => c.id);
+  assert.equal(new Set(ids).size, ids.length, 'UNIFIED_CREDITS_REGISTRY must not contain duplicate IDs');
+  for (const expectedId of ['astronomy-engine', 'nasa-open-apis-horizons', 'cosmicflows-4', 'illustris-tng-millennium']) {
+    assert.ok(ids.includes(expectedId), `Missing unified registry credit id: ${expectedId}`);
+  }
+});
+
+test('single unified registry: provenanceCatalog no longer exports EXTRA_SOURCE_CREDITS', () => {
+  const provenanceSrc = fs.readFileSync('src/astronomy/provenanceCatalog.ts', 'utf8');
+  assert.ok(!provenanceSrc.includes('EXTRA_SOURCE_CREDITS'), 'EXTRA_SOURCE_CREDITS should stay unified in creditsRegistry.ts');
 });
 
 test('PR3: ASSETS.md stays synchronized with key creditsRegistry URLs and disclosures', () => {

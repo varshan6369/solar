@@ -48,10 +48,8 @@ export default defineConfig(() => {
         'firebase/firestore',
         'three',
         'three/addons/controls/OrbitControls.js',
-        'three/addons/environments/RoomEnvironment.js',
         'three/addons/loaders/DRACOLoader.js',
         'three/addons/loaders/GLTFLoader.js',
-        'three/addons/loaders/KTX2Loader.js',
         'three/addons/postprocessing/EffectComposer.js',
         'three/addons/postprocessing/OutputPass.js',
         'three/addons/postprocessing/RenderPass.js',
@@ -59,7 +57,7 @@ export default defineConfig(() => {
       ],
     },
     build: {
-      chunkSizeWarningLimit: 1400,
+      chunkSizeWarningLimit: 1150,
       rollupOptions: {
         output: {
           manualChunks(id: string) {

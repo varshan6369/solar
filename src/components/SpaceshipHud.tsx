@@ -623,6 +623,11 @@ export const SpaceshipHud: React.FC<SpaceshipHudProps> = ({
             {relBeta > 0.01 ? `β ${relBeta.toFixed(2)}c` : 'β 0.00c'}
           </span>
         </div>
+        {telemetry.scaleNote && (
+          <div className="font-mono text-[10px] text-amber-300/85 -mt-1">
+            {telemetry.scaleNote}
+          </div>
+        )}
 
         <div className="flex items-center gap-2">
           <input

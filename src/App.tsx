@@ -1,4 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { INSPECTOR_LEFT_MOTION } from './utils/panelMotion';
 import { CelestialBodyId, isCometId, isExoticBodyId, isPlanetOrSun, SpacecraftId } from './astronomy/planetsData';
 import { dateToJulianDate } from './astronomy/ephemeris';
 import { computeSolarGalacticPosition } from './astronomy/galactic';
@@ -1512,7 +1514,8 @@ export default function App() {
     viewMode === 'universe';
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-black">
+    <MotionConfig reducedMotion="user">
+      <main className="relative w-screen h-screen overflow-hidden bg-black">
       <SolarSystemCanvas
         viewMode={viewMode}
         cameraMode={cameraMode}
@@ -1747,18 +1750,20 @@ export default function App() {
         />
       )}
 
-      {!isNeighborhood && !isExtragalactic && !spaceship.active && showSpacetimeMatrix && (
-        <Suspense fallback={null}>
-          <SpacetimeMatrixPanel
-            mode={matrixMode}
-            warpStrength={matrixWarpStrength}
-            probe={snapshot.matrixProbe}
-            onChangeMode={setMatrixMode}
-            onChangeWarp={setMatrixWarpStrength}
-            onClose={handleCloseSpacetimeMatrix}
-          />
-        </Suspense>
-      )}
+      <AnimatePresence>
+        {!isNeighborhood && !isExtragalactic && !spaceship.active && showSpacetimeMatrix && (
+          <Suspense key="spacetime-matrix-panel" fallback={null}>
+            <SpacetimeMatrixPanel
+              mode={matrixMode}
+              warpStrength={matrixWarpStrength}
+              probe={snapshot.matrixProbe}
+              onChangeMode={setMatrixMode}
+              onChangeWarp={setMatrixWarpStrength}
+              onClose={handleCloseSpacetimeMatrix}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
 
       {(warpStatus.active || boundaryCue || activeCustomTour) && (
         <div className="pointer-events-none fixed top-[72px] left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[94vw]">
@@ -1827,12 +1832,15 @@ export default function App() {
         </div>
       )}
 
-      {pickedSkyStar && !spaceship.active && (
-        <aside
-          aria-label={`${pickedSkyStar.name} star astrometry`}
-          data-testid="sky-star-card"
-          className="fixed top-[72px] left-3 sm:left-5 z-20 w-[min(290px,calc(100vw-1.5rem))] rounded-2xl glass-panel-elevated p-3.5 text-slate-100 space-y-2.5"
-        >
+      <AnimatePresence>
+        {pickedSkyStar && !spaceship.active && (
+          <motion.aside
+            key="sky-star-card"
+            {...INSPECTOR_LEFT_MOTION}
+            aria-label={`${pickedSkyStar.name} star astrometry`}
+            data-testid="sky-star-card"
+            className="fixed top-[72px] left-3 sm:left-5 z-20 w-[min(290px,calc(100vw-1.5rem))] rounded-2xl glass-panel-elevated p-3.5 text-slate-100 space-y-2.5"
+          >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="font-display text-sm font-semibold text-white truncate">
@@ -1901,58 +1909,69 @@ export default function App() {
               Fly Toward Star
             </button>
           </div>
-        </aside>
-      )}
+          </motion.aside>
+        )}
+      </AnimatePresence>
 
-      {!isNeighborhood && !isExtragalactic && !spaceship.active && selectedId && (
-        <Suspense fallback={null}>
-          <PlanetInspector
-            bodyId={selectedId}
-            simJd={snapshot.julianDate}
-            liveState={
-              (isPlanetOrSun(selectedId) && selectedId !== 'sun') || isCometId(selectedId)
-                ? snapshot.planetStates[selectedId]
-                : undefined
-            }
-            bodyPhysics={
-              (isPlanetOrSun(selectedId) && selectedId !== 'sun') || isCometId(selectedId)
-                ? snapshot.planetaryPhysics[selectedId]
-                : undefined
-            }
-            barycenterOffset={snapshot.barycenterOffset}
-            galacticState={snapshot.galacticState}
-            exoticStates={snapshot.exoticStates}
-            onSelectBody={handleVisitBody}
-            onFlyToBody={handleVisitBody}
-            onTriggerDestinationWarp={handleLaunchDeepSpaceWarp}
-            onLandSolarBody={handleLandSolarBody}
-            onJumpToEclipse={handleJumpToEclipse}
-            onClose={handleReturnOverview}
-          />
-        </Suspense>
-      )}
+      <AnimatePresence>
+        {!isNeighborhood && !isExtragalactic && !spaceship.active && selectedId && (
+          <Suspense key="planet-inspector" fallback={null}>
+            <PlanetInspector
+              bodyId={selectedId}
+              simJd={snapshot.julianDate}
+              liveState={
+                (isPlanetOrSun(selectedId) && selectedId !== 'sun') || isCometId(selectedId)
+                  ? snapshot.planetStates[selectedId]
+                  : undefined
+              }
+              bodyPhysics={
+                (isPlanetOrSun(selectedId) && selectedId !== 'sun') || isCometId(selectedId)
+                  ? snapshot.planetaryPhysics[selectedId]
+                  : undefined
+              }
+              barycenterOffset={snapshot.barycenterOffset}
+              galacticState={snapshot.galacticState}
+              exoticStates={snapshot.exoticStates}
+              onSelectBody={handleVisitBody}
+              onFlyToBody={handleVisitBody}
+              onTriggerDestinationWarp={handleLaunchDeepSpaceWarp}
+              onLandSolarBody={handleLandSolarBody}
+              onJumpToEclipse={handleJumpToEclipse}
+              onClose={handleReturnOverview}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
 
-      {isExtragalactic && !spaceship.active && selectedExtragalacticId && (
-        <Suspense fallback={null}>
-          <ExtragalacticInspector
-            selectedId={selectedExtragalacticId}
-            onClose={() => setSelectedExtragalacticId(null)}
-            onFocus={handleFocusExtragalactic}
-            onEnterInnerTier={handleEnterInnerExtragalacticTier}
-          />
-        </Suspense>
-      )}
+      <AnimatePresence>
+        {isExtragalactic && !spaceship.active && selectedExtragalacticId && (
+          <Suspense key="extragalactic-inspector" fallback={null}>
+            <ExtragalacticInspector
+              selectedId={selectedExtragalacticId}
+              onClose={() => setSelectedExtragalacticId(null)}
+              onFocus={handleFocusExtragalactic}
+              onEnterInnerTier={handleEnterInnerExtragalacticTier}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
 
-      {isNeighborhood && !spaceship.active && (
-        <Suspense fallback={null}>
-          <CatalogDrawer
-            selectedStellarId={selectedStellarId}
-            unitMode={neighborhoodControls.unitMode}
-            onSelectStellarId={handleSelectStellar}
-            onJumpCoordinates={handleJumpCoordinates}
-          />
+      <AnimatePresence>
+        {isNeighborhood && !spaceship.active && (
+          <Suspense key="neighborhood-catalog-drawer" fallback={null}>
+            <CatalogDrawer
+              selectedStellarId={selectedStellarId}
+              unitMode={neighborhoodControls.unitMode}
+              onSelectStellarId={handleSelectStellar}
+              onJumpCoordinates={handleJumpCoordinates}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
 
-          {selectedStellarId && (
+      <AnimatePresence>
+        {isNeighborhood && !spaceship.active && selectedStellarId && (
+          <Suspense key="neighborhood-object-inspector" fallback={null}>
             <ObjectInspector
               stellarId={selectedStellarId}
               selectedLocalBodyId={selectedLocalBodyId}
@@ -1965,9 +1984,9 @@ export default function App() {
               onFlyTo={handleNeighborhoodFly}
               onClose={handleReturnOverview}
             />
-          )}
-        </Suspense>
-      )}
+          </Suspense>
+        )}
+      </AnimatePresence>
 
       {spaceship.active && (
         <Suspense fallback={null}>
@@ -2182,196 +2201,201 @@ export default function App() {
         </div>
       )}
 
-      {showExoplanets && (
-        <Suspense fallback={null}>
-          <ExoplanetDrawer
-            open={showExoplanets}
-            activePlanetName={activeExoplanet?.name ?? null}
-            onClose={() => setActiveDrawer('none')}
-            onVisitPlanet={handleVisitExoplanet}
-          />
-        </Suspense>
-      )}
+      <AnimatePresence>
+        {showExoplanets && (
+          <Suspense key="drawer-exoplanets" fallback={null}>
+            <ExoplanetDrawer
+              open={showExoplanets}
+              activePlanetName={activeExoplanet?.name ?? null}
+              onClose={() => setActiveDrawer('none')}
+              onVisitPlanet={handleVisitExoplanet}
+            />
+          </Suspense>
+        )}
 
-      {showTools && (
-        <Suspense fallback={null}>
-          <ObservatoryToolsDrawer
-            open={showTools}
-            onClose={() => setActiveDrawer('none')}
-            simUtcDate={snapshot.utcDate}
-            activeMissionPlan={activeMissionPlan}
-            missionArcVisible={missionArcVisible}
-            missionProgress={missionProgress}
-            onChangeMissionPlan={setActiveMissionPlan}
-            onToggleMissionArcVisible={setMissionArcVisible}
-            onChangeMissionProgress={setMissionProgress}
-            onSelectSolarBody={(id) => {
-              if (activeExoplanet) setActiveExoplanet(null);
-              if (viewMode !== 'solar') handleChangeViewMode('solar');
-              handleSelectBody(id);
-            }}
-            onApplyProfile={(profile: ObservatoryProfile) => {
-              if (activeExoplanet) setActiveExoplanet(null);
-              handleChangeViewMode(profile.viewMode);
-              setShowOrbits(profile.layers.showOrbits);
-              setShowBelts(profile.layers.showBelts);
-              setShowLabels(profile.layers.showLabels);
-              setShowVectors(profile.layers.showVectors);
-              setShowConstellations(profile.layers.showConstellations);
-              setShowSolarFlares(profile.layers.showSolarFlares);
-              setShowGravityWell(profile.layers.showGravityWell);
-              setSpeedDaysPerSec(profile.speedDaysPerSec);
-              setIsPlaying(!profile.paused);
-              if (profile.epochIso === 'live') {
-                handleSyncLive();
-              } else {
-                const targetDate = resolveProfileEpochDate(profile);
-                setEpochJumpRequest((prev) => ({
-                  jd: dateToJulianDate(targetDate),
-                  nonce: (prev?.nonce ?? 0) + 1,
-                }));
+        {showTools && (
+          <Suspense key="drawer-tools" fallback={null}>
+            <ObservatoryToolsDrawer
+              open={showTools}
+              onClose={() => setActiveDrawer('none')}
+              simUtcDate={snapshot.utcDate}
+              activeMissionPlan={activeMissionPlan}
+              missionArcVisible={missionArcVisible}
+              missionProgress={missionProgress}
+              onChangeMissionPlan={setActiveMissionPlan}
+              onToggleMissionArcVisible={setMissionArcVisible}
+              onChangeMissionProgress={setMissionProgress}
+              onSelectSolarBody={(id) => {
+                if (activeExoplanet) setActiveExoplanet(null);
+                if (viewMode !== 'solar') handleChangeViewMode('solar');
+                handleSelectBody(id);
+              }}
+              onApplyProfile={(profile: ObservatoryProfile) => {
+                if (activeExoplanet) setActiveExoplanet(null);
+                handleChangeViewMode(profile.viewMode);
+                setShowOrbits(profile.layers.showOrbits);
+                setShowBelts(profile.layers.showBelts);
+                setShowLabels(profile.layers.showLabels);
+                setShowVectors(profile.layers.showVectors);
+                setShowConstellations(profile.layers.showConstellations);
+                setShowSolarFlares(profile.layers.showSolarFlares);
+                setShowGravityWell(profile.layers.showGravityWell);
+                setSpeedDaysPerSec(profile.speedDaysPerSec);
+                setIsPlaying(!profile.paused);
+                if (profile.epochIso === 'live') {
+                  handleSyncLive();
+                } else {
+                  const targetDate = resolveProfileEpochDate(profile);
+                  setEpochJumpRequest((prev) => ({
+                    jd: dateToJulianDate(targetDate),
+                    nonce: (prev?.nonce ?? 0) + 1,
+                  }));
+                }
+                if (profile.viewMode === 'solar') {
+                  handleSelectBody(profile.focusBodyId);
+                }
+              }}
+              onOpenTogether={() => setActiveDrawer('together')}
+              roomPeerCount={roomSnap.status === 'connected' ? roomSnap.peers.length : 0}
+              roomCode={roomSnap.status === 'connected' ? roomSnap.roomCode : null}
+              isRoomHost={
+                roomSnap.status === 'connected' &&
+                Boolean(roomSnap.selfId) &&
+                roomSnap.leaderId === roomSnap.selfId
               }
-              if (profile.viewMode === 'solar') {
-                handleSelectBody(profile.focusBodyId);
-              }
-            }}
-            onOpenTogether={() => setActiveDrawer('together')}
-            roomPeerCount={roomSnap.status === 'connected' ? roomSnap.peers.length : 0}
-            roomCode={roomSnap.status === 'connected' ? roomSnap.roomCode : null}
-            isRoomHost={
-              roomSnap.status === 'connected' &&
-              Boolean(roomSnap.selfId) &&
-              roomSnap.leaderId === roomSnap.selfId
-            }
-          />
-        </Suspense>
-      )}
+            />
+          </Suspense>
+        )}
 
-      {showTogether && (
-        <Suspense fallback={null}>
-          <TogetherDrawer
-            open={showTogether}
-            room={roomSnap}
-            followLeader={followLeader}
-            currentLocationLabel={currentLocationLabel}
-            onClose={() => setActiveDrawer('none')}
-            onCreateRoom={handleCreateRoom}
-            onJoinRoom={handleJoinRoom}
-            onLeaveRoom={handleLeaveRoom}
-            onRename={(name) => explorationRoomClient.rename(name)}
-            onToggleLeadTour={(active) => explorationRoomClient.claimTour(active)}
-            onToggleFollowLeader={setFollowLeader}
-            onJumpToPeer={handleJumpToPeer}
-            onPinWaypoint={handlePinWaypoint}
-            onJumpToWaypoint={handleJumpToWaypoint}
-            onRemoveWaypoint={(id) => explorationRoomClient.removeWaypoint(id)}
-            onSendChat={(text) => explorationRoomClient.sendChat(text)}
-          />
-        </Suspense>
-      )}
+        {showTogether && (
+          <Suspense key="drawer-together" fallback={null}>
+            <TogetherDrawer
+              open={showTogether}
+              room={roomSnap}
+              followLeader={followLeader}
+              currentLocationLabel={currentLocationLabel}
+              onClose={() => setActiveDrawer('none')}
+              onCreateRoom={handleCreateRoom}
+              onJoinRoom={handleJoinRoom}
+              onLeaveRoom={handleLeaveRoom}
+              onRename={(name) => explorationRoomClient.rename(name)}
+              onToggleLeadTour={(active) => explorationRoomClient.claimTour(active)}
+              onToggleFollowLeader={setFollowLeader}
+              onJumpToPeer={handleJumpToPeer}
+              onPinWaypoint={handlePinWaypoint}
+              onJumpToWaypoint={handleJumpToWaypoint}
+              onRemoveWaypoint={(id) => explorationRoomClient.removeWaypoint(id)}
+              onSendChat={(text) => explorationRoomClient.sendChat(text)}
+            />
+          </Suspense>
+        )}
 
-      {showLiveFeeds && (
-        <Suspense fallback={null}>
-          <LiveFeedsDrawer
-            open={showLiveFeeds}
-            simJd={snapshot.julianDate}
-            onClose={() => setActiveDrawer('none')}
-            onFocusSpacecraft={(craftId: SpacecraftId) => {
-              setActiveDrawer('none');
-              setActiveExoplanet(null);
-              setViewMode('solar');
-              setSelectedId(craftId);
-              setFlyToNonce((n) => n + 1);
-            }}
-            onFocusBody={(bodyId: CelestialBodyId) => {
-              setActiveDrawer('none');
-              setActiveExoplanet(null);
-              setViewMode('solar');
-              setSelectedId(bodyId);
-              setFlyToNonce((n) => n + 1);
-            }}
-            onJumpToJd={(jd: number) => {
-              setIsPlaying(false);
-              handleScrubEpoch(jd);
-            }}
-          />
-        </Suspense>
-      )}
+        {showLiveFeeds && (
+          <Suspense key="drawer-livefeeds" fallback={null}>
+            <LiveFeedsDrawer
+              open={showLiveFeeds}
+              simJd={snapshot.julianDate}
+              onClose={() => setActiveDrawer('none')}
+              onFocusSpacecraft={(craftId: SpacecraftId) => {
+                setActiveDrawer('none');
+                setActiveExoplanet(null);
+                setViewMode('solar');
+                setSelectedId(craftId);
+                setFlyToNonce((n) => n + 1);
+              }}
+              onFocusBody={(bodyId: CelestialBodyId) => {
+                setActiveDrawer('none');
+                setActiveExoplanet(null);
+                setViewMode('solar');
+                setSelectedId(bodyId);
+                setFlyToNonce((n) => n + 1);
+              }}
+              onJumpToJd={(jd: number) => {
+                setIsPlaying(false);
+                handleScrubEpoch(jd);
+              }}
+            />
+          </Suspense>
+        )}
 
-      {showBookmarks && (
-        <Suspense fallback={null}>
-          <BookmarksDrawer
-            open={showBookmarks}
-            currentTier={viewMode}
-            currentTargetId={selectedId ?? selectedStellarId ?? selectedExtragalacticId ?? null}
-            currentLabel={currentLocationLabel}
-            currentEpochJd={snapshot.julianDate}
-            currentSurfaceBodyName={activeExoplanet?.name ?? null}
-            currentSurfaceMode={activeExoplanet ? exoplanetMode : 'none'}
-            activeTourId={activeCustomTour?.tour.id ?? null}
-            onClose={() => setActiveDrawer('none')}
-            onJumpBookmark={(bm) => {
-              setActiveDrawer('none');
-              handleJumpBookmark(bm);
-            }}
-            onPlayTour={handlePlayCustomTour}
-            onStopTour={handleStopCustomTour}
-          />
-        </Suspense>
-      )}
+        {showBookmarks && (
+          <Suspense key="drawer-bookmarks" fallback={null}>
+            <BookmarksDrawer
+              open={showBookmarks}
+              currentTier={viewMode}
+              currentTargetId={selectedId ?? selectedStellarId ?? selectedExtragalacticId ?? null}
+              currentLabel={currentLocationLabel}
+              currentEpochJd={snapshot.julianDate}
+              currentSurfaceBodyName={activeExoplanet?.name ?? null}
+              currentSurfaceMode={activeExoplanet ? exoplanetMode : 'none'}
+              activeTourId={activeCustomTour?.tour.id ?? null}
+              onClose={() => setActiveDrawer('none')}
+              onJumpBookmark={(bm) => {
+                setActiveDrawer('none');
+                handleJumpBookmark(bm);
+              }}
+              onPlayTour={handlePlayCustomTour}
+              onStopTour={handleStopCustomTour}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
 
-      {showCredits && (
-        <Suspense fallback={null}>
-          <CreditsModal open={showCredits} onClose={handleCloseCredits} />
-        </Suspense>
-      )}
+      <AnimatePresence>
+        {showCredits && (
+          <Suspense key="credits-modal" fallback={null}>
+            <CreditsModal open={showCredits} onClose={handleCloseCredits} />
+          </Suspense>
+        )}
 
-      {scaleCompareOpen && (
-        <Suspense fallback={null}>
-          <ScaleCompareModal
-            open={scaleCompareOpen}
-            initialLeftId={selectedId}
-            onClose={() => setScaleCompareOpen(false)}
-            onFocusBody={(id) => {
-              setActiveExoplanet(null);
-              if (viewMode !== 'solar') handleChangeViewMode('solar');
-              setSelectedId(id);
-              setFlyToNonce((n) => n + 1);
-            }}
-          />
-        </Suspense>
-      )}
+        {scaleCompareOpen && (
+          <Suspense key="scale-compare-modal" fallback={null}>
+            <ScaleCompareModal
+              open={scaleCompareOpen}
+              initialLeftId={selectedId}
+              onClose={() => setScaleCompareOpen(false)}
+              onFocusBody={(id) => {
+                setActiveExoplanet(null);
+                if (viewMode !== 'solar') handleChangeViewMode('solar');
+                setSelectedId(id);
+                setFlyToNonce((n) => n + 1);
+              }}
+            />
+          </Suspense>
+        )}
 
-      {quickSearchOpen && (
-        <Suspense fallback={null}>
-          <QuickSearchModal
-            open={quickSearchOpen}
-            actions={commandPaletteActions}
-            onClose={() => setQuickSearchOpen(false)}
-            onJumpTier={(tier) => {
-              setActiveExoplanet(null);
-              handleChangeViewMode(tier);
-            }}
-            onSelectBody={(id, tier) => {
-              setActiveExoplanet(null);
-              if (tier !== viewMode) handleChangeViewMode(tier);
-              setSelectedId(id);
-              setFlyToNonce((n) => n + 1);
-            }}
-            onSelectStar={(id) => {
-              setActiveExoplanet(null);
-              if (viewMode !== 'neighborhood') handleChangeViewMode('neighborhood');
-              setSelectedStellarId(id);
-            }}
-            onSelectExtragalactic={(id, tier) => {
-              setActiveExoplanet(null);
-              if (viewMode !== tier) handleChangeViewMode(tier);
-              setSelectedExtragalacticId(id);
-              setExtragalacticFocusNonce((n) => n + 1);
-            }}
-          />
-        </Suspense>
-      )}
-    </main>
+        {quickSearchOpen && (
+          <Suspense key="quick-search-modal" fallback={null}>
+            <QuickSearchModal
+              open={quickSearchOpen}
+              actions={commandPaletteActions}
+              onClose={() => setQuickSearchOpen(false)}
+              onJumpTier={(tier) => {
+                setActiveExoplanet(null);
+                handleChangeViewMode(tier);
+              }}
+              onSelectBody={(id, tier) => {
+                setActiveExoplanet(null);
+                if (tier !== viewMode) handleChangeViewMode(tier);
+                setSelectedId(id);
+                setFlyToNonce((n) => n + 1);
+              }}
+              onSelectStar={(id) => {
+                setActiveExoplanet(null);
+                if (viewMode !== 'neighborhood') handleChangeViewMode('neighborhood');
+                setSelectedStellarId(id);
+              }}
+              onSelectExtragalactic={(id, tier) => {
+                setActiveExoplanet(null);
+                if (viewMode !== tier) handleChangeViewMode(tier);
+                setSelectedExtragalacticId(id);
+                setExtragalacticFocusNonce((n) => n + 1);
+              }}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
+      </main>
+    </MotionConfig>
   );
 }

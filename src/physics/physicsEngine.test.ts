@@ -12,17 +12,51 @@ import {
 } from './asteroidSpatialCollisions';
 import { createAsteroidPhysicsState, registerAsteroidBody } from '../three/asteroidPhysics';
 
-test('celestial rigid body gravity matches Earth 9.81 m/s^2 and strict 1/r^2 scaling', () => {
+test('celestial rigid body gravity matches Earth 9.81 m/s^2, clamps cleanly at 1.0R, and supports accumulate toggle', () => {
   const earth = CELESTIAL_RIGID_BODIES.earth;
   assert.ok(Math.abs(earth.surfaceGravityMs2 - 9.82) < 0.05);
   assert.ok(earth.hillRadiusM > 1.4e9 && earth.hillRadiusM < 1.6e9); // ~1.5M km
   assert.ok(earth.rocheLimitM > earth.radiusM);
 
-  const a1 = { ax: 0, ay: 0, az: 0 };
+  const a1 = { ax: 99, ay: -50, az: 12 };
   const a2 = { ax: 0, ay: 0, az: 0 };
   const g1 = computeGravityAccelFromBody(earth.radiusM, 0, 0, 0, 0, 0, earth, a1);
   const g2 = computeGravityAccelFromBody(earth.radiusM * 2, 0, 0, 0, 0, 0, earth, a2);
   assert.ok(Math.abs(g1 / g2 - 4.0) < 1e-9);
+  assert.equal(a1.ay, 0, 'default accumulate=false must overwrite output vector without stale leak');
+  assert.equal(a1.az, 0);
+
+  // Inside body radius (r = 0.5 R), gravity must clamp to 1.0R (never spike to 4x surface g)
+  const aInside = { ax: 0, ay: 0, az: 0 };
+  const gInside = computeGravityAccelFromBody(earth.radiusM * 0.5, 0, 0, 0, 0, 0, earth, aInside);
+  assert.ok(Math.abs(gInside - g1) < 1e-6, `interior g=${gInside} should clamp to surface g=${g1}`);
+
+  // Explicit accumulate=true sums multiple contributors
+  computeGravityAccelFromBody(earth.radiusM, 0, 0, 0, 0, 0, earth, aInside, true);
+  assert.ok(Math.abs(aInside.ax - -2 * g1) < 1e-6);
+});
+
+test('fluid envelope contact never injects normal rebound energy and clamps atmospheric altitude', () => {
+  const jupiter = CELESTIAL_RIGID_BODIES.jupiter;
+  const pos = { x: jupiter.radiusM - 1000, y: 0, z: 0 };
+  const vel = { x: -4000, y: 1200, z: -300 };
+  const speedBefore = Math.hypot(vel.x, vel.y, vel.z);
+
+  const tel = resolveSolidRigidBodyContact({
+    pos,
+    vel,
+    bodyPos: { x: 0, y: 0, z: 0 },
+    bodyVel: { x: 0, y: 0, z: 0 },
+    body: jupiter,
+    colliderRadiusM: 50,
+    dt: 0.016,
+  });
+
+  const speedAfter = Math.hypot(vel.x, vel.y, vel.z);
+  assert.ok(vel.x >= -1e-6, `expected inward velocity removed, got ${vel.x}`);
+  assert.ok(speedAfter <= speedBefore + 1e-6, `fluid contact injected energy: ${speedAfter} > ${speedBefore}`);
+  assert.ok(tel.altitudeM >= 0);
+  assert.ok(tel.atmoDensityKgM3 <= jupiter.seaLevelDensityKgM3 + 1e-9);
 });
 
 test('atmospheric density decays monotonically and drops strictly to zero above top', () => {

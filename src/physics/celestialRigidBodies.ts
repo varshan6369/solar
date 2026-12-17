@@ -8,6 +8,8 @@
  * atmospheric drag, and hard-surface bounce against these solid rigid bodies.
  */
 
+import { AU_METERS } from '../astronomy/floatingOrigin';
+
 export const GRAVITATIONAL_CONSTANT = 6.67430e-11; // m^3 kg^-1 s^-2
 
 export interface CelestialRigidBody {
@@ -96,7 +98,7 @@ function makeBody(input: {
 }
 
 const M_SUN = 1.98847e30;
-const AU = 149_597_870_700;
+const AU = AU_METERS;
 
 export const CELESTIAL_RIGID_BODIES: Record<string, CelestialRigidBody> = {
   sun: makeBody({
@@ -297,7 +299,9 @@ export function computeAtmosphereDensityKgM3(
 }
 
 /**
- * Computes exact inverse-square gravitational acceleration (m/s^2) toward a body center.
+ * Computes inverse-square gravitational acceleration (m/s^2) toward a body center,
+ * clamped at 1.0 × body radius to stay consistent with rigid-body contact gravity.
+ * Writes `out` cleanly by default; pass `accumulate = true` for multi-body N-body sums.
  */
 export function computeGravityAccelFromBody(
   posX: number,
@@ -307,20 +311,30 @@ export function computeGravityAccelFromBody(
   bodyY: number,
   bodyZ: number,
   body: CelestialRigidBody,
-  out: { ax: number; ay: number; az: number }
+  out: { ax: number; ay: number; az: number },
+  accumulate = false
 ): number {
   const dx = bodyX - posX;
   const dy = bodyY - posY;
   const dz = bodyZ - posZ;
   const distSq = dx * dx + dy * dy + dz * dz;
-  const minDistSq = body.radiusM * body.radiusM * 0.25;
+  const actualDist = Math.sqrt(distSq);
+  const minDistSq = body.radiusM * body.radiusM;
   const safeSq = Math.max(distSq, minDistSq);
-  const dist = Math.sqrt(safeSq);
   const gMag = body.gmM3S2 / safeSq;
-  const invDist = 1 / dist;
-  out.ax += dx * invDist * gMag;
-  out.ay += dy * invDist * gMag;
-  out.az += dz * invDist * gMag;
+  const invDirDist = actualDist > 1e-6 ? 1 / actualDist : 0;
+  const gx = dx * invDirDist * gMag;
+  const gy = dy * invDirDist * gMag;
+  const gz = dz * invDirDist * gMag;
+  if (accumulate) {
+    out.ax += gx;
+    out.ay += gy;
+    out.az += gz;
+  } else {
+    out.ax = gx;
+    out.ay = gy;
+    out.az = gz;
+  }
   return gMag;
 }
 
@@ -371,8 +385,8 @@ export function resolveSolidRigidBodyContact(params: {
 
   const surfaceGravityMs2 = body.gmM3S2 / Math.max(dist * dist, body.radiusM * body.radiusM);
 
-  // Atmospheric drag (quadratic) evaluated at true center altitude above body surface
-  const atmoAltitudeM = Math.max(0, dist - body.radiusM);
+  // Atmospheric drag (quadratic) evaluated at the same surface altitude reference
+  const atmoAltitudeM = Math.max(0, altitudeM);
   const atmoDensityKgM3 = computeAtmosphereDensityKgM3(body, atmoAltitudeM);
   let dragAccelMs2 = 0;
   if (atmoDensityKgM3 > 0 && relSpeedMs > 1e-3 && dt > 0) {
@@ -404,11 +418,11 @@ export function resolveSolidRigidBodyContact(params: {
     if (vn < 0) {
       impactSpeedMs = -vn;
       if (body.envelopeType === 'fluid') {
-        // Fluid gas/plasma envelope: strongly damped buoyancy deflection rather than rigid rock bounce
+        // Fluid gas/plasma envelope: energy-neutral normal cancellation with smooth fluid damping
         const fluidDamp = Math.exp(-3.5 * Math.max(dt, 0.016));
-        vel.x = bodyVel.x + (currRvx - nx * vn * 1.06) * fluidDamp;
-        vel.y = bodyVel.y + (currRvy - ny * vn * 1.06) * fluidDamp;
-        vel.z = bodyVel.z + (currRvz - nz * vn * 1.06) * fluidDamp;
+        vel.x = bodyVel.x + (currRvx - nx * vn) * fluidDamp;
+        vel.y = bodyVel.y + (currRvy - ny * vn) * fluidDamp;
+        vel.z = bodyVel.z + (currRvz - nz * vn) * fluidDamp;
         contactState = impactSpeedMs > 25 ? 'atmo' : 'contact';
       } else {
         // Smooth restitution ramp from 2 m/s (settled contact) to 10 m/s (full bounce)

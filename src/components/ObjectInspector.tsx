@@ -1,4 +1,6 @@
 import React from 'react';
+import { motion } from 'motion/react';
+import { INSPECTOR_RIGHT_MOTION } from '../utils/panelMotion';
 import { AlertTriangle, ExternalLink, Navigation, X } from 'lucide-react';
 import { formatLookbackTime, PC_TO_LY } from '../astronomy/coords';
 import { STELLAR_CATALOG_BY_ID } from '../astronomy/stellarCatalog';
@@ -74,7 +76,8 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
   };
 
   return (
-    <aside
+    <motion.aside
+      {...INSPECTOR_RIGHT_MOTION}
       aria-label={`Object telemetry for ${entry.name}`}
       data-testid="neighborhood-object-inspector"
       className="fixed top-[72px] right-3 sm:right-4 z-20 w-[340px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-260px)] flex flex-col rounded-2xl glass-panel-elevated overflow-hidden"
@@ -506,6 +509,6 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({
           </a>
         </div>
       </div>
-    </aside>
+    </motion.aside>
   );
 };

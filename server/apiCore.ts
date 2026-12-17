@@ -31,19 +31,18 @@ const NASA_MEDIA_HOSTS = ['images-assets.nasa.gov'] as const;
 const APOD_ALLOWED_HOSTS = ['apod.nasa.gov', 'nasa.gov', 'img.youtube.com', 'i.vimeocdn.com'] as const;
 const EXO_FILTERS = new Set(['all', 'habitable', 'lava', 'ocean', 'ice', 'gas', 'nearest', 'rocky', 'nearby', 'hot']);
 
-interface CacheEntry<T> {
-  value: T;
-  expiresAt: number;
-}
+export const MAX_INSTANCE_CACHE_BYTES = 32 * 1024 * 1024;
+export const MAX_UPSTREAM_RESPONSE_BYTES = 8 * 1024 * 1024;
 
-const responseCache = new Map<string, CacheEntry<unknown>>();
+type CachePoolEntry =
+  | { kind: 'json'; value: unknown; expiresAt: number; bytes: number }
+  | { kind: 'binary'; buf: Buffer; mime: string; expiresAt: number; bytes: number };
+
+const unifiedCache = new Map<string, CachePoolEntry>();
+let totalCacheBytes = 0;
+
 const REFRESH_COOLDOWN_MS = 15_000;
 const lastRefreshByKey = new Map<string, number>();
-
-const trekTileCache = new Map<string, { buf: Buffer; mime: string }>();
-const MAX_TREK_TILES = 180;
-const hipsTileCache = new Map<string, { buf: Buffer; mime: string }>();
-const MAX_HIPS_TILES = 160;
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const GENERAL_RATE_LIMIT_MAX = 120;
@@ -58,11 +57,18 @@ export interface ApiRuntimeContext {
 }
 
 export function clearApiCachesForTest(): void {
-  responseCache.clear();
+  unifiedCache.clear();
+  totalCacheBytes = 0;
   lastRefreshByKey.clear();
-  trekTileCache.clear();
-  hipsTileCache.clear();
   ipHits.clear();
+}
+
+export function getApiCacheStatsForTest(): { totalBytes: number; entryCount: number; maxBytes: number } {
+  return {
+    totalBytes: totalCacheBytes,
+    entryCount: unifiedCache.size,
+    maxBytes: MAX_INSTANCE_CACHE_BYTES,
+  };
 }
 
 export function getNasaApiKey(): string {
@@ -236,11 +242,35 @@ export function validateTrekTileCoords(
   return row >= 0 && row < rows && col >= 0 && col < cols;
 }
 
+function deleteCacheEntry(cacheKey: string): void {
+  const existing = unifiedCache.get(cacheKey);
+  if (!existing) return;
+  unifiedCache.delete(cacheKey);
+  totalCacheBytes = Math.max(0, totalCacheBytes - existing.bytes);
+}
+
+function putCacheEntry(cacheKey: string, entry: CachePoolEntry): void {
+  deleteCacheEntry(cacheKey);
+  if (entry.bytes <= 0 || entry.bytes > MAX_UPSTREAM_RESPONSE_BYTES) {
+    return;
+  }
+  while (totalCacheBytes + entry.bytes > MAX_INSTANCE_CACHE_BYTES && unifiedCache.size > 0) {
+    const oldestKey = unifiedCache.keys().next().value;
+    if (!oldestKey) break;
+    deleteCacheEntry(oldestKey);
+  }
+  if (totalCacheBytes + entry.bytes <= MAX_INSTANCE_CACHE_BYTES) {
+    unifiedCache.set(cacheKey, entry);
+    totalCacheBytes += entry.bytes;
+  }
+}
+
 function getCached<T>(key: string, allowBypass: boolean): T | null {
-  const entry = responseCache.get(key);
-  if (!entry) return null;
+  const cacheKey = `json:${key}`;
+  const entry = unifiedCache.get(cacheKey);
+  if (!entry || entry.kind !== 'json') return null;
   if (Date.now() > entry.expiresAt) {
-    responseCache.delete(key);
+    deleteCacheEntry(cacheKey);
     return null;
   }
   if (allowBypass) {
@@ -250,15 +280,49 @@ function getCached<T>(key: string, allowBypass: boolean): T | null {
       return null;
     }
   }
+  // Promote MRU
+  unifiedCache.delete(cacheKey);
+  unifiedCache.set(cacheKey, entry);
   return entry.value as T;
 }
 
 function setCached<T>(key: string, value: T, ttlMs: number): void {
-  if (responseCache.size > 500) {
-    const firstKey = responseCache.keys().next().value;
-    if (firstKey) responseCache.delete(firstKey);
+  const cacheKey = `json:${key}`;
+  let bytes = 0;
+  try {
+    bytes = Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8');
+  } catch {
+    return;
   }
-  responseCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+  putCacheEntry(cacheKey, {
+    kind: 'json',
+    value,
+    expiresAt: Date.now() + ttlMs,
+    bytes,
+  });
+}
+
+function getCachedBinary(pool: 'trek' | 'hips', key: string): { buf: Buffer; mime: string } | null {
+  const cacheKey = `${pool}:${key}`;
+  const entry = unifiedCache.get(cacheKey);
+  if (!entry || entry.kind !== 'binary') return null;
+  if (Date.now() > entry.expiresAt) {
+    deleteCacheEntry(cacheKey);
+    return null;
+  }
+  unifiedCache.delete(cacheKey);
+  unifiedCache.set(cacheKey, entry);
+  return { buf: entry.buf, mime: entry.mime };
+}
+
+function setCachedBinary(pool: 'trek' | 'hips', key: string, buf: Buffer, mime: string, ttlMs = 86_400_000): void {
+  putCacheEntry(`${pool}:${key}`, {
+    kind: 'binary',
+    buf,
+    mime,
+    expiresAt: Date.now() + ttlMs,
+    bytes: buf.byteLength,
+  });
 }
 
 function checkRateLimit(
@@ -309,29 +373,121 @@ function buildCacheHeader(bypass: boolean, sMaxAgeSec: number, staleSec = sMaxAg
   return `public, s-maxage=${sMaxAgeSec}, stale-while-revalidate=${staleSec}`;
 }
 
+class UpstreamPayloadTooLargeError extends Error {
+  constructor(bytes: number) {
+    super(`Upstream response exceeded ${MAX_UPSTREAM_RESPONSE_BYTES} byte limit (${bytes})`);
+    this.name = 'UpstreamPayloadTooLargeError';
+  }
+}
+
+async function readResponseBufferBounded(
+  res: Response,
+  controller: AbortController,
+  maxBytes = MAX_UPSTREAM_RESPONSE_BYTES
+): Promise<Buffer> {
+  const rawContentLen = res.headers?.get?.('content-length');
+  if (rawContentLen) {
+    const declared = Number(rawContentLen);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      controller.abort();
+      try {
+        await res.body?.cancel();
+      } catch {
+        // Ignore stream cancellation error
+      }
+      throw new UpstreamPayloadTooLargeError(declared);
+    }
+  }
+
+  const body = res.body;
+  if (body && typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          controller.abort();
+          try {
+            await reader.cancel();
+          } catch {
+            // Ignore stream cancellation error
+          }
+          throw new UpstreamPayloadTooLargeError(total);
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks, total);
+  }
+
+  const ab = await res.arrayBuffer();
+  if (ab.byteLength > maxBytes) {
+    throw new UpstreamPayloadTooLargeError(ab.byteLength);
+  }
+  return Buffer.from(ab);
+}
+
+async function fetchUpstreamWithTimeoutAndLimit(
+  url: string,
+  fetchImpl: typeof fetch,
+  init: RequestInit = {},
+  timeoutMs = 8000,
+  maxBytes = MAX_UPSTREAM_RESPONSE_BYTES
+): Promise<{ ok: boolean; status: number; buf: Buffer; tooLarge: boolean }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(url, {
+      ...init,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      try {
+        await res.body?.cancel();
+      } catch {
+        // Ignore body drain error on non-OK status
+      }
+      return { ok: false, status: res.status, buf: Buffer.alloc(0), tooLarge: false };
+    }
+    const buf = await readResponseBufferBounded(res, controller, maxBytes);
+    return { ok: true, status: res.status, buf, tooLarge: false };
+  } catch (err) {
+    if (err instanceof UpstreamPayloadTooLargeError) {
+      return { ok: false, status: 502, buf: Buffer.alloc(0), tooLarge: true };
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchJsonWithTimeout(
   url: string,
   fetchImpl: typeof fetch,
   timeoutMs = 8000
 ): Promise<{ ok: boolean; status: number; data: unknown }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchImpl(url, {
-      headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
-      signal: controller.signal,
-    });
-    const text = await res.text();
-    let data: unknown = null;
+  const upstream = await fetchUpstreamWithTimeoutAndLimit(
+    url,
+    fetchImpl,
+    { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' } },
+    timeoutMs
+  );
+  let data: unknown = null;
+  if (upstream.ok && upstream.buf.byteLength > 0) {
     try {
-      data = JSON.parse(text);
+      data = JSON.parse(upstream.buf.toString('utf8'));
     } catch {
       data = null;
     }
-    return { ok: res.ok, status: res.status, data };
-  } finally {
-    clearTimeout(timer);
   }
+  return { ok: upstream.ok, status: upstream.status, data };
 }
 
 function safeParseRequestUrl(req: IncomingMessage): URL | null {
@@ -1072,8 +1228,6 @@ async function handleApiRequestInner(
     ].join(' ');
 
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 9000);
       const body = new URLSearchParams({
         REQUEST: 'doQuery',
         LANG: 'ADQL',
@@ -1081,19 +1235,22 @@ async function handleApiRequestInner(
         PHASE: 'RUN',
         QUERY: adql,
       });
-      const upstream = await fetchImpl('https://gea.esac.esa.int/tap-server/tap/sync', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': USER_AGENT,
+      const upstream = await fetchUpstreamWithTimeoutAndLimit(
+        'https://gea.esac.esa.int/tap-server/tap/sync',
+        fetchImpl,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'User-Agent': USER_AGENT,
+          },
+          body: body.toString(),
         },
-        body: body.toString(),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
+        9000
+      );
 
       if (upstream.ok) {
-        const rawText = await upstream.text();
+        const rawText = upstream.buf.toString('utf8');
         const json = parseJsonPreservingBigInts(rawText) as {
           metadata?: Array<{ name: string }>;
           data?: Array<Array<string | number | null>>;
@@ -1140,10 +1297,8 @@ async function handleApiRequestInner(
     }
 
     const tileKey = `${spec.body}:${layerId}:EQ:default028mm:${z}:${row}:${col}`;
-    const hit = bypass ? undefined : trekTileCache.get(tileKey);
+    const hit = bypass ? null : getCachedBinary('trek', tileKey);
     if (hit) {
-      trekTileCache.delete(tileKey);
-      trekTileCache.set(tileKey, hit);
       res.statusCode = 200;
       res.setHeader('Content-Type', hit.mime);
       res.setHeader('Cache-Control', 'public, s-maxage=86400, max-age=86400');
@@ -1153,13 +1308,12 @@ async function handleApiRequestInner(
 
     const tileUrl = `https://trek.nasa.gov/tiles/${spec.body}/EQ/${spec.layer}/1.0.0/default/default028mm/${z}/${row}/${col}.${spec.ext}`;
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-      const upstream = await fetchImpl(tileUrl, {
-        headers: { 'User-Agent': USER_AGENT },
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
+      const upstream = await fetchUpstreamWithTimeoutAndLimit(
+        tileUrl,
+        fetchImpl,
+        { headers: { 'User-Agent': USER_AGENT } },
+        8000
+      );
       if (upstream.status === 404) {
         res.statusCode = 404;
         res.setHeader('X-Trek-Status', 'no-coverage');
@@ -1173,18 +1327,13 @@ async function handleApiRequestInner(
         res.end();
         return;
       }
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      if (buf.length > 0 && buf.length < 4_000_000) {
-        if (trekTileCache.size >= MAX_TREK_TILES) {
-          const oldest = trekTileCache.keys().next().value;
-          if (oldest) trekTileCache.delete(oldest);
-        }
-        trekTileCache.set(tileKey, { buf, mime: spec.mime });
+      if (upstream.buf.byteLength > 0) {
+        setCachedBinary('trek', tileKey, upstream.buf, spec.mime);
       }
       res.statusCode = 200;
       res.setHeader('Content-Type', spec.mime);
       res.setHeader('Cache-Control', 'public, s-maxage=86400, max-age=86400');
-      res.end(buf);
+      res.end(upstream.buf);
       return;
     } catch {
       res.statusCode = 504;
@@ -1251,15 +1400,14 @@ async function handleApiRequestInner(
     });
 
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
-      const upstream = await fetchImpl(
+      const upstream = await fetchUpstreamWithTimeoutAndLimit(
         `https://ssd.jpl.nasa.gov/api/horizons.api?${qs.toString()}`,
-        { headers: { 'User-Agent': USER_AGENT }, signal: controller.signal }
+        fetchImpl,
+        { headers: { 'User-Agent': USER_AGENT } },
+        8000
       );
-      clearTimeout(timer);
       if (upstream.ok) {
-        const text = await upstream.text();
+        const text = upstream.buf.toString('utf8');
         const samples = parseHorizonsVectorWindow(text);
         if (samples.length > 0) {
           const payload = {
@@ -1315,10 +1463,8 @@ async function handleApiRequestInner(
     }
 
     const tileKey = `${survey}:${order}:${npix}`;
-    const hit = hipsTileCache.get(tileKey);
+    const hit = bypass ? null : getCachedBinary('hips', tileKey);
     if (hit) {
-      hipsTileCache.delete(tileKey);
-      hipsTileCache.set(tileKey, hit);
       res.statusCode = 200;
       res.setHeader('Content-Type', hit.mime);
       res.setHeader('Cache-Control', 'public, s-maxage=86400, max-age=86400');
@@ -1327,32 +1473,32 @@ async function handleApiRequestInner(
     }
 
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 7000);
-      const upstream = await fetchImpl(buildUpstreamHipsUrl(survey, order, npix), {
-        headers: { 'User-Agent': USER_AGENT },
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (!upstream.ok) {
-        res.statusCode = upstream.status === 404 ? 404 : 502;
+      const upstream = await fetchUpstreamWithTimeoutAndLimit(
+        buildUpstreamHipsUrl(survey, order, npix),
+        fetchImpl,
+        { headers: { 'User-Agent': USER_AGENT } },
+        7000
+      );
+      if (upstream.status === 404) {
+        res.statusCode = 404;
         res.setHeader('Cache-Control', 'no-store, max-age=0');
         res.end();
         return;
       }
-      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (!upstream.ok) {
+        res.statusCode = 502;
+        res.setHeader('Cache-Control', 'no-store, max-age=0');
+        res.end();
+        return;
+      }
       const mime = spec.ext === 'png' ? 'image/png' : 'image/jpeg';
-      if (buf.length > 0 && buf.length < 3_000_000) {
-        if (hipsTileCache.size >= MAX_HIPS_TILES) {
-          const oldest = hipsTileCache.keys().next().value;
-          if (oldest) hipsTileCache.delete(oldest);
-        }
-        hipsTileCache.set(tileKey, { buf, mime });
+      if (upstream.buf.byteLength > 0) {
+        setCachedBinary('hips', tileKey, upstream.buf, mime);
       }
       res.statusCode = 200;
       res.setHeader('Content-Type', mime);
       res.setHeader('Cache-Control', 'public, s-maxage=86400, max-age=86400');
-      res.end(buf);
+      res.end(upstream.buf);
       return;
     } catch {
       res.statusCode = 504;
@@ -1381,16 +1527,15 @@ async function handleApiRequestInner(
         : `SELECT TOP ${limit} PGC, RAJ2000, DEJ2000, DM, Vcmb FROM "J/ApJ/944/94/table2" WHERE DM > 15 AND DM < 40`;
 
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000);
       const tapUrl = `https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=tsv&QUERY=${encodeURIComponent(adql)}`;
-      const upstream = await fetchImpl(tapUrl, {
-        headers: { 'User-Agent': USER_AGENT },
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
+      const upstream = await fetchUpstreamWithTimeoutAndLimit(
+        tapUrl,
+        fetchImpl,
+        { headers: { 'User-Agent': USER_AGENT } },
+        9000
+      );
       if (upstream.ok) {
-        const tsv = await upstream.text();
+        const tsv = upstream.buf.toString('utf8');
         const galaxies = parseVizieRTsvCatalog(tsv, catId, PLANCK_H0_KM_S_MPC);
         if (galaxies.length >= 25) {
           const payload = {

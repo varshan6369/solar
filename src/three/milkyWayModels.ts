@@ -6,6 +6,20 @@ import {
   sampleLogSpiralPoint,
 } from '../astronomy/galactic';
 import { CelestialBodyId } from '../astronomy/planetsData';
+import {
+  createBoxyPeanutBulgeMaterial,
+  createDarkDustShaderMaterial,
+  createGalacticStarShaderMaterial,
+  createHiiNebulaShaderMaterial,
+  createMilkyWayDiskShaderMaterial,
+  createSgrAAccretionShaderMaterial,
+  createWarpedGalacticDiskGeometry,
+  MILKY_WAY_BAR_ANGLE_RAD,
+  MILKY_WAY_DISK_RADIUS_UNITS,
+  MILKY_WAY_PITCH_ANGLE_RAD,
+  sampleGalacticWarpY,
+  sampleSpiralTangentAngleRad,
+} from './milkyWayShaders';
 
 export interface MilkyWayAssembly {
   root: THREE.Group;
@@ -23,6 +37,7 @@ export interface MilkyWayAssembly {
 }
 
 const TRAIL_SEGMENTS = 160;
+const GALACTIC_PATTERN_SPIN_RAD_S = 0.0045;
 
 function createGalacticCircleGeometry(radius: number, segments = 160): THREE.BufferGeometry {
   const pts: THREE.Vector3[] = [];
@@ -34,258 +49,134 @@ function createGalacticCircleGeometry(radius: number, segments = 160): THREE.Buf
 }
 
 /**
- * Creates a smooth Gaussian stellar PSF ShaderMaterial for galactic star populations.
- */
-function createGalacticStarShaderMaterial(baseOpacity = 0.94): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: {
-      uOpacity: { value: baseOpacity },
-      uTime: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      attribute vec3 aColor;
-      attribute float aSize;
-      attribute float aBright;
-      uniform float uTime;
-      varying vec3 vColor;
-      varying float vBright;
-
-      void main() {
-        vColor = aColor;
-        float twinkle = 0.91 + 0.09 * sin(uTime * 1.45 + position.x * 0.63 + position.z * 0.77);
-        vBright = aBright * twinkle;
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        float dist = max(8.0, -mvPos.z);
-        gl_PointSize = clamp(aSize * (185.0 / dist), 1.35, 16.0);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uOpacity;
-      varying vec3 vColor;
-      varying float vBright;
-
-      void main() {
-        vec2 uv = gl_PointCoord - vec2(0.5);
-        float d = length(uv) * 2.0;
-        if (d > 1.0) discard;
-
-        float edgeFade = smoothstep(1.0, 0.58, d);
-        float core = exp(-d * d * 18.0);
-        float halo = exp(-d * 4.2) * 0.44 * edgeFade;
-        float lum = (core + halo) * vBright * uOpacity;
-        vec3 col = mix(vColor, vec3(1.0), clamp(core * 0.42, 0.0, 0.72));
-        gl_FragColor = vec4(col * lum, clamp(lum, 0.0, 1.0));
-      }
-    `,
-  });
-}
-
-/**
- * Unlit absorbing dark-brown interstellar dust shader (NormalBlending) that smoothly
- * attenuates/masks light from core & spiral-arm stars behind each filament without hard square edges.
- */
-function createDarkDustShaderMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.NormalBlending,
-    uniforms: {},
-    vertexShader: /* glsl */ `
-      attribute vec3 aColor;
-      attribute float aSize;
-      attribute float aOpacity;
-      attribute float aSeed;
-      varying vec3 vColor;
-      varying float vOpacity;
-      varying float vSeed;
-
-      void main() {
-        vColor = aColor;
-        vOpacity = aOpacity;
-        vSeed = aSeed;
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        float dist = max(10.0, -mvPos.z);
-        gl_PointSize = clamp(aSize * (260.0 / dist), 3.0, 48.0);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      varying vec3 vColor;
-      varying float vOpacity;
-      varying float vSeed;
-
-      float hash2(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
-      float vnoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
-          mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-
-      void main() {
-        vec2 uv = gl_PointCoord - vec2(0.5);
-        float d = length(uv) * 2.0;
-        if (d > 1.0) discard;
-
-        float angle = atan(uv.y, uv.x) + vSeed * 6.28318;
-        float wisp = 0.62 + 0.38 * vnoise(vec2(cos(angle) * 2.2 + vSeed * 11.0, sin(angle) * 2.2 + d * 3.1));
-        float radial = pow(clamp(1.0 - d, 0.0, 1.0), 1.65) * smoothstep(1.0, 0.72, d);
-        float alpha = radial * wisp * vOpacity;
-        gl_FragColor = vec4(vColor, clamp(alpha, 0.0, 0.92));
-      }
-    `,
-  });
-}
-
-/**
- * Builds the Milky Way Barred Spiral Galaxy (scale: 1 unit = 500 ly) from
- * three combined astrophotographic particle systems:
- *  1) Dense golden-white central bar & nuclear bulge population (`corePoints`)
- *  2) Four sweeping logarithmic spiral arms + Orion Spur of young bright blue stars (`armPoints` + foreground scatter)
- *  3) Dynamic dark-brown Interstellar Dust Lanes masking light behind them (`darkDustPoints`)
+ * Builds the upgraded multi-layered 3D Milky Way Barred Spiral Galaxy (scale: 1 unit = 500 ly):
+ *  1) Multi-layer 3D warped GLSL barred-spiral photometric disk + boxy/peanut X-bulge volume
+ *  2) Triaxial nuclear cusp, X-bulge, 27-deg bar, and Central Molecular Zone (CMZ) ring
+ *  3) Four warped logarithmic spiral arms + Orion-Cygnus Spur (midplane & foreground supergiants)
+ *  4) Volumetric FBM H-II emission nebulae along arm shock fronts
+ *  5) Perspective-aligned anisotropic dark molecular dust filaments
+ *  6) EHT-calibrated geodesic raymarched Sgr A* black hole core
+ *  7) Barred-irregular LMC (with Tarantula Nebula), SMC, Magellanic Stream, and Globular Halo
  */
 export function createMilkyWayAssembly(): MilkyWayAssembly {
   const root = new THREE.Group();
   root.name = 'milky-way-galaxy';
+
+  // Coherent rotating galactic disk & bar frame (rotates clockwise from Galactic North +Y)
+  const galacticPatternGroup = new THREE.Group();
+  galacticPatternGroup.name = 'milky-way-pattern-group';
+  root.add(galacticPatternGroup);
 
   let seed = 88421;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
+  const gauss = () => {
+    const u1 = Math.max(1e-6, rand());
+    const u2 = rand();
+    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(u2 * Math.PI * 2);
+  };
 
   const color = new THREE.Color();
-  // Milky Way bar inclination ~27 deg
-  const barAngleRad = THREE.MathUtils.degToRad(27);
+  const barAngleRad = MILKY_WAY_BAR_ANGLE_RAD;
   const cosBar = Math.cos(barAngleRad);
   const sinBar = Math.sin(barAngleRad);
 
   // =========================================================================
-  // PHOTOMETRIC SBbc BARRED LOGARITHMIC-SPIRAL DISK (1024x1024 continuous glow)
-  // Gives the Milky Way authentic unresolved starlight, 4 major spiral arms,
-  // 27-deg golden central bar, pink H II regions, and dark trailing dust lanes.
+  // 1. MULTI-LAYER 3D WARPED GLSL PHOTOMETRIC DISK & X-SHAPED BULGE VOLUME
   // =========================================================================
-  const diskSize = 512;
-  const diskCanvas = document.createElement('canvas');
-  diskCanvas.width = diskSize;
-  diskCanvas.height = diskSize;
-  const dCtx = diskCanvas.getContext('2d');
-  if (dCtx) {
-    const img = dCtx.createImageData(diskSize, diskSize);
-    const d = img.data;
-    const half = diskSize * 0.5;
-    for (let py = 0; py < diskSize; py++) {
-      const ny = (py - half) / half;
-      for (let px = 0; px < diskSize; px++) {
-        const nx = (px - half) / half;
-        const r = Math.hypot(nx, ny);
-        const idx = (py * diskSize + px) * 4;
-        if (r >= 0.99) continue;
-
-        const theta = Math.atan2(ny, nx);
-        const logR = Math.log(Math.max(0.03, r));
-        // 4 logarithmic arms (Scutum-Centaurus, Perseus, Sagittarius-Carina, Norma-Outer)
-        const sp4 = theta * 4.0 - logR * 13.2 + 0.55;
-        const sp2 = theta * 2.0 - logR * 6.6 + 0.55;
-        const majorArms = Math.pow(0.5 + 0.5 * Math.cos(sp2), 3.15) * 0.86;
-        const minorArms = Math.pow(0.5 + 0.5 * Math.cos(sp4), 3.65) * 0.52;
-        const spurs = Math.pow(0.5 + 0.5 * Math.cos(sp4 * 2.0 + r * 11.5), 4.8) * 0.22;
-
-        // Sharp trailing dark molecular dust lanes on the concave inner shock front of each arm
-        const dust = Math.pow(0.5 + 0.5 * Math.cos(sp4 + 0.58), 4.4) * Math.exp(-r * 1.72) * 0.68;
-
-        // 27-degree central stellar bar + warm triaxial nuclear bulge
-        const bx = nx * cosBar + ny * sinBar;
-        const by = -nx * sinBar + ny * cosBar;
-        const bar = Math.exp(-(bx * bx) / 0.052 - (by * by) / 0.0078) * 0.96;
-        const bulge = Math.exp(-r * r * 17.5) * 1.24;
-
-        const radialEnv = Math.exp(-r * 2.25) * Math.max(0, 1 - Math.pow(r, 4.0));
-        const diskBase = radialEnv * 0.21;
-        const armLight = radialEnv * (majorArms + minorArms + spurs) * (1.0 - dust);
-
-        // Distinct magenta-rose H II ionized hydrogen star-forming knots strictly along spiral shock ridges
-        const knotWave = 0.5 + 0.5 * Math.sin(nx * 46.0 + ny * 31.0) * Math.cos(ny * 41.0 - nx * 27.0);
-        const hii = Math.max(0, majorArms + minorArms - 0.44) * Math.pow(knotWave, 5.2) * radialEnv * 1.95;
-
-        const coreWeight = Math.min(1, bulge + bar * 0.88);
-        // Blend warm golden-ivory bulge/bar with young sapphire-white OB spiral arms and rose-magenta H II knots
-        const cr = coreWeight * 1.0 + armLight * 0.58 + diskBase * 0.74 + hii * 1.0;
-        const cg = coreWeight * 0.85 + armLight * 0.77 + diskBase * 0.70 + hii * 0.32;
-        const cb = coreWeight * 0.54 + armLight * 1.0 + diskBase * 0.82 + hii * 0.66;
-
-        const alpha = Math.min(0.9, (coreWeight * 0.82 + armLight * 0.74 + diskBase * 0.28 + hii * 0.48) * (1.0 - dust * 0.52));
-        d[idx] = Math.min(255, Math.round(cr * 255));
-        d[idx + 1] = Math.min(255, Math.round(cg * 255));
-        d[idx + 2] = Math.min(255, Math.round(cb * 255));
-        d[idx + 3] = Math.min(255, Math.round(alpha * 255));
-      }
-    }
-    dCtx.putImageData(img, 0, 0);
-  }
-  const diskTex = new THREE.CanvasTexture(diskCanvas);
-  diskTex.colorSpace = THREE.SRGBColorSpace;
-  diskTex.needsUpdate = true;
-
+  const midDiskGeo = createWarpedGalacticDiskGeometry(MILKY_WAY_DISK_RADIUS_UNITS, 56, 128, 0, 1.0);
   const spiralDiskMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(224, 224),
-    new THREE.MeshBasicMaterial({
-      map: diskTex,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    })
+    midDiskGeo,
+    createMilkyWayDiskShaderMaterial({ opacity: 0.84, layerSeed: 0.0, detailGain: 1.04 })
   );
   spiralDiskMesh.name = 'milky-way-photometric-disk';
-  spiralDiskMesh.rotation.x = -Math.PI / 2;
-  spiralDiskMesh.position.y = -0.18;
   spiralDiskMesh.renderOrder = -1;
-  root.add(spiralDiskMesh);
+  galacticPatternGroup.add(spiralDiskMesh);
+
+  const thickDiskGeoUpper = createWarpedGalacticDiskGeometry(
+    MILKY_WAY_DISK_RADIUS_UNITS * 0.96,
+    34,
+    96,
+    0.72,
+    0.92
+  );
+  const upperThickDisk = new THREE.Mesh(
+    thickDiskGeoUpper,
+    createMilkyWayDiskShaderMaterial({ opacity: 0.25, layerSeed: 1.85, detailGain: 0.72 })
+  );
+  upperThickDisk.name = 'milky-way-photometric-disk-upper';
+  upperThickDisk.renderOrder = -2;
+  galacticPatternGroup.add(upperThickDisk);
+
+  const thickDiskGeoLower = createWarpedGalacticDiskGeometry(
+    MILKY_WAY_DISK_RADIUS_UNITS * 0.96,
+    34,
+    96,
+    -0.72,
+    0.92
+  );
+  const lowerThickDisk = new THREE.Mesh(
+    thickDiskGeoLower,
+    createMilkyWayDiskShaderMaterial({ opacity: 0.25, layerSeed: -1.85, detailGain: 0.72 })
+  );
+  lowerThickDisk.name = 'milky-way-photometric-disk-lower';
+  lowerThickDisk.renderOrder = -2;
+  galacticPatternGroup.add(lowerThickDisk);
+
+  // Triaxial Boxy/Peanut Bulge Halo Envelope aligned exactly on bar major axis
+  const bulgeEnvelopeMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 36, 24),
+    createBoxyPeanutBulgeMaterial()
+  );
+  bulgeEnvelopeMesh.name = 'milky-way-bulge-volume';
+  bulgeEnvelopeMesh.scale.set(25.5, 7.6, 11.4);
+  bulgeEnvelopeMesh.rotation.y = -barAngleRad;
+  bulgeEnvelopeMesh.renderOrder = 0;
+  galacticPatternGroup.add(bulgeEnvelopeMesh);
 
   // =========================================================================
-  // PARTICLE SYSTEM 1: DENSE GOLDEN-WHITE CENTRAL BAR & BULGE (5,600 stars)
+  // 2. CENTRAL BULGE, X-BULGE & 27-DEG GALACTIC BAR (8,200 stars) + CMZ RING
   // =========================================================================
-  const coreCount = 5600;
+  const coreCount = 8200;
   const corePos = new Float32Array(coreCount * 3);
   const coreCol = new Float32Array(coreCount * 3);
   const coreSize = new Float32Array(coreCount);
   const coreBright = new Float32Array(coreCount);
 
   for (let i = 0; i < coreCount; i++) {
-    const isNuclearBulge = i < 2000;
     let x = 0;
     let y = 0;
     let z = 0;
 
-    if (isNuclearBulge) {
-      // Dense golden-white spheroidal nuclear bulge concentrating strongly toward Sgr A*
-      const r = Math.pow(rand(), 1.85) * 11.5;
+    if (i < 2700) {
+      // Spheroidal nuclear cusp concentrating steeply toward Sgr A*
+      const r = Math.pow(rand(), 1.95) * 11.5;
       const a = rand() * Math.PI * 2;
       const cosPhi = 2 * rand() - 1;
       const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
       x = r * sinPhi * Math.cos(a);
       z = r * sinPhi * Math.sin(a);
-      y = r * cosPhi * 0.42;
+      y = r * cosPhi * 0.48;
+    } else if (i < 5100) {
+      // Boxy / Peanut X-bulge stars flaring at +/-5..11 units along the bar
+      const signU = rand() < 0.5 ? -1 : 1;
+      const u = signU * (2.2 + Math.pow(rand(), 0.85) * 11.8);
+      const v = gauss() * 2.55;
+      const xFlare = 1.0 + 0.65 * Math.exp(-Math.pow((Math.abs(u) - 7.4) / 3.8, 2));
+      x = u * cosBar - v * sinBar;
+      z = u * sinBar + v * cosBar;
+      y = gauss() * 1.42 * xFlare;
     } else {
-      // Elongated 27-deg Galactic Bar spanning ~27,000 ly (±27 units)
-      const u = (rand() + rand() - 1) * 19.5;
-      const v = (rand() + rand() - 1) * (5.6 * (0.45 + 0.55 * (1 - Math.abs(u) / 21)));
+      // Elongated 27-deg Galactic Bar spanning ~25,000 ly (+/-25 units)
+      const u = (rand() + rand() - 1) * 23.5;
+      const taper = 0.38 + 0.62 * Math.max(0, 1 - Math.abs(u) / 25);
+      const v = (rand() + rand() - 1) * (5.4 * taper);
       x = u * cosBar - v * sinBar;
       z = u * sinBar + v * cosBar;
       const rPlane = Math.hypot(x, z);
-      y = (rand() + rand() - 1) * (3.1 * Math.exp(-rPlane / 16));
+      y = (rand() + rand() - 1) * (2.8 * Math.exp(-rPlane / 16.5));
     }
 
     corePos[i * 3] = x;
@@ -293,19 +184,25 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     corePos[i * 3 + 2] = z;
 
     const radialDist = Math.hypot(x, z);
-    const coreProximity = Math.exp(-radialDist / 11.0);
-    // Hot brilliant golden-white core -> warm cream-gold outer bar
-    const lum = 0.52 + coreProximity * 0.48 + rand() * 0.22;
-    color.setRGB(
-      1.0,
-      0.84 + coreProximity * 0.13 - rand() * 0.06,
-      0.54 + coreProximity * 0.36 - rand() * 0.08
-    );
+    const coreProximity = Math.exp(-radialDist / 10.8);
+    const lum = 0.48 + coreProximity * 0.56 + rand() * 0.24;
+    const tempRoll = rand();
+    if (tempRoll > 0.78) {
+      // Hot golden-white nuclear giants
+      color.setRGB(1.0, 0.94 - rand() * 0.05, 0.76 + coreProximity * 0.18);
+    } else {
+      // Classic K/M giant warm amber-ivory bar stellar population
+      color.setRGB(
+        1.0,
+        0.79 + coreProximity * 0.16 - rand() * 0.08,
+        0.46 + coreProximity * 0.38 - rand() * 0.10
+      );
+    }
     coreCol[i * 3] = color.r;
     coreCol[i * 3 + 1] = color.g;
     coreCol[i * 3 + 2] = color.b;
-    coreSize[i] = 1.45 + Math.pow(rand(), 2.2) * 2.4 + coreProximity * 0.85;
-    coreBright[i] = Math.min(1.2, lum);
+    coreSize[i] = 1.35 + Math.pow(rand(), 2.3) * 2.5 + coreProximity * 0.85;
+    coreBright[i] = Math.min(1.22, lum);
   }
 
   const coreGeo = new THREE.BufferGeometry();
@@ -317,12 +214,48 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
   corePoints.name = 'milky-way-core-bulge';
   corePoints.frustumCulled = false;
   corePoints.renderOrder = 0;
-  root.add(corePoints);
+  galacticPatternGroup.add(corePoints);
+
+  // Central Molecular Zone (CMZ) Elliptical Star-Forming Gas & Cluster Ring around Sgr A*
+  const cmzCount = 720;
+  const cmzPos = new Float32Array(cmzCount * 3);
+  const cmzCol = new Float32Array(cmzCount * 3);
+  const cmzSize = new Float32Array(cmzCount);
+  const cmzBright = new Float32Array(cmzCount);
+  for (let i = 0; i < cmzCount; i++) {
+    const phi = rand() * Math.PI * 2;
+    const radJitter = 0.82 + rand() * 0.36;
+    const u = Math.cos(phi) * 5.8 * radJitter;
+    const v = Math.sin(phi) * 2.75 * radJitter;
+    cmzPos[i * 3] = u * cosBar - v * sinBar;
+    cmzPos[i * 3 + 1] = (rand() - 0.5) * 0.42;
+    cmzPos[i * 3 + 2] = u * sinBar + v * cosBar;
+
+    if (rand() > 0.72) {
+      // Dense ionized H-alpha & Quintuplet-like nuclear clusters
+      color.setRGB(0.98, 0.48, 0.56);
+    } else {
+      color.setRGB(1.0, 0.84, 0.52);
+    }
+    cmzCol[i * 3] = color.r;
+    cmzCol[i * 3 + 1] = color.g;
+    cmzCol[i * 3 + 2] = color.b;
+    cmzSize[i] = 1.65 + rand() * 2.1;
+    cmzBright[i] = 0.42 + rand() * 0.44;
+  }
+  const cmzGeo = new THREE.BufferGeometry();
+  cmzGeo.setAttribute('position', new THREE.BufferAttribute(cmzPos, 3));
+  cmzGeo.setAttribute('aColor', new THREE.BufferAttribute(cmzCol, 3));
+  cmzGeo.setAttribute('aSize', new THREE.BufferAttribute(cmzSize, 1));
+  cmzGeo.setAttribute('aBright', new THREE.BufferAttribute(cmzBright, 1));
+  const cmzPoints = new THREE.Points(cmzGeo, createGalacticStarShaderMaterial(0.72));
+  cmzPoints.name = 'milky-way-cmz-ring';
+  cmzPoints.frustumCulled = false;
+  cmzPoints.renderOrder = 1;
+  galacticPatternGroup.add(cmzPoints);
 
   // =========================================================================
-  // PARTICLE SYSTEM 2: FOUR LOGARITHMIC SPIRAL ARMS (Young Bright Blue Stars)
-  //   Split cleanly across background/disk (`renderOrder: 0`, 10,800 stars)
-  //   and foreground above/below dust midplane (`renderOrder: 3`, 1,600 stars)
+  // 3. FOUR WARPED LOGARITHMIC SPIRAL ARMS + ORION SPUR (16,400 stars)
   // =========================================================================
   function buildSpiralArmPoints(count: number, renderOrder: number, isForeground: boolean): THREE.Points {
     const pos = new Float32Array(count * 3);
@@ -334,29 +267,37 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
       let x = 0;
       let y = 0;
       let z = 0;
-      const isSpur = i > count * 0.91;
+      const isSpur = i > count * 0.89 && i <= count * 0.96;
+      const isOuterFeathered = i > count * 0.96;
 
-      if (!isSpur) {
+      if (isOuterFeathered) {
+        // Diffuse outer disk & tidal edge stars obeying galactic HI warp
+        const r = 68 + rand() * 44;
+        const theta = rand() * Math.PI * 2;
+        x = r * Math.cos(theta);
+        z = r * Math.sin(theta);
+        y = sampleGalacticWarpY(x, z) + gauss() * 1.1;
+      } else if (!isSpur) {
         const armIndex = i % 4;
-        const t = Math.pow(rand(), 0.88);
-        const pt = sampleLogSpiralPoint(armIndex, 4, t, 0.22);
-        // Tight young O/B ridge along spine + broader disk star dispersion
-        const ridge = rand() < 0.62 ? 1.55 + t * 3.8 : 2.8 + t * 7.8;
+        const t = Math.pow(rand(), 0.86);
+        const pt = sampleLogSpiralPoint(armIndex, 4, t, MILKY_WAY_PITCH_ANGLE_RAD);
+        const isTightRidge = rand() < 0.64;
+        const ridge = isTightRidge ? 1.4 + t * 3.4 : 2.7 + t * 7.6;
         x = pt.x + (rand() + rand() - 1) * ridge;
         z = pt.z + (rand() + rand() - 1) * ridge;
-        y = (rand() + rand() - 1) * (isForeground ? 1.45 - t * 0.45 : 1.05 - t * 0.5);
+        const warpY = sampleGalacticWarpY(x, z);
+        y = warpY + (rand() + rand() - 1) * (isForeground ? 1.5 - t * 0.45 : 1.08 - t * 0.48);
         if (isForeground) {
-          // Bias foreground scatter slightly off exact midplane so stars shine cleanly over dust silhouettes
-          y += (y >= 0 ? 0.35 : -0.35);
+          y += y >= warpY ? 0.36 : -0.36;
         }
       } else {
         // Orion-Cygnus Local Spur around Solar galactocentric radius (~53.34 units)
         const spurT = rand();
         const angle = 0.22 + spurT * 0.92;
-        const r = 47.5 + spurT * 11.2 + (rand() - 0.5) * 3.2;
+        const r = 47.5 + spurT * 11.2 + (rand() - 0.5) * 3.1;
         x = r * Math.cos(angle);
         z = r * Math.sin(angle);
-        y = (rand() - 0.5) * 1.1;
+        y = sampleGalacticWarpY(x, z) + (rand() - 0.5) * 1.05;
       }
 
       pos[i * 3] = x;
@@ -364,27 +305,27 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
       pos[i * 3 + 2] = z;
 
       const roll = rand();
-      const lum = 0.58 + rand() * 0.46;
-      if (roll > 0.95) {
-        // Restrained H-alpha star-forming emission knot (rose-crimson)
-        color.setRGB(0.95, 0.42, 0.54);
-      } else if (roll > 0.38) {
-        // Young hot bright O/B spiral-arm stars (sapphire-blue to icy blue-white)
-        const blueMix = (roll - 0.38) / 0.57;
-        color.setRGB(0.56 + blueMix * 0.28, 0.78 + blueMix * 0.16, 1.0);
+      const lum = isOuterFeathered ? 0.32 + rand() * 0.35 : 0.54 + rand() * 0.54;
+      if (roll > 0.955) {
+        // H-alpha star-forming emission knot stars
+        color.setRGB(0.96, 0.42, 0.56);
+      } else if (roll > 0.36) {
+        // Young hot O/B spiral-arm supergiants (sapphire-blue -> icy blue-white)
+        const blueMix = (roll - 0.36) / 0.595;
+        color.setRGB(0.54 + blueMix * 0.30, 0.77 + blueMix * 0.17, 1.0);
       } else if (roll > 0.14) {
         // Crisp white A/F stars
         color.setRGB(0.92, 0.95, 1.0);
       } else {
-        // Scattered disk G/K stars
-        color.setRGB(0.98, 0.88, 0.70);
+        // Warm disk G/K stars
+        color.setRGB(0.98, 0.87, 0.68);
       }
 
       col[i * 3] = color.r;
       col[i * 3 + 1] = color.g;
       col[i * 3 + 2] = color.b;
-      sz[i] = roll > 0.88 ? 2.6 + rand() * 2.2 : 1.3 + Math.pow(rand(), 1.8) * 1.9;
-      br[i] = lum;
+      sz[i] = roll > 0.91 ? 2.8 + rand() * 2.3 : 1.25 + Math.pow(rand(), 1.8) * 1.95;
+      br[i] = Math.min(1.24, lum);
     }
 
     const geo = new THREE.BufferGeometry();
@@ -393,123 +334,141 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     geo.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
     geo.setAttribute('aBright', new THREE.BufferAttribute(br, 1));
 
-    const pts = new THREE.Points(geo, createGalacticStarShaderMaterial(0.94));
+    const pts = new THREE.Points(geo, createGalacticStarShaderMaterial(0.92));
     pts.frustumCulled = false;
     pts.renderOrder = renderOrder;
     return pts;
   }
 
-  const armPoints = buildSpiralArmPoints(11_400, 0, false);
+  const armPoints = buildSpiralArmPoints(14_000, 1, false);
   armPoints.name = 'milky-way-spiral-arms';
-  root.add(armPoints);
+  galacticPatternGroup.add(armPoints);
 
-  const armForegroundPoints = buildSpiralArmPoints(1_800, 3, true);
+  const armForegroundPoints = buildSpiralArmPoints(2_400, 4, true);
   armForegroundPoints.name = 'milky-way-spiral-foreground';
-  root.add(armForegroundPoints);
+  galacticPatternGroup.add(armForegroundPoints);
 
-  // PARTICLE SYSTEM 2B: IONIZED H-II STAR-FORMING NEBULAR KNOTS (magenta-rose glowing clusters along arm ridges)
-  const hiiCount = 420;
+  // =========================================================================
+  // 4. VOLUMETRIC FBM H-II EMISSION NEBULAE (680 star-forming complexes)
+  // =========================================================================
+  const hiiCount = 680;
   const hiiPos = new Float32Array(hiiCount * 3);
   const hiiCol = new Float32Array(hiiCount * 3);
   const hiiSize = new Float32Array(hiiCount);
   const hiiBright = new Float32Array(hiiCount);
+  const hiiSeed = new Float32Array(hiiCount);
+
   for (let i = 0; i < hiiCount; i++) {
-    const isOrionKnot = i > hiiCount * 0.88;
-    let x = 0, y = 0, z = 0;
+    const isOrionKnot = i > hiiCount * 0.87;
+    let x = 0;
+    let y = 0;
+    let z = 0;
     if (!isOrionKnot) {
       const armIdx = i % 4;
-      const t = 0.14 + Math.pow(rand(), 0.92) * 0.74;
-      const pt = sampleLogSpiralPoint(armIdx, 4, t, 0.22);
-      const spread = 1.0 + t * 2.2;
+      const t = 0.10 + Math.pow(rand(), 0.90) * 0.78;
+      const pt = sampleLogSpiralPoint(armIdx, 4, t, MILKY_WAY_PITCH_ANGLE_RAD);
+      const spread = 0.9 + t * 2.15;
       x = pt.x + (rand() + rand() - 1) * spread;
       z = pt.z + (rand() + rand() - 1) * spread;
-      y = (rand() - 0.5) * 0.55;
+      y = sampleGalacticWarpY(x, z) + (rand() - 0.5) * 0.52;
     } else {
       const st = rand();
-      const ang = 0.25 + st * 0.85;
-      const r = 48.0 + st * 10.5 + (rand() - 0.5) * 2.2;
+      const ang = 0.24 + st * 0.86;
+      const r = 47.8 + st * 10.6 + (rand() - 0.5) * 2.1;
       x = r * Math.cos(ang);
       z = r * Math.sin(ang);
-      y = (rand() - 0.5) * 0.5;
+      y = sampleGalacticWarpY(x, z) + (rand() - 0.5) * 0.45;
     }
     hiiPos[i * 3] = x;
     hiiPos[i * 3 + 1] = y;
     hiiPos[i * 3 + 2] = z;
-    // Subtle H-alpha warm rose-crimson emission tint embedded in spiral dust ridges
+
     const pinkMix = rand();
-    hiiCol[i * 3] = 0.88;
-    hiiCol[i * 3 + 1] = 0.42 + pinkMix * 0.20;
-    hiiCol[i * 3 + 2] = 0.56 + pinkMix * 0.18;
-    hiiSize[i] = 3.2 + Math.pow(rand(), 2.0) * 4.4;
-    hiiBright[i] = 0.12 + rand() * 0.16;
+    hiiCol[i * 3] = 0.94;
+    hiiCol[i * 3 + 1] = 0.34 + pinkMix * 0.22;
+    hiiCol[i * 3 + 2] = 0.52 + pinkMix * 0.22;
+    hiiSize[i] = 3.8 + Math.pow(rand(), 1.85) * 5.2;
+    hiiBright[i] = 0.28 + rand() * 0.34;
+    hiiSeed[i] = rand();
   }
   const hiiGeo = new THREE.BufferGeometry();
   hiiGeo.setAttribute('position', new THREE.BufferAttribute(hiiPos, 3));
   hiiGeo.setAttribute('aColor', new THREE.BufferAttribute(hiiCol, 3));
   hiiGeo.setAttribute('aSize', new THREE.BufferAttribute(hiiSize, 1));
   hiiGeo.setAttribute('aBright', new THREE.BufferAttribute(hiiBright, 1));
-  const hiiPoints = new THREE.Points(hiiGeo, createGalacticStarShaderMaterial(0.46));
+  hiiGeo.setAttribute('aSeed', new THREE.BufferAttribute(hiiSeed, 1));
+  const hiiPoints = new THREE.Points(hiiGeo, createHiiNebulaShaderMaterial(0.64));
   hiiPoints.name = 'milky-way-hii-knots';
   hiiPoints.frustumCulled = false;
-  hiiPoints.renderOrder = 1;
-  root.add(hiiPoints);
+  hiiPoints.renderOrder = 2;
+  galacticPatternGroup.add(hiiPoints);
 
   // =========================================================================
-  // PARTICLE SYSTEM 3: DYNAMIC DARK INTERSTELLAR DUST LANES (3,200 unlit dark-brown clusters)
-  //   `renderOrder: 2` with NormalBlending genuinely absorbs & masks light from
-  //   the golden-white core & background spiral arm stars sitting behind them.
+  // 5. ANISOTROPIC DARK INTERSTELLAR DUST FILAMENTS (4,600 clouds)
   // =========================================================================
-  const darkDustCount = 3200;
+  const darkDustCount = 4600;
   const darkPos = new Float32Array(darkDustCount * 3);
   const darkCol = new Float32Array(darkDustCount * 3);
   const darkSize = new Float32Array(darkDustCount);
   const darkAlpha = new Float32Array(darkDustCount);
   const darkSeed = new Float32Array(darkDustCount);
+  const darkTangent = new Float32Array(darkDustCount * 3);
 
   for (let i = 0; i < darkDustCount; i++) {
     let x = 0;
     let y = 0;
     let z = 0;
+    let tx = 1;
+    let tz = 0;
     let baseOp = 0.72;
     let ptSize = 5.4;
 
-    if (i < 550) {
-      // Barred dust channels sweeping inward along leading bar edges
+    if (i < 720) {
+      // Sweeping leading-edge dust lanes along the 27-deg galactic bar
       const side = i % 2 === 0 ? 1 : -1;
-      const u = (rand() * 0.92 + 0.08) * 23.0 * side;
-      const v = side * 2.1 + (rand() - 0.5) * 3.4;
+      const u = (rand() * 0.92 + 0.08) * 23.8 * side;
+      const v = side * 2.15 + (rand() - 0.5) * 3.1;
       x = u * cosBar - v * sinBar;
       z = u * sinBar + v * cosBar;
-      y = (rand() - 0.5) * 0.65;
-      baseOp = 0.64 + rand() * 0.24;
-      ptSize = 4.6 + rand() * 3.2;
+      y = (rand() - 0.5) * 0.62;
+      tx = cosBar;
+      tz = sinBar;
+      baseOp = 0.66 + rand() * 0.24;
+      ptSize = 4.6 + rand() * 3.4;
     } else {
-      // Dense dust lanes hugging the inner concave shock front of all 4 logarithmic arms
+      // Dense concave shock-front dust filaments & Great Rift midplane absorption
       const armIndex = i % 4;
-      const t = 0.04 + Math.pow(rand(), 0.88) * 0.92;
-      const pt = sampleLogSpiralPoint(armIndex, 4, t, 0.22);
+      const t = 0.03 + Math.pow(rand(), 0.88) * 0.93;
+      const pt = sampleLogSpiralPoint(armIndex, 4, t, MILKY_WAY_PITCH_ANGLE_RAD);
       const rLen = Math.hypot(pt.x, pt.z) || 1;
-      const inwardShift = 1.6 + t * 2.8;
+      const inwardShift = 1.65 + t * 2.9;
       const rFactor = Math.max(0.18, (rLen - inwardShift) / rLen);
-      const jitter = 1.15 + t * 2.4;
+      const jitter = 1.1 + t * 2.4;
       x = pt.x * rFactor + (rand() - 0.5) * jitter;
       z = pt.z * rFactor + (rand() - 0.5) * jitter;
-      y = (rand() - 0.5) * 0.48;
-      baseOp = (0.58 + rand() * 0.28) * (1.0 - t * 0.28);
-      ptSize = 4.2 + t * 5.2 + rand() * 2.6;
+      y = sampleGalacticWarpY(x, z) + (rand() - 0.5) * 0.44;
+      const tanAngle = sampleSpiralTangentAngleRad(x, z, MILKY_WAY_PITCH_ANGLE_RAD);
+      tx = Math.cos(tanAngle);
+      tz = Math.sin(tanAngle);
+      baseOp = (0.58 + rand() * 0.28) * (1.0 - t * 0.26);
+      ptSize = 4.0 + t * 5.2 + rand() * 2.5;
     }
 
     darkPos[i * 3] = x;
     darkPos[i * 3 + 1] = y;
     darkPos[i * 3 + 2] = z;
 
-    // Deep unlit dark-brown/charcoal absorbing interstellar dust (#0e0603 .. #1e0f08)
-    const shade = 0.56 + rand() * 0.56;
-    darkCol[i * 3] = 0.068 * shade;
-    darkCol[i * 3 + 1] = 0.032 * shade;
-    darkCol[i * 3 + 2] = 0.018 * shade;
-    darkSize[i] = ptSize * 1.1;
-    darkAlpha[i] = Math.min(0.92, baseOp * 1.14);
+    darkTangent[i * 3] = tx;
+    darkTangent[i * 3 + 1] = 0;
+    darkTangent[i * 3 + 2] = tz;
+
+    // Deep unlit dark-umber interstellar dust (#0c0503 .. #1c0e08)
+    const shade = 0.54 + rand() * 0.56;
+    darkCol[i * 3] = 0.066 * shade;
+    darkCol[i * 3 + 1] = 0.031 * shade;
+    darkCol[i * 3 + 2] = 0.017 * shade;
+    darkSize[i] = ptSize * 1.08;
+    darkAlpha[i] = Math.min(0.90, baseOp * 1.12);
     darkSeed[i] = rand();
   }
 
@@ -519,168 +478,30 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
   darkDustGeo.setAttribute('aSize', new THREE.BufferAttribute(darkSize, 1));
   darkDustGeo.setAttribute('aOpacity', new THREE.BufferAttribute(darkAlpha, 1));
   darkDustGeo.setAttribute('aSeed', new THREE.BufferAttribute(darkSeed, 1));
+  darkDustGeo.setAttribute('aTangent', new THREE.BufferAttribute(darkTangent, 3));
 
   const darkDustPoints = new THREE.Points(darkDustGeo, createDarkDustShaderMaterial());
   darkDustPoints.name = 'milky-way-dark-dust-lanes';
   darkDustPoints.frustumCulled = false;
-  darkDustPoints.renderOrder = 2;
-  root.add(darkDustPoints);
+  darkDustPoints.renderOrder = 3;
+  galacticPatternGroup.add(darkDustPoints);
 
   // =========================================================================
-  // 3. SAGITTARIUS A* SUPERMASSIVE BLACK HOLE CORE (Relativistic Raymarcher)
-  //    Integrates curved Schwarzschild null geodesics around R_h = 0.92 with
-  //    EHT-calibrated golden-amber synchrotron emission, primary/secondary
-  //    lensed arches, photon sphere ring, and relativistic Doppler beaming.
+  // 6. SAGITTARIUS A* SUPERMASSIVE BLACK HOLE CORE (Relativistic Raymarcher)
   // =========================================================================
   const sgrCoreGroup = new THREE.Group();
   const sgrEventHorizon = new THREE.Mesh(
     new THREE.SphereGeometry(0.88, 28, 28),
     new THREE.MeshBasicMaterial({ color: 0x000000 })
   );
-  sgrEventHorizon.renderOrder = 3;
+  sgrEventHorizon.renderOrder = 4;
   sgrCoreGroup.add(sgrEventHorizon);
 
-  const sgrAccretionMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    depthTest: true,
-    blending: THREE.NormalBlending,
-    side: THREE.BackSide,
-    uniforms: {
-      uTime: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldPos;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      varying vec3 vWorldPos;
-
-      float hash21(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-      }
-
-      float noise2(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-
-      vec4 sampleSgrDisk(vec3 pt, vec3 camPos, float t) {
-        float r = length(pt.xz);
-        const float rIn = 1.48;
-        const float rOut = 6.8;
-        if (r < rIn || r > rOut) return vec4(0.0);
-        float u = (r - rIn) / (rOut - rIn);
-        float ang = atan(pt.z, pt.x);
-        float omega = 1.65 / pow(max(0.22, u + 0.16), 1.35);
-        float sheared = ang - t * omega * 0.45;
-        vec2 uvA = vec2(cos(sheared) * (1.8 + r * 0.55), sin(sheared) * (1.8 + r * 0.55));
-        float turb = noise2(uvA * 1.15 + vec2(r * 0.7, -t * 0.18)) * 0.65
-                   + noise2(uvA * 2.45 - vec2(t * 0.24, r * 1.2)) * 0.35;
-        float spiral = 0.62 + 0.38 * sin(sheared * 2.0 + r * 2.6 - turb * 2.2);
-        float env = smoothstep(rIn, rIn + 0.42, r) * pow(1.0 - u, 1.65);
-
-        // Relativistic Doppler beaming: approaching side brighter & hotter
-        vec3 tanVel = normalize(vec3(-pt.z, 0.0, pt.x));
-        vec3 toCam = normalize(camPos - pt);
-        float beta = 0.46 * (1.0 - u * 0.62);
-        float gamma = inversesqrt(max(0.18, 1.0 - beta * beta));
-        float D = 1.0 / (gamma * (1.0 - beta * clamp(dot(tanVel, toCam), -1.0, 1.0)));
-        float beam = clamp(pow(D, 2.85), 0.24, 3.6);
-
-        // EHT 2022 Sgr A* calibrated synchrotron palette (white-gold inner -> amber -> deep ember)
-        vec3 innerCol = vec3(1.0, 0.96, 0.84);
-        vec3 midCol = vec3(1.0, 0.68, 0.24);
-        vec3 outerCol = vec3(0.76, 0.24, 0.06);
-        vec3 col = mix(innerCol, midCol, smoothstep(0.0, 0.38, u));
-        col = mix(col, outerCol, smoothstep(0.35, 1.0, u));
-        col = mix(col, vec3(1.0, 0.98, 0.92), clamp((D - 1.0) * 0.55, 0.0, 0.45));
-
-        float a = env * spiral * (0.48 + 0.52 * turb) * (0.45 + 0.55 * beam) * 0.88;
-        return vec4(col * (0.72 + 0.42 * beam), clamp(a, 0.0, 0.95));
-      }
-
-      void main() {
-        const float R_BOUND = 7.4;
-        const float R_HORIZON = 0.92;
-        const float R_PHOTON = 1.38;
-
-        vec3 ro = cameraPosition;
-        vec3 rd = normalize(vWorldPos - cameraPosition);
-
-        float b = dot(ro, rd);
-        float c = dot(ro, ro) - R_BOUND * R_BOUND;
-        float disc = b * b - c;
-        if (disc <= 0.0) discard;
-
-        float sq = sqrt(disc);
-        float t0 = max(0.0, -b - sq);
-        vec3 pos = ro + rd * t0;
-        vec3 vel = rd;
-
-        vec3 accum = vec3(0.0);
-        float trans = 1.0;
-        float minR = length(pos);
-        bool captured = false;
-
-        for (int i = 0; i < 34; i++) {
-          float r = length(pos);
-          minR = min(minR, r);
-          if (r < R_HORIZON) {
-            captured = true;
-            break;
-          }
-          if (r > R_BOUND + 0.25 && dot(pos, vel) > 0.0) break;
-          if (trans < 0.03) break;
-
-          float hStep = clamp(0.24 * (r - 0.72), 0.075, 0.78);
-          vec3 L = cross(pos, vel);
-          float L2 = dot(L, L);
-          // Schwarzschild null geodesic acceleration (3/2 * Rs * L^2 / r^5)
-          vec3 acc = -1.38 * L2 * pos / pow(max(r, 0.5), 5.0);
-          vec3 nextVel = normalize(vel + acc * hStep);
-          vec3 nextPos = pos + nextVel * hStep;
-
-          // Equatorial disk plane crossing check (y = 0)
-          if (pos.y * nextPos.y <= 0.0 && abs(nextPos.y - pos.y) > 1e-5) {
-            float frac = clamp(-pos.y / (nextPos.y - pos.y), 0.0, 1.0);
-            vec3 hit = mix(pos, nextPos, frac);
-            vec4 dSample = sampleSgrDisk(hit, ro, uTime);
-            accum += dSample.rgb * dSample.a * trans;
-            trans *= (1.0 - dSample.a * 0.82);
-          }
-
-          pos = nextPos;
-          vel = nextVel;
-        }
-
-        // Razor-sharp photon sphere Einstein ring glow
-        float photonRing = exp(-pow((minR - R_PHOTON) * 7.8, 2.0)) * (captured ? 0.45 : 0.92);
-        accum += vec3(1.0, 0.88, 0.58) * photonRing * trans;
-
-        float alpha = captured ? 1.0 : clamp(1.0 - trans + photonRing * 0.65, 0.0, 1.0);
-        if (alpha < 0.015) discard;
-        gl_FragColor = vec4(accum, alpha);
-      }
-    `,
-  });
+  const sgrAccretionMat = createSgrAAccretionShaderMaterial();
   const sgrBoundGeo = new THREE.SphereGeometry(7.4, 36, 28);
   const sgrAccretionDisk = new THREE.Mesh(sgrBoundGeo, sgrAccretionMat);
   sgrAccretionDisk.name = 'sgr-a-raymarched-core';
-  sgrAccretionDisk.renderOrder = 4;
+  sgrAccretionDisk.renderOrder = 5;
   sgrCoreGroup.add(sgrAccretionDisk);
 
   const sgrAHitProxy = new THREE.Mesh(
@@ -692,7 +513,7 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
   root.add(sgrCoreGroup);
 
   // =========================================================================
-  // 4. SOLAR GALACTIC ORBIT CIRCLE & MIDPLANE GRID
+  // 7. SOLAR GALACTIC ORBIT CIRCLE & GALACTOCENTRIC SCALE RINGS
   // =========================================================================
   const sunOrbitRadius = lyToGalacticScene(GALACTIC_CONSTANTS.galactocentricRadiusLy);
   const galacticOrbitRing = new THREE.LineLoop(
@@ -720,7 +541,7 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     root.add(gridRing);
   });
 
-  // 5. Live Dynamic Gradient Trailing Galactic Trajectory Line
+  // Live Dynamic Gradient Trailing Galactic Trajectory Line
   const trailPositions = new Float32Array(TRAIL_SEGMENTS * 3);
   const trailColors = new Float32Array(TRAIL_SEGMENTS * 3);
   for (let i = 0; i < TRAIL_SEGMENTS; i++) {
@@ -743,7 +564,9 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
   trailLine.frustumCulled = false;
   root.add(trailLine);
 
-  // 6. Moving Solar System Marker (clean scientific galactocentric beacon)
+  // =========================================================================
+  // 8. SOLAR SYSTEM MARKER (Calibrated dual targeting reticle + G2V beacon)
+  // =========================================================================
   const solarSystemMarker = new THREE.Group();
   const sunBeacon = new THREE.Mesh(
     new THREE.SphereGeometry(0.68, 16, 16),
@@ -753,11 +576,17 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
 
   const locatorRing = new THREE.LineLoop(
     createGalacticCircleGeometry(3.2, 64),
-    new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, depthWrite: false })
+    new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.48, depthWrite: false })
   );
   solarSystemMarker.add(locatorRing);
 
-  // Kept as an empty group for interface compatibility (cartoon mini-planets removed)
+  const outerLocatorRing = new THREE.LineLoop(
+    createGalacticCircleGeometry(4.4, 72),
+    new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.18, depthWrite: false })
+  );
+  solarSystemMarker.add(outerLocatorRing);
+
+  // Kept as an empty group for interface compatibility
   const miniPlanetsGroup = new THREE.Group();
   solarSystemMarker.add(miniPlanetsGroup);
 
@@ -771,8 +600,6 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
   );
   solarSystemMarker.add(apexArrow);
 
-  // (Sci-fi portal gate removed for scientifically accurate Milky Way presentation)
-
   const solarHitProxy = new THREE.Mesh(
     new THREE.SphereGeometry(4.5, 14, 14),
     new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false })
@@ -782,12 +609,216 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
 
   root.add(solarSystemMarker);
 
-  const pPerseus = sampleLogSpiralPoint(0, 4, 0.62, 0.22);
-  const pSag = sampleLogSpiralPoint(2, 4, 0.45, 0.22);
+  // =========================================================================
+  // 9. SATELLITE DWARF GALAXIES (LMC Barred-Irregular + Tarantula, SMC,
+  //    Magellanic Stream, & Population II Globular Cluster Halo)
+  // =========================================================================
+  function buildLmcAssembly() {
+    const cx = -68;
+    const cy = -58;
+    const cz = -96;
+    const lmcStarCount = 1020;
+    const pos = new Float32Array(lmcStarCount * 3);
+    const col = new Float32Array(lmcStarCount * 3);
+    const sz = new Float32Array(lmcStarCount);
+    const br = new Float32Array(lmcStarCount);
+    const tilt = 0.56;
+    const cT = Math.cos(tilt);
+    const sT = Math.sin(tilt);
+
+    for (let i = 0; i < lmcStarCount; i++) {
+      let lx = 0;
+      let ly = 0;
+      let lz = 0;
+      if (i < 420) {
+        // Off-center LMC Golden-White Bar
+        const u = (rand() + rand() - 1) * 11.2;
+        const v = gauss() * 1.9;
+        lx = u * cT - v * sT;
+        lz = u * sT + v * cT;
+        ly = gauss() * 1.35;
+        color.setRGB(1.0, 0.89 - rand() * 0.08, 0.68 + rand() * 0.16);
+        sz[i] = 1.6 + rand() * 2.5;
+        br[i] = 0.42 + rand() * 0.48;
+      } else {
+        // Asymmetric outer spiral wrap + scattered irregular halo
+        const ang = (rand() * 1.45 - 0.15) * Math.PI;
+        const rad = 5.5 + rand() * 10.5;
+        lx = Math.cos(ang) * rad * 1.15 + gauss() * 1.8;
+        lz = Math.sin(ang) * rad * 0.82 + gauss() * 1.8;
+        ly = gauss() * 2.4;
+        if (rand() > 0.86) {
+          color.setRGB(0.96, 0.44, 0.64);
+        } else {
+          color.setRGB(0.62 + rand() * 0.25, 0.82 + rand() * 0.14, 1.0);
+        }
+        sz[i] = 1.4 + rand() * 2.8;
+        br[i] = 0.34 + rand() * 0.52;
+      }
+      pos[i * 3] = cx + lx;
+      pos[i * 3 + 1] = cy + ly;
+      pos[i * 3 + 2] = cz + lz;
+      col[i * 3] = color.r;
+      col[i * 3 + 1] = color.g;
+      col[i * 3 + 2] = color.b;
+    }
+
+    const lmcGeo = new THREE.BufferGeometry();
+    lmcGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    lmcGeo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+    lmcGeo.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
+    lmcGeo.setAttribute('aBright', new THREE.BufferAttribute(br, 1));
+    const lmcPts = new THREE.Points(lmcGeo, createGalacticStarShaderMaterial(0.88));
+    lmcPts.name = 'milky-way-lmc';
+    root.add(lmcPts);
+
+    // 30 Doradus (Tarantula Nebula) bright ionized emission knot in LMC
+    const tarCount = 42;
+    const tarPos = new Float32Array(tarCount * 3);
+    const tarCol = new Float32Array(tarCount * 3);
+    const tarSz = new Float32Array(tarCount);
+    const tarBr = new Float32Array(tarCount);
+    const tarSeed = new Float32Array(tarCount);
+    for (let i = 0; i < tarCount; i++) {
+      tarPos[i * 3] = cx + 4.8 + gauss() * 1.65;
+      tarPos[i * 3 + 1] = cy + 0.5 + gauss() * 0.7;
+      tarPos[i * 3 + 2] = cz - 2.6 + gauss() * 1.5;
+      tarCol[i * 3] = 0.98;
+      tarCol[i * 3 + 1] = 0.38 + rand() * 0.25;
+      tarCol[i * 3 + 2] = 0.62 + rand() * 0.22;
+      tarSz[i] = 3.2 + rand() * 3.8;
+      tarBr[i] = 0.35 + rand() * 0.42;
+      tarSeed[i] = rand();
+    }
+    const tarGeo = new THREE.BufferGeometry();
+    tarGeo.setAttribute('position', new THREE.BufferAttribute(tarPos, 3));
+    tarGeo.setAttribute('aColor', new THREE.BufferAttribute(tarCol, 3));
+    tarGeo.setAttribute('aSize', new THREE.BufferAttribute(tarSz, 1));
+    tarGeo.setAttribute('aBright', new THREE.BufferAttribute(tarBr, 1));
+    tarGeo.setAttribute('aSeed', new THREE.BufferAttribute(tarSeed, 1));
+    const tarPts = new THREE.Points(tarGeo, createHiiNebulaShaderMaterial(0.75));
+    tarPts.name = 'milky-way-lmc-tarantula';
+    root.add(tarPts);
+  }
+  buildLmcAssembly();
+
+  const makeDwarfCloud = (
+    name: string,
+    cx: number,
+    cy: number,
+    cz: number,
+    spreadX: number,
+    spreadY: number,
+    spreadZ: number,
+    starCount: number,
+    tintA: THREE.Color,
+    tintB: THREE.Color,
+    minBr = 0.25,
+    maxBr = 0.90
+  ) => {
+    const pos = new Float32Array(starCount * 3);
+    const col = new Float32Array(starCount * 3);
+    const sz = new Float32Array(starCount);
+    const br = new Float32Array(starCount);
+    const tmp = new THREE.Color();
+    for (let i = 0; i < starCount; i++) {
+      pos[i * 3] = cx + gauss() * spreadX;
+      pos[i * 3 + 1] = cy + gauss() * spreadY;
+      pos[i * 3 + 2] = cz + gauss() * spreadZ;
+      tmp.copy(tintA).lerp(tintB, rand());
+      col[i * 3] = tmp.r;
+      col[i * 3 + 1] = tmp.g;
+      col[i * 3 + 2] = tmp.b;
+      sz[i] = 1.6 + rand() * 3.8;
+      br[i] = minBr + Math.pow(rand(), 1.75) * (maxBr - minBr);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
+    geo.setAttribute('aBright', new THREE.BufferAttribute(br, 1));
+    const pts = new THREE.Points(geo, createGalacticStarShaderMaterial(0.86));
+    pts.name = name;
+    root.add(pts);
+  };
+
+  // Small Magellanic Cloud (SMC, ~200 kly)
+  makeDwarfCloud(
+    'milky-way-smc',
+    -42,
+    -86,
+    -118,
+    8.2,
+    3.4,
+    5.8,
+    480,
+    new THREE.Color('#bfdbfe'),
+    new THREE.Color('#fde68a')
+  );
+
+  // Magellanic Tidal Stream arc bridging SMC/LMC toward the Milky Way halo
+  {
+    const streamCount = 260;
+    const sPos = new Float32Array(streamCount * 3);
+    const sCol = new Float32Array(streamCount * 3);
+    const sSz = new Float32Array(streamCount);
+    const sBr = new Float32Array(streamCount);
+    for (let i = 0; i < streamCount; i++) {
+      const t = rand();
+      const bx = THREE.MathUtils.lerp(-66, -12, t) + Math.sin(t * Math.PI) * 18;
+      const by = THREE.MathUtils.lerp(-84, -22, t) - Math.sin(t * Math.PI) * 8;
+      const bz = THREE.MathUtils.lerp(-116, -42, t) + Math.cos(t * Math.PI * 0.5) * 12;
+      sPos[i * 3] = bx + gauss() * 3.8;
+      sPos[i * 3 + 1] = by + gauss() * 3.0;
+      sPos[i * 3 + 2] = bz + gauss() * 4.2;
+      sCol[i * 3] = 0.55;
+      sCol[i * 3 + 1] = 0.72;
+      sCol[i * 3 + 2] = 0.96;
+      sSz[i] = 2.6 + rand() * 4.2;
+      sBr[i] = 0.12 + rand() * 0.22;
+    }
+    const streamGeo = new THREE.BufferGeometry();
+    streamGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+    streamGeo.setAttribute('aColor', new THREE.BufferAttribute(sCol, 3));
+    streamGeo.setAttribute('aSize', new THREE.BufferAttribute(sSz, 1));
+    streamGeo.setAttribute('aBright', new THREE.BufferAttribute(sBr, 1));
+    const streamPts = new THREE.Points(streamGeo, createGalacticStarShaderMaterial(0.45));
+    streamPts.name = 'milky-way-magellanic-stream';
+    root.add(streamPts);
+  }
+
+  // Spherical Population II Globular Cluster Halo (~160 clusters + diffuse halo stars)
+  makeDwarfCloud(
+    'milky-way-globular-halo',
+    0,
+    0,
+    0,
+    42,
+    34,
+    42,
+    360,
+    new THREE.Color('#fef08a'),
+    new THREE.Color('#fdba74'),
+    0.30,
+    1.12
+  );
+
+  const pPerseus = sampleLogSpiralPoint(0, 4, 0.62, MILKY_WAY_PITCH_ANGLE_RAD);
+  const pSag = sampleLogSpiralPoint(2, 4, 0.45, MILKY_WAY_PITCH_ANGLE_RAD);
+  const basePerseus = new THREE.Vector3(
+    pPerseus.x,
+    sampleGalacticWarpY(pPerseus.x, pPerseus.z) + 1.8,
+    pPerseus.z
+  );
+  const baseSag = new THREE.Vector3(
+    pSag.x,
+    sampleGalacticWarpY(pSag.x, pSag.z) + 1.8,
+    pSag.z
+  );
   const armLabelAnchors = [
     { name: 'Sagittarius A* (Core)', position: new THREE.Vector3(0, 2.2, 0) },
-    { name: 'Perseus Arm', position: new THREE.Vector3(pPerseus.x, 1.8, pPerseus.z) },
-    { name: 'Sagittarius Arm', position: new THREE.Vector3(pSag.x, 1.8, pSag.z) },
+    { name: 'Perseus Arm', position: basePerseus.clone() },
+    { name: 'Sagittarius Arm', position: baseSag.clone() },
   ];
 
   const _tangent = new THREE.Vector3();
@@ -802,17 +833,30 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
     sgrAccretionMat.uniforms.uTime.value = elapsedVisual;
     sgrCoreGroup.rotation.y = elapsedVisual * 0.35;
     locatorRing.rotation.y = -elapsedVisual * 0.25;
+    outerLocatorRing.rotation.y = elapsedVisual * 0.14;
+
+    const patternAngleY = -elapsedVisual * GALACTIC_PATTERN_SPIN_RAD_S;
+    galacticPatternGroup.rotation.y = patternAngleY;
 
     (corePoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
+    (cmzPoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
     (armPoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
     (armForegroundPoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
     (hiiPoints.material as THREE.ShaderMaterial).uniforms.uTime.value = elapsedVisual;
-    corePoints.rotation.y = elapsedVisual * 0.015;
-    armPoints.rotation.y = elapsedVisual * 0.008;
-    armForegroundPoints.rotation.y = elapsedVisual * 0.008;
-    hiiPoints.rotation.y = elapsedVisual * 0.008;
-    darkDustPoints.rotation.y = elapsedVisual * 0.008;
-    spiralDiskMesh.rotation.z = -elapsedVisual * 0.008;
+
+    // Keep arm label anchors phase-locked to rotating galacticPatternGroup
+    const cosY = Math.cos(patternAngleY);
+    const sinY = Math.sin(patternAngleY);
+    armLabelAnchors[1].position.set(
+      basePerseus.x * cosY + basePerseus.z * sinY,
+      basePerseus.y,
+      -basePerseus.x * sinY + basePerseus.z * cosY
+    );
+    armLabelAnchors[2].position.set(
+      baseSag.x * cosY + baseSag.z * sinY,
+      baseSag.y,
+      -baseSag.x * sinY + baseSag.z * cosY
+    );
 
     _tangent.set(-Math.sin(phaseRad), 0, Math.cos(phaseRad)).normalize();
     apexArrow.setDirection(_tangent);
@@ -827,100 +871,7 @@ export function createMilkyWayAssembly(): MilkyWayAssembly {
       trailPositions[i * 3 + 2] = lyToGalacticScene(pSt.zLy);
     }
     trailGeo.attributes.position.needsUpdate = true;
-
   }
-
-  // 7. Authentic Satellite Dwarf Galaxies (LMC ~163 kly, SMC ~200 kly) & Globular-Cluster Halo
-  // Positions scaled cleanly relative to the Milky Way disk (52,850 ly radius)
-  const makeDwarfCloud = (
-    name: string,
-    cx: number,
-    cy: number,
-    cz: number,
-    spreadX: number,
-    spreadY: number,
-    spreadZ: number,
-    starCount: number,
-    tintA: THREE.Color,
-    tintB: THREE.Color,
-    seedInit: number
-  ) => {
-    let s = seedInit >>> 0;
-    const rng = () => {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 4294967296;
-    };
-    const pos = new Float32Array(starCount * 3);
-    const col = new Float32Array(starCount * 3);
-    const sz = new Float32Array(starCount);
-    const br = new Float32Array(starCount);
-    const tmp = new THREE.Color();
-    for (let i = 0; i < starCount; i++) {
-      const r1 = Math.sqrt(-2 * Math.log(Math.max(1e-5, rng()))) * Math.cos(rng() * Math.PI * 2);
-      const r2 = Math.sqrt(-2 * Math.log(Math.max(1e-5, rng()))) * Math.cos(rng() * Math.PI * 2);
-      const r3 = Math.sqrt(-2 * Math.log(Math.max(1e-5, rng()))) * Math.cos(rng() * Math.PI * 2);
-      pos[i * 3] = cx + r1 * spreadX;
-      pos[i * 3 + 1] = cy + r2 * spreadY;
-      pos[i * 3 + 2] = cz + r3 * spreadZ;
-      tmp.copy(tintA).lerp(tintB, rng());
-      col[i * 3] = tmp.r;
-      col[i * 3 + 1] = tmp.g;
-      col[i * 3 + 2] = tmp.b;
-      sz[i] = 1.6 + rng() * 3.8;
-      br[i] = 0.25 + Math.pow(rng(), 1.8) * 0.65;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
-    geo.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
-    geo.setAttribute('aBright', new THREE.BufferAttribute(br, 1));
-    const pts = new THREE.Points(geo, createGalacticStarShaderMaterial(0.86));
-    pts.name = name;
-    root.add(pts);
-  };
-
-  // Large Magellanic Cloud (LMC, south of galactic plane)
-  makeDwarfCloud(
-    'milky-way-lmc',
-    -68,
-    -58,
-    -96,
-    12.5,
-    4.2,
-    9.5,
-    780,
-    new THREE.Color('#93c5fd'),
-    new THREE.Color('#f472b6'),
-    9103
-  );
-  // Small Magellanic Cloud (SMC, companion dwarf irregular)
-  makeDwarfCloud(
-    'milky-way-smc',
-    -42,
-    -86,
-    -118,
-    7.8,
-    3.6,
-    6.4,
-    420,
-    new THREE.Color('#bfdbfe'),
-    new THREE.Color('#fde68a'),
-    4271
-  );
-  // Spherical Population II Globular Cluster Halo (~150 clusters surrounding the disk)
-  makeDwarfCloud(
-    'milky-way-globular-halo',
-    0,
-    0,
-    0,
-    42,
-    34,
-    42,
-    240,
-    new THREE.Color('#fde68a'),
-    new THREE.Color('#fdba74'),
-    1777
-  );
 
   updateGalacticMotion(0.65, 0);
 

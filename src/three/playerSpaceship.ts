@@ -1,10 +1,19 @@
 import * as THREE from 'three';
 import { createSoftGlowSpriteTexture } from './proceduralTextures';
-import { initRepoAssetLoaders, loadNormalizedGltfScene } from './repoAssets';
+import { loadNormalizedGltfScene } from './repoAssets';
 import type { ViewMode } from './solarTypes';
+import type { ScaleMode } from '../components/AutoMarkersOverlay';
 import { METERS_PER_SOLAR_SCENE_UNIT } from '../astronomy/ephemeris';
+import { AU_KM, SPEED_OF_LIGHT_MS } from '../astronomy/floatingOrigin';
+import { GALACTIC_KLY_PER_SCENE_UNIT } from '../astronomy/galactic';
+import {
+  EXTRAGALACTIC_TIER_SCALES_MLY_PER_UNIT,
+  UNIVERSE_GLY_PER_SCENE_UNIT,
+} from '../astronomy/extragalacticCatalog';
 
 const KM_PER_SOLAR_UNIT = METERS_PER_SOLAR_SCENE_UNIT / 1000;
+const C_KM_S = SPEED_OF_LIGHT_MS / 1000;
+const MIN_TRUE_RATIO_PLANET_MULT = 0.015;
 
 export type ShipHullId =
   | 'interceptor'
@@ -194,6 +203,101 @@ export interface SpaceshipTelemetry {
   deltaVMs?: number;
   progradeOffsetX?: number;
   progradeOffsetY?: number;
+  scaleNote?: string;
+}
+
+export interface ShipFramingMetrics {
+  anchorDist: number;
+  shipScale: number;
+  forwardDist: number;
+  noseHalfLen: number;
+  extraCollisionClearance: number;
+  hudHullNoseRadius: number;
+}
+
+/**
+ * Computes exact true Sun-to-planet scale multiplier for a planet's `p.root` mesh so its
+ * rendered radius matches `(diameterKm / sunDiameterKm) * sunSceneRadius` without artificial
+ * clamping distortion on terrestrial planets.
+ */
+export function computePlanetTrueRatioMultiplier(
+  diameterKm: number,
+  baseSceneRadius: number,
+  sunDiameterKm: number,
+  sunSceneRadius: number
+): number {
+  const safeBaseR = Math.max(0.05, baseSceneRadius);
+  const safeSunKm = Math.max(1, sunDiameterKm);
+  const ratio = (Math.max(1, diameterKm) / safeSunKm) * (sunSceneRadius / safeBaseR);
+  return Math.max(MIN_TRUE_RATIO_PLANET_MULT, ratio);
+}
+
+/**
+ * Effective world-space scene radius of a Solar System body given its active root scale.
+ */
+export function computeEffectiveSolarBodyRadius(
+  baseSceneRadius: number,
+  renderScale = 1
+): number {
+  return Math.max(0.012, baseSceneRadius * Math.max(0.012, renderScale));
+}
+
+/**
+ * Solid-body collision shell radius tight to the visible photosphere/crust/cloud-top
+ * so neither spacecraft nor HUD hits oversized invisible force fields.
+ */
+export function computeSolidBodyCollisionRadius(
+  bodyId: string,
+  effectiveSceneRadius: number
+): number {
+  const r = Math.max(0.012, effectiveSceneRadius);
+  if (bodyId === 'sun') return r * 1.08;
+  return r * 1.04;
+}
+
+/**
+ * Shared spacecraft framing & collision clearance geometry.
+ * Ensures the attached hull remains sleek and bounded across all 8 tiers while matching
+ * collision hold-off to the ship's actual forward prow reach (zero surface clipping).
+ */
+export function computeShipFramingMetrics(
+  cameraNear: number,
+  shipView: ShipCameraView
+): ShipFramingMetrics {
+  const safeNear = Math.max(0.02, Number.isFinite(cameraNear) ? cameraNear : 0.08);
+  const anchorDist = Math.min(6.4, Math.max(1.85, safeNear * 3.1));
+  const shipScale = Math.min(0.95, anchorDist * 0.165);
+  const noseHalfLen = shipScale * 1.45;
+
+  if (shipView === 'cockpit') {
+    const cockpitClearance = Math.max(0.18, Math.min(1.2, safeNear * 1.6));
+    return {
+      anchorDist,
+      shipScale,
+      forwardDist: 0,
+      noseHalfLen,
+      extraCollisionClearance: cockpitClearance,
+      hudHullNoseRadius: cockpitClearance,
+    };
+  }
+
+  const forwardDist =
+    shipView === 'wing'
+      ? anchorDist * 0.76
+      : shipView === 'top'
+        ? anchorDist * 1.18
+        : shipView === 'cinematic'
+          ? anchorDist * 1.12
+          : anchorDist;
+
+  return {
+    anchorDist,
+    shipScale,
+    forwardDist,
+    noseHalfLen,
+    extraCollisionClearance: forwardDist + noseHalfLen,
+    hudHullNoseRadius: noseHalfLen,
+  };
 }
 
 export const UNIVERSE_TIERS: ReadonlyArray<{
@@ -213,13 +317,40 @@ export const UNIVERSE_TIERS: ReadonlyArray<{
   { id: 'universe', index: 8, short: 'Universe', name: 'Observable Universe', span: '93 Gly' },
 ];
 
-export function formatShipPhysicalSpeed(viewMode: ViewMode, unitsPerSec: number): string {
+/**
+ * Returns local km-per-scene-unit in Solar System view:
+ * - `true-1to1`: constant linear `AU_KM / TRUE_AU_SCENE_UNITS` across the entire heliocentric frame.
+ * - `comparison`: local radial tangent scale derived from `r_scene(r_AU) = 5.2 + 13.6 * r_AU^0.62`.
+ */
+export function computeSolarSpeedScaleKmPerUnit(
+  scaleMode: ScaleMode = 'true-1to1',
+  sunDistSceneUnits = 18.8
+): number {
+  if (scaleMode !== 'comparison') {
+    return KM_PER_SOLAR_UNIT;
+  }
+  const safeScene = Math.max(5.5, Number.isFinite(sunDistSceneUnits) ? sunDistSceneUnits : 18.8);
+  const rAU = Math.pow((safeScene - 5.2) / 13.6, 1 / 0.62);
+  const clampedAU = Math.max(0.08, Math.min(80, rAU));
+  const localUnitsPerAU = 13.6 * 0.62 * Math.pow(clampedAU, 0.62 - 1);
+  return AU_KM / Math.max(0.5, localUnitsPerAU);
+}
+
+export function formatShipPhysicalSpeed(
+  viewMode: ViewMode,
+  unitsPerSec: number,
+  options?: { scaleMode?: ScaleMode; sunDistSceneUnits?: number }
+): string {
   const s = Math.max(0, unitsPerSec);
   if (s < 0.001) return '0 km/s';
   switch (viewMode) {
     case 'solar': {
-      const kmS = s * KM_PER_SOLAR_UNIT;
-      const fracC = kmS / 299792.458;
+      const kmPerUnit = computeSolarSpeedScaleKmPerUnit(
+        options?.scaleMode ?? 'true-1to1',
+        options?.sunDistSceneUnits
+      );
+      const kmS = s * kmPerUnit;
+      const fracC = kmS / C_KM_S;
       if (fracC >= 1.2) return `${fracC.toFixed(1)} c`;
       if (fracC >= 0.1) return `${fracC.toFixed(2)} c`;
       return `${Math.round(kmS).toLocaleString('en-US')} km/s`;
@@ -231,30 +362,31 @@ export function formatShipPhysicalSpeed(viewMode: ViewMode, unitsPerSec: number)
       return `${lyS.toFixed(2)} ly/s`;
     }
     case 'milkyway': {
-      const klyS = s * 0.45;
+      // Authoritative galactic map: 1 scene unit = 500 ly = 0.50 kly
+      const klyS = s * GALACTIC_KLY_PER_SCENE_UNIT;
       if (klyS < 1) return `${Math.round(klyS * 1000)} ly/s`;
       return `${klyS.toFixed(2)} kly/s`;
     }
     case 'localgroup': {
-      // 1 unit = 0.05 Mly
-      const mlyS = s * 0.05;
+      const mlyS = s * EXTRAGALACTIC_TIER_SCALES_MLY_PER_UNIT.localgroup;
       if (mlyS < 0.5) return `${Math.round(mlyS * 1000)} kly/s`;
       return `${mlyS.toFixed(2)} Mly/s`;
     }
     case 'virgo':
-      return `${(s * 0.5).toFixed(1)} Mly/s`;
+      return `${(s * EXTRAGALACTIC_TIER_SCALES_MLY_PER_UNIT.virgo).toFixed(1)} Mly/s`;
     case 'supercluster':
-      return `${(s * 2.0).toFixed(0)} Mly/s`;
+      return `${(s * EXTRAGALACTIC_TIER_SCALES_MLY_PER_UNIT.supercluster).toFixed(0)} Mly/s`;
     case 'cosmicweb': {
-      const glyS = (s * 12.0) / 1000;
-      if (glyS < 0.15) return `${Math.round(s * 12)} Mly/s`;
+      const mlyS = s * EXTRAGALACTIC_TIER_SCALES_MLY_PER_UNIT.cosmicweb;
+      const glyS = mlyS / 1000;
+      if (glyS < 0.15) return `${Math.round(mlyS)} Mly/s`;
       return `${glyS.toFixed(2)} Gly/s`;
     }
     case 'universe':
-      return `${(s * 0.12).toFixed(2)} Gly/s`;
+      return `${(s * UNIVERSE_GLY_PER_SCENE_UNIT).toFixed(2)} Gly/s`;
     default: {
       const c = s * 0.18;
-      return c >= 1 ? `${c.toFixed(1)} c` : `${Math.round(c * 299792).toLocaleString('en-US')} km/s`;
+      return c >= 1 ? `${c.toFixed(1)} c` : `${Math.round(c * C_KM_S).toLocaleString('en-US')} km/s`;
     }
   }
 }
@@ -438,6 +570,8 @@ export interface PlayerSpaceshipRig {
     keyBoost: boolean;
     baseFov: number;
     prefersReducedMotion: boolean;
+    scaleMode?: ScaleMode;
+    solarDistUnits?: number;
   }) => {
     warpStreakStrength: number;
     relBeta: number;
@@ -448,10 +582,8 @@ export interface PlayerSpaceshipRig {
 
 export function createPlayerSpaceshipRig(
   scene: THREE.Scene,
-  renderer: THREE.WebGLRenderer
+  _renderer: THREE.WebGLRenderer
 ): PlayerSpaceshipRig {
-  initRepoAssetLoaders(renderer);
-
   const root = new THREE.Group();
   root.name = 'player-spaceship-rig';
   root.visible = false;
@@ -1518,6 +1650,8 @@ export function createPlayerSpaceshipRig(
     keyBoost,
     baseFov,
     prefersReducedMotion,
+    scaleMode,
+    solarDistUnits,
   }) => {
     const dt = Math.min(0.06, Math.max(0.001, rawDt));
 
@@ -1641,10 +1775,10 @@ export function createPlayerSpaceshipRig(
     );
 
     if (root.visible) {
-      // Scale dynamically to camera.near so ship NEVER clips across all 8 cosmic tiers
-      const safeNear = Math.max(0.02, camera.near);
-      const anchorDist = Math.max(1.85, safeNear * 14.0);
-      const shipScale = anchorDist * 0.165;
+      // Bounded scale synchronized with collision clearance so hull never near-clips or bloats past planets
+      const framing = computeShipFramingMetrics(camera.near, state.view);
+      const anchorDist = framing.anchorDist;
+      const shipScale = framing.shipScale;
 
       camera.getWorldDirection(fwdScratch);
       upScratch.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
@@ -1658,7 +1792,7 @@ export function createPlayerSpaceshipRig(
         ? 0
         : Math.sin(ambientTime * 2.1) * 0.01 * anchorDist;
 
-      let forwardDist = anchorDist + recoilZ * shipScale * 1.35;
+      let forwardDist = framing.forwardDist + recoilZ * shipScale * 1.35;
       let downDist = anchorDist * 0.145 - climbInput * shipScale * 0.2 - idleBob;
       let sideShift = strafeInput * shipScale * 0.3 - yawOffset * shipScale * 0.85 + vib;
       let extraPitch = 0.04;
@@ -1666,20 +1800,20 @@ export function createPlayerSpaceshipRig(
 
       if (state.view === 'wing') {
         // Tight over-starboard-wing shoulder cam showing fuselage & thruster glow
-        forwardDist = anchorDist * 0.76 + recoilZ * shipScale * 0.9;
+        forwardDist = framing.forwardDist + recoilZ * shipScale * 0.9;
         downDist = anchorDist * 0.06 - idleBob * 0.6;
         sideShift = -anchorDist * 0.28 + vib;
         extraPitch = 0.02;
         extraYaw = -0.14;
       } else if (state.view === 'top') {
         // Elevated tactical overhead view looking down across wings & flight vector
-        forwardDist = anchorDist * 1.18 + recoilZ * shipScale * 1.0;
+        forwardDist = framing.forwardDist + recoilZ * shipScale * 1.0;
         downDist = anchorDist * 0.38 - idleBob * 0.5;
         sideShift = strafeInput * shipScale * 0.2 + vib;
         extraPitch = 0.22;
       } else if (state.view === 'cinematic') {
         // Dramatic front-three-quarter hero angle looking back across prow & canopy
-        forwardDist = anchorDist * 1.12 + recoilZ * shipScale * 0.75;
+        forwardDist = framing.forwardDist + recoilZ * shipScale * 0.75;
         downDist = anchorDist * 0.08 - idleBob * 0.8;
         sideShift = anchorDist * 0.18 + vib;
         extraPitch = -0.06;
@@ -1757,11 +1891,20 @@ export function createPlayerSpaceshipRig(
           0.86
         );
 
+    const speedLabel = formatShipPhysicalSpeed(viewMode, speed, {
+      scaleMode,
+      sunDistSceneUnits: solarDistUnits,
+    });
+    const scaleNote =
+      viewMode === 'solar' && scaleMode === 'comparison'
+        ? 'Compressed radial scale'
+        : undefined;
+
     return {
       warpStreakStrength: 0,
       relBeta,
       telemetry: {
-        speedLabel: formatShipPhysicalSpeed(viewMode, speed),
+        speedLabel,
         warpFactor,
         relBeta,
         rollDeg: (bankRoll * 180) / Math.PI,
@@ -1772,6 +1915,7 @@ export function createPlayerSpaceshipRig(
         boosting: isBoosting,
         warpActive: smoothWarp > 0.25,
         speedNorm,
+        scaleNote,
       },
     };
   };

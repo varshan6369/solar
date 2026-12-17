@@ -19,7 +19,6 @@ import {
   ExoplanetDerivedPhysics,
   ExoplanetRecord,
 } from '../astronomy/exoplanets';
-import { initRepoAssetLoaders } from './repoAssets';
 import {
   buildAnimatedLander,
   buildAuroraCurtains,
@@ -447,8 +446,6 @@ const ExoplanetViewport: React.FC<ExoplanetViewportProps> = ({
     renderer.shadowMap.enabled = !isSoftwareGl && mode === 'surface';
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
-
-    initRepoAssetLoaders(renderer);
 
     const scene = new THREE.Scene();
     scene.environment = null;

@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
+import { RIGHT_DRAWER_MOTION } from '../utils/panelMotion';
 import {
   AlertTriangle,
   Check,
@@ -348,7 +350,8 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
               : 'Explore all 8 scales together in real time';
 
   return (
-    <aside
+    <motion.aside
+      {...RIGHT_DRAWER_MOTION}
       aria-label="Shared Exploration Session"
       className="fixed top-[66px] right-3 sm:right-5 bottom-4 w-[min(400px,calc(100vw-24px))] z-30 flex flex-col rounded-xl border border-white/10 bg-[#090E1A] text-slate-100 shadow-2xl overflow-hidden"
     >
@@ -1279,6 +1282,6 @@ export const TogetherDrawer: React.FC<TogetherDrawerProps> = ({
           )}
         </>
       )}
-    </aside>
+    </motion.aside>
   );
 };

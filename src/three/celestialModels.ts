@@ -349,7 +349,6 @@ export function applySolarTextureResolution(
   loadFirstAvailableTexture(candidates, {
     srgb: true,
     wrapS: THREE.RepeatWrapping,
-    tryKtx2: false,
   }).then((tex) => {
     if (tex && mat.uniforms?.uSunTex && mat.uniforms?.uHasTex) {
       mat.uniforms.uSunTex.value = tex;

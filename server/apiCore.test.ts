@@ -1,11 +1,14 @@
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {
   clearApiCachesForTest,
   filterFallbackExoplanets,
+  getApiCacheStatsForTest,
   handleApiRequest,
   isSafeHttpsUrl,
+  MAX_INSTANCE_CACHE_BYTES,
+  MAX_UPSTREAM_RESPONSE_BYTES,
   parseHorizonsVectors,
   parseJsonPreservingBigInts,
   validateTrekTileCoords,
@@ -266,5 +269,200 @@ describe('Unified API Core', () => {
     const parsed = JSON.parse(res.body) as { error: string; errorId: string };
     assert.equal(parsed.error, 'Internal server error.');
     assert.ok(typeof parsed.errorId === 'string' && parsed.errorId.startsWith('api-'));
+  });
+
+  it('bounds instance cache total bytes strictly to <= 32 MB across Trek, HiPS, and JSON responses', async () => {
+    const chunk5Mb = Buffer.alloc(5 * 1024 * 1024, 0xaa);
+    let callIdx = 0;
+    const mockFetch = (async () =>
+      new Response(chunk5Mb, {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+      })) as unknown as typeof fetch;
+
+    // 8 * 5 MB = 40 MB (> 32 MB cap) mixed across Trek and HiPS caches
+    for (let c = 0; c < 4; c++) {
+      const r1 = await invokeHandler(`/api/trek/tile/moon-albedo/2/0/${c}`, {
+        fetchImpl: mockFetch,
+        ip: `10.1.0.${++callIdx}`,
+      });
+      assert.equal(r1.status, 200);
+      const r2 = await invokeHandler(`/api/hips/dss2-color/1/${c}`, {
+        fetchImpl: mockFetch,
+        ip: `10.1.0.${++callIdx}`,
+      });
+      assert.equal(r2.status, 200);
+    }
+
+    const stats = getApiCacheStatsForTest();
+    assert.equal(stats.maxBytes, MAX_INSTANCE_CACHE_BYTES);
+    assert.ok(
+      stats.totalBytes <= MAX_INSTANCE_CACHE_BYTES,
+      `Expected totalBytes (${stats.totalBytes}) <= ${MAX_INSTANCE_CACHE_BYTES}`
+    );
+    assert.ok(stats.entryCount >= 5 && stats.entryCount <= 6);
+  });
+
+  it('aborts oversized upstream streams (> 8 MB) without buffering full payload or caching', async () => {
+    let cancelCalled = false;
+    const oneMb = new Uint8Array(1024 * 1024);
+    let pushedChunks = 0;
+    const streamFetch = (async () => {
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pushedChunks += 1;
+          if (pushedChunks <= 12) {
+            controller.enqueue(oneMb);
+          } else {
+            controller.close();
+          }
+        },
+        cancel() {
+          cancelCalled = true;
+        },
+      });
+      return new Response(body, { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const tileRes = await invokeHandler('/api/trek/tile/moon-albedo/0/0/1', {
+      fetchImpl: streamFetch,
+      ip: '10.2.0.1',
+    });
+    assert.equal(tileRes.status, 502);
+    assert.equal(cancelCalled, true);
+    assert.ok(pushedChunks <= 10, `Stopped early after ${pushedChunks} MB chunks`);
+    assert.equal(getApiCacheStatsForTest().totalBytes, 0);
+
+    // Content-Length header pre-check rejects immediately without reading chunks
+    let bodyRead = false;
+    const declaredTooLarge = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start() {
+            bodyRead = true;
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'content-length': String(MAX_UPSTREAM_RESPONSE_BYTES + 1024) },
+        }
+      )) as unknown as typeof fetch;
+
+    const hipsRes = await invokeHandler('/api/hips/dss2-color/0/1', {
+      fetchImpl: declaredTooLarge,
+      ip: '10.2.0.2',
+    });
+    assert.equal(hipsRes.status, 502);
+    assert.equal(bodyRead, true);
+  });
+
+  it('leaves zero pending timers after success, throw, and timeout abort on Gaia, Trek, JPL Vectors, HiPS, and VizieR', async () => {
+    const routes = [
+      {
+        name: 'Gaia',
+        url: '/api/gaia/cone?ra=83.63&dec=22.01&radius=2&limit=5',
+        okBody: JSON.stringify({ metadata: [{ name: 'source_id' }], data: [['123']] }),
+        expectedFallbackStatus: 200,
+      },
+      {
+        name: 'Trek',
+        url: '/api/trek/tile/moon-albedo/0/0/0',
+        okBody: new Uint8Array([0xff, 0xd8, 0xff]),
+        expectedFallbackStatus: 504,
+      },
+      {
+        name: 'JPL Vectors',
+        url: '/api/jpl/vectors?body=earth&start=2025-01-01&stop=2025-01-05&step=1d',
+        okBody: '$$SOE\n2460676.5, A.D. 2025-Jan-01, 1.0, 0.0, 0.0, 0.0, 0.0172, 0.0,\n$$EOE',
+        expectedFallbackStatus: 200,
+      },
+      {
+        name: 'HiPS',
+        url: '/api/hips/dss2-color/0/2',
+        okBody: new Uint8Array([0xff, 0xd8, 0xff]),
+        expectedFallbackStatus: 504,
+      },
+      {
+        name: 'VizieR',
+        url: '/api/catalog/2mrs?limit=60',
+        okBody: [
+          'ID\tRAJ2000\tDEJ2000\tcz',
+          '---\t---\t---\t---',
+          ...Array.from({ length: 26 }, (_, i) => `G${i}\t${10 + i}\t${5}\t${1200 + i * 50}`),
+        ].join('\n'),
+        expectedFallbackStatus: 200,
+      },
+    ] as const;
+
+    const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const origSet = globalThis.setTimeout;
+    const origClear = globalThis.clearTimeout;
+
+    const trackedSetTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      const handle = origSet((...cbArgs: unknown[]) => {
+        activeTimers.delete(handle);
+        fn(...cbArgs);
+      }, ms, ...args);
+      activeTimers.add(handle);
+      return handle;
+    }) as typeof setTimeout;
+
+    const trackedClearTimeout = ((handle?: ReturnType<typeof setTimeout>) => {
+      if (handle !== undefined) activeTimers.delete(handle);
+      origClear(handle);
+    }) as typeof clearTimeout;
+
+    globalThis.setTimeout = trackedSetTimeout;
+    globalThis.clearTimeout = trackedClearTimeout;
+
+    try {
+      for (const route of routes) {
+        clearApiCachesForTest();
+
+        // 1. Success path
+        const okRes = await invokeHandler(route.url, {
+          fetchImpl: (async () => new Response(route.okBody, { status: 200 })) as unknown as typeof fetch,
+          ip: '10.3.0.1',
+        });
+        assert.equal(okRes.status, 200, `${route.name} success status`);
+        assert.equal(activeTimers.size, 0, `${route.name} leaked timer on success`);
+
+        // 2. Network throw path
+        clearApiCachesForTest();
+        const errRes = await invokeHandler(route.url, {
+          fetchImpl: (async () => {
+            throw new Error('upstream connection reset');
+          }) as unknown as typeof fetch,
+          ip: '10.3.0.2',
+        });
+        assert.equal(errRes.status, route.expectedFallbackStatus, `${route.name} error fallback`);
+        assert.equal(activeTimers.size, 0, `${route.name} leaked timer on throw`);
+
+        // 3. Timeout abort path with fake timer advance
+        clearApiCachesForTest();
+        const abortPromise = invokeHandler(route.url, {
+          fetchImpl: ((_input: string | URL, init?: RequestInit) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => {
+                reject(new DOMException('The operation was aborted.', 'AbortError'));
+              });
+            })) as unknown as typeof fetch,
+          ip: '10.3.0.3',
+        });
+        // Flush microtasks up to fetchImpl registration, then advance past max route timeout (9000 ms)
+        await Promise.resolve();
+        mock.timers.tick(9500);
+        const timeoutRes = await abortPromise;
+        assert.equal(timeoutRes.status, route.expectedFallbackStatus, `${route.name} timeout fallback`);
+        assert.equal(activeTimers.size, 0, `${route.name} leaked timer on abort`);
+      }
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+      mock.timers.reset();
+    }
   });
 });

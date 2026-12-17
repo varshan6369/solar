@@ -1,4 +1,6 @@
 import React from 'react';
+import { motion } from 'motion/react';
+import { INSPECTOR_LEFT_MOTION } from '../utils/panelMotion';
 import { Box, X } from 'lucide-react';
 import { SpacetimeMatrixMode } from '../three/spacetimeMatrix';
 import { SpacetimeMatrixProbe } from '../three/SolarSystemCanvas';
@@ -33,7 +35,8 @@ const SpacetimeMatrixPanelInner: React.FC<SpacetimeMatrixPanelProps> = ({
     : '—';
 
   return (
-    <aside
+    <motion.aside
+      {...INSPECTOR_LEFT_MOTION}
       aria-label="3D Spacetime Matrix Viewer controls and relativistic probe"
       data-testid="spacetime-matrix-panel"
       className="fixed top-[72px] left-3 sm:left-4 z-20 w-[min(272px,calc(100vw-1.5rem))] max-h-[calc(100vh-268px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
@@ -178,7 +181,7 @@ const SpacetimeMatrixPanelInner: React.FC<SpacetimeMatrixPanelProps> = ({
           Move cursor across 3D matrix grid to probe local metric curvature.
         </p>
       </div>
-    </aside>
+    </motion.aside>
   );
 };
 

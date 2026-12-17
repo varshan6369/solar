@@ -47,7 +47,6 @@ import {
 } from './celestialModels';
 import { computeDynamicCameraFrustum } from './cameraFrustum';
 import { DistantStarField } from './distantStarField';
-import { initRepoAssetLoaders } from './repoAssets';
 import { buildAllSpacecraftAssemblies } from './spacecraftModels';
 import { createMilkyWayAssembly } from './milkyWayModels';
 import { createConstellationsAssembly } from './constellationModels';
@@ -203,9 +202,6 @@ export function createSolarScene(options: SceneSetupOptions): SolarSceneHandles 
   renderer.shadowMap.enabled = shadowSpec.enabled;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
-
-  // Initialize Draco loader support immediately after WebGLRenderer creation
-  initRepoAssetLoaders(renderer);
 
   const canvas = renderer.domElement;
   canvas.style.display = 'block';

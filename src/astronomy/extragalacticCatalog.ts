@@ -23,15 +23,27 @@ export interface ExtragalacticEntry {
 }
 
 /**
- * Curated scientifically grounded catalog spanning Local Group (Mly),
- * Virgo / Laniakea Supercluster (10–700 Mly), and the Observable Universe (Gly).
- *
- * Local tier scales:
+ * Authoritative floating-origin scales per extragalactic tier:
  *  - localgroup:   1 unit = 0.05 Mly (50 kly)
  *  - virgo:        1 unit = 0.50 Mly (Local Volume & Virgo Supercluster, ~110 Mly span)
  *  - supercluster: 1 unit = 2.0 Mly  (Laniakea Supercluster, ~520 Mly span)
  *  - cosmicweb:    1 unit = 12.0 Mly (Large-scale dark-matter filament web, ~2.5 Gly span)
- *  - universe:     1 unit = 0.12 Gly (46.5 Gly comoving horizon = 387.5 units)
+ *  - universe:     1 unit = 0.12 Gly = 120 Mly (46.5 Gly comoving horizon = 387.5 units)
+ */
+export const EXTRAGALACTIC_TIER_SCALES_MLY_PER_UNIT: Readonly<Record<ExtragalacticTier, number>> = {
+  localgroup: 0.05,
+  virgo: 0.50,
+  supercluster: 2.0,
+  cosmicweb: 12.0,
+  universe: 120.0,
+};
+
+export const UNIVERSE_GLY_PER_SCENE_UNIT =
+  EXTRAGALACTIC_TIER_SCALES_MLY_PER_UNIT.universe / 1000;
+
+/**
+ * Curated scientifically grounded catalog spanning Local Group (Mly),
+ * Virgo / Laniakea Supercluster (10–700 Mly), and the Observable Universe (Gly).
  */
 export const EXTRAGALACTIC_CATALOG: ExtragalacticEntry[] = [
   // ================= TIER 5: LOCAL GROUP (1 unit = 0.05 Mly) =================

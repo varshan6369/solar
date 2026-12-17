@@ -2324,7 +2324,7 @@ export function buildStellarNeighborhoodAssemblies(
       // Lazy-load real VLT/CRIRES Doppler weather map (I. Crossfield / MPIA, ESO eso1404)
       loadFirstAvailableTexture(
         ['/assets/textures/luhman16b_map.jpg', '/assets/textures/luhman16b_map.png'],
-        { srgb: true, wrapS: THREE.RepeatWrapping, tryKtx2: false }
+        { srgb: true, wrapS: THREE.RepeatWrapping }
       ).then((tex) => {
         if (!tex) return;
         if (isDisposed) {
@@ -2746,7 +2746,7 @@ export function buildStellarNeighborhoodAssemblies(
       // Lazy-load Chandra Geminga PWN image (/public/assets/textures/geminga_pwn.jpg)
       loadFirstAvailableTexture(
         ['/assets/textures/geminga_pwn.jpg', '/assets/textures/geminga_pwn.png'],
-        { srgb: true, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping, tryKtx2: false }
+        { srgb: true, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping }
       ).then((tex) => {
         if (!tex) return;
         if (isDisposed) {

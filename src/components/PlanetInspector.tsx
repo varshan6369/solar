@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
+import { INSPECTOR_RIGHT_MOTION } from '../utils/panelMotion';
 import {
   ArrowLeft,
   Compass,
@@ -102,7 +104,8 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
     const moon = MOONS_BY_ID[bodyId];
     const parent = CELESTIAL_BODIES[moon.parentId];
     return (
-      <aside
+      <motion.aside
+        {...INSPECTOR_RIGHT_MOTION}
         aria-label={`${moon.name} lunar details`}
         data-testid="planet-inspector"
         className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
@@ -243,7 +246,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </button>
           </div>
         </div>
-      </aside>
+      </motion.aside>
     );
   }
 
@@ -252,7 +255,8 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
     const craft = SPACECRAFT_BY_ID[bodyId];
     const parentName = craft.parentId === 'sun' ? 'Sun (Interstellar)' : CELESTIAL_BODIES[craft.parentId].name;
     return (
-      <aside
+      <motion.aside
+        {...INSPECTOR_RIGHT_MOTION}
         aria-label={`${craft.name} spacecraft details`}
         data-testid="planet-inspector"
         className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
@@ -404,7 +408,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </button>
           </div>
         </div>
-      </aside>
+      </motion.aside>
     );
   }
 
@@ -414,7 +418,8 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
     const isSolarGal = bodyId === 'solar-galactic';
     const isTon618 = bodyId === 'ton618';
     return (
-      <aside
+      <motion.aside
+        {...INSPECTOR_RIGHT_MOTION}
         aria-label={`${region.name} details`}
         data-testid="planet-inspector"
         className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
@@ -544,7 +549,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </button>
           </div>
         </div>
-      </aside>
+      </motion.aside>
     );
   }
 
@@ -557,7 +562,8 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
     const activityPct = Math.round(activity * 100);
 
     return (
-      <aside
+      <motion.aside
+        {...INSPECTOR_RIGHT_MOTION}
         aria-label={`${comet.name} comet telemetry`}
         data-testid="planet-inspector"
         className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
@@ -713,7 +719,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </button>
           </div>
         </div>
-      </aside>
+      </motion.aside>
     );
   }
 
@@ -724,7 +730,8 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
     const compDist = exState ? exState.companionDistanceAU : spec.companionOrbit.semiMajorAxisAU;
 
     return (
-      <aside
+      <motion.aside
+        {...INSPECTOR_RIGHT_MOTION}
         aria-label={`${spec.name} astrophysics telemetry`}
         data-testid="planet-inspector"
         className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
@@ -905,7 +912,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
             </button>
           </div>
         </div>
-      </aside>
+      </motion.aside>
     );
   }
 
@@ -928,7 +935,8 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
   );
 
   return (
-    <aside
+    <motion.aside
+      {...INSPECTOR_RIGHT_MOTION}
       aria-label={`${body.name} planetary details`}
       data-testid="planet-inspector"
       className="fixed top-[72px] left-3 right-3 sm:left-auto sm:right-5 z-20 sm:w-[356px] max-h-[34vh] sm:max-h-[calc(100vh-260px)] overflow-y-auto inspector-scroll rounded-2xl glass-panel-elevated text-slate-100"
@@ -1240,7 +1248,7 @@ const PlanetInspectorInner: React.FC<PlanetInspectorProps> = ({
           </button>
         </div>
       </div>
-    </aside>
+    </motion.aside>
   );
 };
 

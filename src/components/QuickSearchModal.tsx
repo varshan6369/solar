@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { Compass, Globe, Rocket, Search, Sparkles, Star, X, Zap } from 'lucide-react';
 import {
   CELESTIAL_BODIES,
@@ -17,6 +18,7 @@ import { EXTRAGALACTIC_CATALOG } from '../astronomy/extragalacticCatalog';
 import { UNIVERSE_TIERS } from '../three/playerSpaceship';
 import type { ViewMode } from '../three/solarTypes';
 import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
+import { MODAL_BACKDROP_MOTION, MODAL_PANEL_MOTION } from '../utils/panelMotion';
 
 export interface CommandPaletteAction {
   id: string;
@@ -309,7 +311,8 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   if (!open) return null;
 
   return (
-    <div
+    <motion.div
+      {...MODAL_BACKDROP_MOTION}
       role="dialog"
       aria-modal="true"
       aria-label="Command palette and universal jump search"
@@ -317,7 +320,8 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/35 backdrop-blur-md"
       onClick={onClose}
     >
-      <div
+      <motion.div
+        {...MODAL_PANEL_MOTION}
         className="w-full max-w-xl rounded-2xl glass-panel-elevated border border-white/15 overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
@@ -443,7 +447,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           <span>↑↓ navigate · Enter run · Esc close</span>
           <span>Ctrl+K / /</span>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 };

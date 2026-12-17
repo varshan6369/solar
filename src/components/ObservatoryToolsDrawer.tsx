@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
+import { RIGHT_DRAWER_MOTION } from '../utils/panelMotion';
 import {
   AlertTriangle,
   Compass,
@@ -388,7 +390,8 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
   const sixDCount = gaiaStars.filter((s) => s.hasRadialVelocity).length;
 
   return (
-    <aside
+    <motion.aside
+      {...RIGHT_DRAWER_MOTION}
       role="dialog"
       aria-label="Observatory Tools"
       data-testid="observatory-tools-drawer"
@@ -1169,6 +1172,6 @@ export const ObservatoryToolsDrawer: React.FC<ObservatoryToolsDrawerProps> = ({
           </>
         )}
       </div>
-    </aside>
+    </motion.aside>
   );
 };

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -41,6 +42,11 @@ import {
 } from '../three/featureFlags';
 import { VIZ_FILL_DISCLOSURE } from '../three/pr45Runtime';
 import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
+import {
+  DOCK_BAR_MOTION,
+  DOCK_COLLAPSED_CHIP_MOTION,
+  POPOVER_TRAY_MOTION,
+} from '../utils/panelMotion';
 import {
   CameraMode,
   CameraPresetKind,
@@ -252,36 +258,43 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
     setOpenPopover((prev) => (prev === name ? null : name));
   };
 
-  if (collapsed) {
-    return (
-      <div className="relative z-20 pointer-events-none flex justify-center">
-        <button
-          type="button"
-          data-testid="dock-collapse-toggle"
-          onClick={onToggleCollapsed}
-          aria-label="Show controls bar"
-          className="pointer-events-auto glass-panel rounded-full px-3.5 py-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200 hover:text-white hover:border-white/25 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
-        >
-          <ChevronUp className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-          <span>Controls</span>
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <div
-      ref={containerRef}
-      data-testid="control-dock"
-      className="relative z-20 pointer-events-none max-w-[calc(100vw-1rem)] flex flex-col items-center gap-2"
-    >
-      {/* Progressive Disclosure Popover Tray (at most one open at a time) */}
-      {openPopover === 'explore' && (
-        <div
-          role="dialog"
-          aria-label="Explore destinations"
-          className="pointer-events-auto w-[min(640px,calc(100vw-2rem))] max-h-[52vh] overflow-y-auto helios-scroll glass-panel-elevated rounded-2xl p-4 text-xs"
+    <AnimatePresence mode="wait" initial={false}>
+      {collapsed ? (
+        <motion.div
+          key="dock-collapsed-chip"
+          {...DOCK_COLLAPSED_CHIP_MOTION}
+          className="relative z-20 pointer-events-none flex justify-center"
         >
+          <button
+            type="button"
+            data-testid="dock-collapse-toggle"
+            onClick={onToggleCollapsed}
+            aria-label="Show controls bar"
+            className="pointer-events-auto glass-panel rounded-full px-3.5 py-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-200 hover:text-white hover:border-white/25 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+          >
+            <ChevronUp className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+            <span>Controls</span>
+          </button>
+        </motion.div>
+      ) : (
+        <motion.div
+          key="dock-expanded"
+          {...DOCK_BAR_MOTION}
+          ref={containerRef}
+          data-testid="control-dock"
+          className="relative z-20 pointer-events-none max-w-[calc(100vw-1rem)] flex flex-col items-center gap-2"
+        >
+          {/* Progressive Disclosure Popover Tray (at most one open at a time) */}
+          <AnimatePresence mode="wait">
+            {openPopover === 'explore' && (
+              <motion.div
+                key="popover-explore"
+                {...POPOVER_TRAY_MOTION}
+                role="dialog"
+                aria-label="Explore destinations"
+                className="pointer-events-auto w-[min(640px,calc(100vw-2rem))] max-h-[52vh] overflow-y-auto helios-scroll glass-panel-elevated rounded-2xl p-4 text-xs"
+              >
           <div className="flex items-center justify-between mb-3">
             <span className="font-display font-semibold text-sm text-white">
               {isSolar
@@ -536,11 +549,13 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
               </div>
             </div>
           )}
-        </div>
+        </motion.div>
       )}
 
       {openPopover === 'time' && (
-        <div
+        <motion.div
+          key="popover-time"
+          {...POPOVER_TRAY_MOTION}
           role="dialog"
           aria-label="Simulation time and epoch controls"
           className="pointer-events-auto w-[min(420px,calc(100vw-2rem))] glass-panel-elevated rounded-2xl p-4 text-xs space-y-3.5"
@@ -657,11 +672,13 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
               </div>
             </>
           )}
-        </div>
+        </motion.div>
       )}
 
       {openPopover === 'physics' && (
-        <div
+        <motion.div
+          key="popover-physics"
+          {...POPOVER_TRAY_MOTION}
           role="dialog"
           aria-label="Physics and camera options"
           className="pointer-events-auto w-[min(360px,calc(100vw-2rem))] glass-panel-elevated rounded-2xl p-4 text-xs space-y-3"
@@ -832,8 +849,9 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
               Free-fly thrust: {flySpeed.toFixed(1)} u/s · WASD + scroll to adjust
             </div>
           )}
-        </div>
+        </motion.div>
       )}
+          </AnimatePresence>
 
       {/* Slim Single-Row Floating Frosted Glass Dock */}
       <div className="pointer-events-auto glass-panel rounded-full px-1.5 py-1 flex items-center gap-1 text-xs max-w-[calc(100vw-1rem)] overflow-x-auto scrollbar-none">
@@ -1058,7 +1076,9 @@ const ControlDockInner: React.FC<ControlDockProps> = ({
           </button>
         </div>
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };
 

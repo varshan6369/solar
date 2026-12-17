@@ -156,7 +156,7 @@ export const UNIFIED_CREDITS_REGISTRY: readonly UnifiedCreditEntry[] = [
     license: 'Public Domain (NASA)',
     url: 'https://github.com/nasa/NASA-3D-Resources',
     details:
-      'External mission & moon GLBs: ISS, JWST, Juno, Hubble, Parker Solar Probe, Cassini, Voyager 1, Phobos, and Deimos. Note: bundled Europa Clipper, Perseverance, 67P, and Itokawa GLBs are compact procedural PBR reconstructions (Helios Asset Builder) inspired by NASA/ESA/JAXA design references.',
+      'External mission & moon GLBs: ISS, JWST, Juno, Hubble, Parker Solar Probe, Cassini, Voyager 1, Phobos, Deimos, and 101955 Bennu (JPL Radar). Note: bundled Europa Clipper, Perseverance, 67P, and Itokawa GLBs are compact procedural PBR reconstructions (Helios Asset Builder) inspired by NASA/ESA/JAXA design references.',
   },
   {
     id: 'europa-clipper-model',
@@ -226,6 +226,17 @@ export const UNIFIED_CREDITS_REGISTRY: readonly UnifiedCreditEntry[] = [
   },
   // ── Catalogs & Ephemerides ──
   {
+    id: 'astronomy-engine',
+    category: 'catalog',
+    title: 'astronomy-engine (VSOP87 / ELP Orbital & Eclipse Solver)',
+    source: 'cosinekitty/astronomy (MIT License)',
+    author: 'Don Cross',
+    license: 'MIT',
+    url: 'https://github.com/cosinekitty/astronomy',
+    details:
+      'High-precision VSOP87 / ELP planetary & lunar ephemerides plus solar and lunar eclipse timing predictions.',
+  },
+  {
     id: 'jpl-horizons-table2',
     category: 'catalog',
     title: 'Orbital Ephemerides (3000 BC – 3000 AD)',
@@ -236,14 +247,26 @@ export const UNIFIED_CREDITS_REGISTRY: readonly UnifiedCreditEntry[] = [
     details: 'Consistent Standish JPL Table 2a/2b Keplerian elements and secular rates with Newton–Raphson solver.',
   },
   {
+    id: 'nasa-open-apis-horizons',
+    category: 'catalog',
+    title: 'NASA Open APIs & JPL Horizons Live Feeds',
+    source: 'NASA / JPL Horizons · NeoWs · APOD · DSCOVR EPIC',
+    author: 'NASA / JPL-Caltech',
+    license: 'Public Domain (NASA)',
+    url: 'https://ssd.jpl.nasa.gov/horizons/',
+    details:
+      'Live Near-Earth Objects (NeoWs), Astronomy Picture of the Day (APOD), DSCOVR EPIC Earth imagery, and live mission state vectors.',
+  },
+  {
     id: 'hyg-gaia-simbad',
     category: 'catalog',
     title: 'J2000 Astrometry, Stellar Neighborhood & Exoplanet Catalogues',
-    source: 'HYG · ESA Gaia DR3 · CDS SIMBAD · NASA Exoplanet Archive · ATNF',
+    source: 'Hipparcos · HYG · ESA Gaia DR3 · CDS SIMBAD · NASA Exoplanet Archive · ATNF',
     author: 'AstroNexus / ESA / CDS / Caltech / CSIRO',
     license: 'CC BY-SA / Public Domain',
     url: 'https://simbad.cds.unistra.fr/simbad/',
-    details: 'B-V spectral colors, trigonometric parallaxes, TRAPPIST-1 periods, and ATNF pulsar spin parameters.',
+    details:
+      'Real J2000 right ascension, declination, visual magnitude, B-V spectral colors, trigonometric parallaxes, TRAPPIST-1 periods, and ATNF pulsar spin parameters.',
   },
   {
     id: 'openspace-mit',
@@ -255,7 +278,29 @@ export const UNIFIED_CREDITS_REGISTRY: readonly UnifiedCreditEntry[] = [
     url: 'https://github.com/OpenSpace/OpenSpace',
     details: 'Scenario profile structure and planetary WMTS layer patterns adapted under MIT license.',
   },
+  {
+    id: 'illustris-tng-millennium',
+    category: 'catalog',
+    title: 'IllustrisTNG & Millennium Cosmological Simulation References',
+    source: 'TNG Collaboration / MPA Garching',
+    author: 'IllustrisTNG Collaboration',
+    license: 'Public Visualization Reference',
+    url: 'https://www.tng-project.org/',
+    details:
+      'Large-scale dark-matter filament morphology and WHIM/AGN thermal shock-heating color physics informing cosmic web tiers.',
+  },
   // ── Peer-Reviewed DOIs ──
+  {
+    id: 'cosmicflows-4',
+    category: 'science-paper',
+    title: 'Cosmicflows-4: 3D Supergalactic Distances & Local Volume Groups',
+    source: 'ApJ 944, 94 · Tully et al. (2023)',
+    author: 'R. Brent Tully et al. (2023)',
+    license: 'Public Scientific Catalog',
+    url: 'https://edd.ifa.hawaii.edu/',
+    details:
+      '3D Supergalactic distances and Local Volume groups (Virgo M87, Centaurus A, M81, M101, Ursa Major, Leo I/II, Canes Venatici).',
+  },
   {
     id: 'doi-lin-2023-crab',
     category: 'science-paper',

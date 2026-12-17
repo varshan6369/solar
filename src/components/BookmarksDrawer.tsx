@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
+import { RIGHT_DRAWER_MOTION } from '../utils/panelMotion';
 import {
   Bookmark,
   Check,
@@ -236,7 +238,8 @@ export const BookmarksDrawer: React.FC<BookmarksDrawerProps> = ({
   };
 
   return (
-    <aside
+    <motion.aside
+      {...RIGHT_DRAWER_MOTION}
       aria-label="Saved Bookmarks and Custom Tours"
       className="fixed top-[66px] right-3 sm:right-5 bottom-4 w-[min(400px,calc(100vw-24px))] z-30 flex flex-col rounded-2xl border border-white/12 bg-[#090e1a]/92 text-slate-100 shadow-2xl overflow-hidden"
     >
@@ -543,6 +546,6 @@ export const BookmarksDrawer: React.FC<BookmarksDrawerProps> = ({
           </div>
         </div>
       )}
-    </aside>
+    </motion.aside>
   );
 };

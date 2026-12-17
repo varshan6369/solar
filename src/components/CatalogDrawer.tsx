@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { COLLAPSED_CHIP_MOTION, LEFT_DRAWER_MOTION } from '../utils/panelMotion';
 import { ChevronLeft, ChevronRight, Compass, Search, X } from 'lucide-react';
 import { parseDecInput, parseRaInput, pcToLy } from '../astronomy/coords';
 import { STELLAR_CATALOG, StellarCategory } from '../astronomy/stellarCatalog';
@@ -88,28 +90,32 @@ export const CatalogDrawer: React.FC<CatalogDrawerProps> = ({
     }
   };
 
-  if (collapsed) {
-    return (
-      <div className="fixed top-[72px] left-4 z-20">
-        <button
-          type="button"
-          data-testid="catalog-expand-btn"
-          onClick={() => setCollapsed(false)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-panel text-xs font-medium text-slate-200 hover:text-white whitespace-nowrap cursor-pointer"
-        >
-          <span>Catalog (13)</span>
-          <ChevronRight className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <aside
-      aria-label="Stellar Neighborhood Catalog"
-      data-testid="neighborhood-catalog-drawer"
-      className="fixed top-[72px] left-3 sm:left-4 z-20 w-[268px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-264px)] min-h-[180px] flex flex-col rounded-2xl glass-panel overflow-hidden"
-    >
+    <AnimatePresence mode="wait" initial={false}>
+      {collapsed ? (
+        <motion.div
+          key="catalog-collapsed-chip"
+          {...COLLAPSED_CHIP_MOTION}
+          className="fixed top-[72px] left-4 z-20"
+        >
+          <button
+            type="button"
+            data-testid="catalog-expand-btn"
+            onClick={() => setCollapsed(false)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-panel text-xs font-medium text-slate-200 hover:text-white whitespace-nowrap cursor-pointer"
+          >
+            <span>Catalog (13)</span>
+            <ChevronRight className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+          </button>
+        </motion.div>
+      ) : (
+        <motion.aside
+          key="catalog-drawer-panel"
+          {...LEFT_DRAWER_MOTION}
+          aria-label="Stellar Neighborhood Catalog"
+          data-testid="neighborhood-catalog-drawer"
+          className="fixed top-[72px] left-3 sm:left-4 z-20 w-[268px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-264px)] min-h-[180px] flex flex-col rounded-2xl glass-panel overflow-hidden"
+        >
       {/* Single-Line Clean Header */}
       <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/[0.08]">
         <div className="min-w-0">
@@ -317,6 +323,8 @@ export const CatalogDrawer: React.FC<CatalogDrawerProps> = ({
           })
         )}
       </div>
-    </aside>
+        </motion.aside>
+      )}
+    </AnimatePresence>
   );
 };

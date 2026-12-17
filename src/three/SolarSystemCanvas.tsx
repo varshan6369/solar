@@ -28,6 +28,11 @@ import { startSimulationLoop } from './simulationTick';
 import { createRemotePeerShipMesh, SHIP_HULL_CATALOG } from './playerSpaceship';
 import { createMissionArcOverlay, MissionArcOverlayHandles } from './missionArcOverlay';
 import {
+  applyCameraFrustumToPerspective,
+  computeDynamicCameraFrustum,
+  type PerspectiveCameraLike,
+} from './cameraFrustum';
+import {
   computeForwardQuaternion,
   createPeerPoseBuffer,
   type PeerPoseBuffer,
@@ -117,6 +122,83 @@ const ALL_LABEL_ITEMS: ReadonlyArray<{ id: CelestialBodyId; name: string; accent
 ];
 
 const NON_SOL_STELLAR_CATALOG = STELLAR_CATALOG.filter((st) => st.id !== 'sol');
+
+export interface CanvasFrustumSyncInput {
+  camera: PerspectiveCameraLike & { position: { x: number; y: number; z: number } };
+  target: { x: number; y: number; z: number };
+  solarOrigin?: { x: number; y: number; z: number } | null;
+  viewMode: ViewMode;
+  isWarping?: boolean;
+  warpProgress?: number;
+  cosmicScaleWarpFactor?: number;
+  hasCloseSelection?: boolean;
+  spaceshipActive?: boolean;
+  nearestSolidDist?: number;
+  deadband?: number;
+}
+
+/**
+ * Synchronizes PerspectiveCamera near/far clipping planes in SolarSystemCanvas immediately
+ * on cosmic warps, scale seeks, tour playback, and follow-leader updates so projection
+ * matrices never lag across 24-bit depth-buffer transitions.
+ */
+export function syncCanvasCameraFrustum(input: CanvasFrustumSyncInput): boolean {
+  const {
+    camera,
+    target,
+    solarOrigin,
+    viewMode,
+    isWarping = false,
+    warpProgress,
+    cosmicScaleWarpFactor = 0,
+    hasCloseSelection = false,
+    spaceshipActive = false,
+    nearestSolidDist,
+    deadband = isWarping || cosmicScaleWarpFactor > 0.35 ? 0.004 : 0.02,
+  } = input;
+
+  const camDistOrigin = Math.hypot(camera.position.x, camera.position.y, camera.position.z);
+  const solarCamDistSun = solarOrigin
+    ? Math.hypot(
+        camera.position.x - solarOrigin.x,
+        camera.position.y - solarOrigin.y,
+        camera.position.z - solarOrigin.z
+      )
+    : camDistOrigin;
+  const focusDist = Math.max(
+    0.1,
+    Math.hypot(
+      camera.position.x - target.x,
+      camera.position.y - target.y,
+      camera.position.z - target.z
+    )
+  );
+  const safeSolidDist =
+    typeof nearestSolidDist === 'number' && Number.isFinite(nearestSolidDist)
+      ? Math.max(0.03, nearestSolidDist)
+      : Math.max(
+          0.1,
+          viewMode === 'solar'
+            ? Math.min(focusDist, Math.max(0.1, solarCamDistSun - 1.5))
+            : focusDist
+        );
+
+  const nextFrustum = computeDynamicCameraFrustum({
+    viewMode,
+    isWarping,
+    warpProgress,
+    cosmicScaleWarpFactor,
+    showNbInSolar: viewMode === 'solar' && !isWarping && solarCamDistSun >= 285,
+    camDistOrigin,
+    solarCamDistSun,
+    focusDist,
+    nearestSolidDist: safeSolidDist,
+    hasCloseSelection,
+    spaceshipActive,
+  });
+
+  return applyCameraFrustumToPerspective(camera, nextFrustum, deadband);
+}
 
 const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   viewMode,
@@ -370,6 +452,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   });
 
   const prevViewModeRef = useRef<ViewMode>(viewMode);
+  const warpInitiatedThisCommitRef = useRef(false);
   useEffect(() => {
     if (viewMode !== prevViewModeRef.current) {
       const prev = prevViewModeRef.current;
@@ -399,6 +482,29 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
         sh.consumedAt = undefined;
         return;
       }
+      const syncForCanvasTransition = (
+        targetViewMode: ViewMode,
+        opts: { isWarping?: boolean; cosmicScaleWarpFactor?: number }
+      ) => {
+        const handles = activeHandlesRef.current;
+        if (!handles) return;
+        syncCanvasCameraFrustum({
+          camera: handles.camera,
+          target: handles.controls.target,
+          solarOrigin: handles.solarGroup?.position,
+          viewMode: targetViewMode,
+          isWarping: opts.isWarping,
+          cosmicScaleWarpFactor: opts.cosmicScaleWarpFactor,
+          hasCloseSelection:
+            targetViewMode === 'solar' &&
+            propsRef.current.selectedId !== null &&
+            propsRef.current.selectedId !== 'sun',
+          spaceshipActive:
+            Boolean(propsRef.current.spaceship?.active) && propsRef.current.cameraMode === 'free',
+          deadband: 0,
+        });
+      };
+
       const isSolarNeighborPair =
         (prev === 'solar' && viewMode === 'neighborhood') ||
         (prev === 'neighborhood' && viewMode === 'solar');
@@ -412,13 +518,16 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
           preserveView: false,
         };
         transitionRef.current.active = false;
+        syncForCanvasTransition(viewMode, { isWarping: false, cosmicScaleWarpFactor: 0.72 });
       } else if (isDeepSpaceView(viewMode) || isDeepSpaceView(prev)) {
+        warpInitiatedThisCommitRef.current = true;
         warpRequestRef.current = {
           nonce: warpRequestRef.current.nonce + 1,
           fromStage: prev,
           toStage: viewMode,
         };
         transitionRef.current.active = false;
+        syncForCanvasTransition(viewMode, { isWarping: true, cosmicScaleWarpFactor: 0.85 });
       } else {
         transitionRef.current = {
           active: true,
@@ -430,6 +539,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
           customPos: null,
           customTarget: null,
         };
+        syncForCanvasTransition(viewMode, { isWarping: false, cosmicScaleWarpFactor: 0.4 });
       }
     }
   }, [viewMode]);
@@ -450,6 +560,19 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
         customTarget: null,
         protectUntil: performance.now() + 260,
       };
+      const handles = activeHandlesRef.current;
+      if (handles) {
+        syncCanvasCameraFrustum({
+          camera: handles.camera,
+          target: handles.controls.target,
+          solarOrigin: handles.solarGroup?.position,
+          viewMode: propsRef.current.viewMode,
+          cosmicScaleWarpFactor: 0.55,
+          spaceshipActive:
+            Boolean(propsRef.current.spaceship?.active) && propsRef.current.cameraMode === 'free',
+          deadband: 0,
+        });
+      }
     }
   }, [extragalacticFocusNonce]);
 
@@ -457,8 +580,46 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
   useEffect(() => {
     if (cosmicScaleSeekRequest) {
       cosmicScaleSeekRef.current = cosmicScaleSeekRequest;
+      const handles = activeHandlesRef.current;
+      if (handles) {
+        syncCanvasCameraFrustum({
+          camera: handles.camera,
+          target: handles.controls.target,
+          solarOrigin: handles.solarGroup?.position,
+          viewMode: propsRef.current.viewMode,
+          cosmicScaleWarpFactor: 0.85,
+          hasCloseSelection:
+            propsRef.current.viewMode === 'solar' &&
+            propsRef.current.selectedId !== null &&
+            propsRef.current.selectedId !== 'sun',
+          spaceshipActive:
+            Boolean(propsRef.current.spaceship?.active) && propsRef.current.cameraMode === 'free',
+          deadband: 0,
+        });
+      }
     }
   }, [cosmicScaleSeekRequest]);
+
+  useEffect(() => {
+    if (!cosmicTour?.playing) return;
+    const handles = activeHandlesRef.current;
+    if (!handles) return;
+    const tourWarpFactor = cosmicTour.speed >= 2 ? 0.9 : cosmicTour.speed >= 1 ? 0.72 : 0.55;
+    syncCanvasCameraFrustum({
+      camera: handles.camera,
+      target: handles.controls.target,
+      solarOrigin: handles.solarGroup?.position,
+      viewMode: propsRef.current.viewMode,
+      cosmicScaleWarpFactor: tourWarpFactor,
+      hasCloseSelection:
+        propsRef.current.viewMode === 'solar' &&
+        propsRef.current.selectedId !== null &&
+        propsRef.current.selectedId !== 'sun',
+      spaceshipActive:
+        Boolean(propsRef.current.spaceship?.active) && propsRef.current.cameraMode === 'free',
+      deadband: 0,
+    });
+  }, [cosmicTour?.playing, cosmicTour?.speed]);
 
   useEffect(() => {
     if (destinationWarpNonce > 0 && isDeepSpaceView(propsRef.current.viewMode)) {
@@ -468,6 +629,20 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
         toStage: propsRef.current.viewMode,
       };
       transitionRef.current.active = false;
+      const handles = activeHandlesRef.current;
+      if (handles) {
+        syncCanvasCameraFrustum({
+          camera: handles.camera,
+          target: handles.controls.target,
+          solarOrigin: handles.solarGroup?.position,
+          viewMode: propsRef.current.viewMode,
+          isWarping: true,
+          cosmicScaleWarpFactor: 0.85,
+          spaceshipActive:
+            Boolean(propsRef.current.spaceship?.active) && propsRef.current.cameraMode === 'free',
+          deadband: 0,
+        });
+      }
     }
   }, [destinationWarpNonce]);
 
@@ -521,8 +696,11 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
 
   const prevSelectedRef = useRef<CelestialBodyId | null>(selectedId);
   useEffect(() => {
+    const justStartedWarp = warpInitiatedThisCommitRef.current;
+    warpInitiatedThisCommitRef.current = false;
     if (selectedId !== prevSelectedRef.current) {
       prevSelectedRef.current = selectedId;
+      if (justStartedWarp) return;
       if (selectedId) {
         if (propsRef.current.cameraMode === 'orbit') {
           transitionRef.current = {
@@ -535,7 +713,7 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
         }
       } else if (
         !seamlessHandoffRef.current.active &&
-        propsRef.current.viewMode !== 'neighborhood' &&
+        (propsRef.current.viewMode === 'solar' || propsRef.current.viewMode === 'milkyway') &&
         getSolarDistRef.current() <= 235
       ) {
         transitionRef.current = {
@@ -617,6 +795,19 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
         customPos: pos,
         customTarget: new THREE.Vector3(0, 0, 0),
       };
+      const handles = activeHandlesRef.current;
+      if (handles) {
+        syncCanvasCameraFrustum({
+          camera: handles.camera,
+          target: handles.controls.target,
+          solarOrigin: handles.solarGroup?.position,
+          viewMode: mode,
+          cosmicScaleWarpFactor: 0.5,
+          spaceshipActive:
+            Boolean(propsRef.current.spaceship?.active) && propsRef.current.cameraMode === 'free',
+          deadband: 0,
+        });
+      }
     }
   }, [cameraPresetRequest]);
 
@@ -672,6 +863,20 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
 
       const activeHandles = sceneHandles;
       activeHandlesRef.current = activeHandles;
+      syncCanvasCameraFrustum({
+        camera: activeHandles.camera,
+        target: activeHandles.controls.target,
+        solarOrigin: activeHandles.solarGroup?.position,
+        viewMode: propsRef.current.viewMode,
+        cosmicScaleWarpFactor: propsRef.current.cosmicTour?.playing ? 0.72 : 0,
+        hasCloseSelection:
+          propsRef.current.viewMode === 'solar' &&
+          propsRef.current.selectedId !== null &&
+          propsRef.current.selectedId !== 'sun',
+        spaceshipActive:
+          Boolean(propsRef.current.spaceship?.active) && propsRef.current.cameraMode === 'free',
+        deadband: 0,
+      });
       onResolutionMeta?.(activeHandles.fourKSupport);
       if (onResolutionStatus) {
         const initBuf = new THREE.Vector2();
@@ -828,6 +1033,16 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       customTarget: lookTarget,
       protectUntil: performance.now() + 450,
     };
+    syncCanvasCameraFrustum({
+      camera: handles.camera,
+      target: handles.controls.target,
+      solarOrigin: handles.solarGroup?.position,
+      viewMode: propsRef.current.viewMode,
+      cosmicScaleWarpFactor: 0.65,
+      spaceshipActive:
+        Boolean(propsRef.current.spaceship?.active) && propsRef.current.cameraMode === 'free',
+      deadband: 0,
+    });
   }, [peerWarpRequest]);
 
   // Pre-allocated 3D Mission Transfer Arc overlay (created once per scene, updated in place)
@@ -908,12 +1123,40 @@ const SolarSystemCanvasInner: React.FC<SolarSystemCanvasProps> = ({
       if (followLeaderRef.current && remotePoseRef.current) {
         const rp = remotePoseRef.current;
         const lambda = 6.2;
-        handles.camera.position.x = THREE.MathUtils.damp(handles.camera.position.x, rp.pos[0], lambda, dt);
-        handles.camera.position.y = THREE.MathUtils.damp(handles.camera.position.y, rp.pos[1], lambda, dt);
-        handles.camera.position.z = THREE.MathUtils.damp(handles.camera.position.z, rp.pos[2], lambda, dt);
+        const prevCamX = handles.camera.position.x;
+        const prevCamY = handles.camera.position.y;
+        const prevCamZ = handles.camera.position.z;
+        handles.camera.position.x = THREE.MathUtils.damp(prevCamX, rp.pos[0], lambda, dt);
+        handles.camera.position.y = THREE.MathUtils.damp(prevCamY, rp.pos[1], lambda, dt);
+        handles.camera.position.z = THREE.MathUtils.damp(prevCamZ, rp.pos[2], lambda, dt);
         handles.controls.target.x = THREE.MathUtils.damp(handles.controls.target.x, rp.target[0], lambda, dt);
         handles.controls.target.y = THREE.MathUtils.damp(handles.controls.target.y, rp.target[1], lambda, dt);
         handles.controls.target.z = THREE.MathUtils.damp(handles.controls.target.z, rp.target[2], lambda, dt);
+        const stepMove = Math.hypot(
+          handles.camera.position.x - prevCamX,
+          handles.camera.position.y - prevCamY,
+          handles.camera.position.z - prevCamZ
+        );
+        const leaderDist = Math.max(1, handles.camera.position.distanceTo(handles.controls.target));
+        const leaderScaleWarp = THREE.MathUtils.clamp(
+          ((stepMove / Math.max(0.016, dt)) / Math.max(4, leaderDist)) * 0.45,
+          0,
+          0.9
+        );
+        syncCanvasCameraFrustum({
+          camera: handles.camera,
+          target: handles.controls.target,
+          solarOrigin: handles.solarGroup?.position,
+          viewMode: propsRef.current.viewMode,
+          cosmicScaleWarpFactor: leaderScaleWarp,
+          hasCloseSelection:
+            propsRef.current.viewMode === 'solar' &&
+            propsRef.current.selectedId !== null &&
+            propsRef.current.selectedId !== 'sun',
+          spaceshipActive:
+            Boolean(propsRef.current.spaceship?.active) && propsRef.current.cameraMode === 'free',
+          deadband: leaderScaleWarp > 0.25 ? 0.005 : 0.03,
+        });
       } else if (onCameraPoseRef.current && now - lastEmit > 100) {
         lastEmit = now;
         const isFreeOrShip =

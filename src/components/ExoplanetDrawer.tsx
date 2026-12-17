@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
+import { RIGHT_DRAWER_MOTION } from '../utils/panelMotion';
 import { ArrowDownToLine, Globe, RefreshCw, Search, X } from 'lucide-react';
 import {
   classifyExoplanet,
@@ -67,7 +69,8 @@ export const ExoplanetDrawer: React.FC<ExoplanetDrawerProps> = ({
   if (!open) return null;
 
   return (
-    <aside
+    <motion.aside
+      {...RIGHT_DRAWER_MOTION}
       aria-label="NASA Exoplanet Archive"
       className="fixed top-[66px] right-3 sm:right-5 bottom-4 w-[min(410px,calc(100vw-24px))] z-30 flex flex-col rounded-2xl border border-white/12 bg-[#090e1a]/92 text-slate-100 shadow-2xl overflow-hidden"
     >
@@ -239,6 +242,6 @@ export const ExoplanetDrawer: React.FC<ExoplanetDrawerProps> = ({
             );
           })}
       </div>
-    </aside>
+    </motion.aside>
   );
 };

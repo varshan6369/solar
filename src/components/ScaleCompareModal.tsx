@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { ArrowLeftRight, Compass, X } from 'lucide-react';
 import {
   BODY_ORDER,
@@ -7,6 +8,7 @@ import {
   MOONS_BY_ID,
 } from '../astronomy/planetsData';
 import { ESCAPE_PRIORITY, registerEscapeHandler } from '../hooks/escapeStack';
+import { MODAL_BACKDROP_MOTION, MODAL_PANEL_MOTION } from '../utils/panelMotion';
 
 interface ComparableBody {
   id: CelestialBodyId;
@@ -127,7 +129,8 @@ export const ScaleCompareModal: React.FC<ScaleCompareModalProps> = ({
   const earthCount = larger.diameterKm / Math.max(smaller.diameterKm, 0.001);
 
   return (
-    <div
+    <motion.div
+      {...MODAL_BACKDROP_MOTION}
       role="dialog"
       aria-modal="true"
       aria-label="Compare celestial body scales"
@@ -135,7 +138,8 @@ export const ScaleCompareModal: React.FC<ScaleCompareModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35 backdrop-blur-md"
       onClick={onClose}
     >
-      <div
+      <motion.div
+        {...MODAL_PANEL_MOTION}
         className="w-full max-w-2xl rounded-2xl glass-panel-elevated border border-white/15 overflow-hidden text-slate-100"
         onClick={(e) => e.stopPropagation()}
       >
@@ -356,7 +360,7 @@ export const ScaleCompareModal: React.FC<ScaleCompareModalProps> = ({
             Done
           </button>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 };

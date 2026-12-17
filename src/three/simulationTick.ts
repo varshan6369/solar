@@ -72,6 +72,10 @@ import {
 } from './frameBudget';
 import { createLabelProjector } from './labelProjector';
 import {
+  computeEffectiveSolarBodyRadius,
+  computePlanetTrueRatioMultiplier,
+  computeShipFramingMetrics,
+  computeSolidBodyCollisionRadius,
   createPlayerSpaceshipRig,
   DEFAULT_SPACESHIP_STATE,
   PlayerSpaceshipRig,
@@ -290,6 +294,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
   }> = [];
   const collisionPool = createCollisionSpherePool(180);
   const colBodyWorldScratch = new THREE.Vector3();
+  const prevFreeCamPosScratch = new THREE.Vector3();
+  const shipHudPosScratch = new THREE.Vector3();
   let focusEaseElapsed = 0;
   let lastFocusKey = '';
   let smoothSeekTargetDist: number | null = null;
@@ -952,6 +958,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         scratch.delta.normalize().multiplyScalar(goalR);
         camera.position.copy(anchor).add(scratch.delta);
         smoothSeekTargetDist = null;
+        lastCamNear = -1;
+        lastCamFar = -1;
       }
       if (curViewMode === 'solar') {
         showNbInSolarLatched = nextR >= 285;
@@ -1106,6 +1114,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       warpState.progress = 0;
       trackedId = null;
       transitionRef.current.active = false;
+      lastCamNear = -1;
+      lastCamFar = -1;
 
       warpState.startPos.copy(camera.position);
       if (curCamMode === 'free') {
@@ -1458,63 +1468,116 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
         controls.zoomSpeed = computeLogDistanceVelocityScale(camDistOrigin, curViewMode);
       }
     }
-    const focusDist =
-      curCamMode === 'orbit'
-        ? camera.position.distanceTo(controls.target)
-        : Math.max(1.0, isNeighborhood ? camDistOrigin : solarCamDistSun);
-    let nearestSolidDist = Number.POSITIVE_INFINITY;
-    if (curViewMode === 'solar') {
-      nearestSolidDist = Math.max(0.05, solarCamDistSun - CELESTIAL_BODIES.sun.sceneRadius * 1.5);
-      for (const id of PLANET_ORDER) {
-        const pl = planets[id];
-        if (!pl?.root) continue;
-        pl.root.getWorldPosition(scratch.vec);
-        const r = CELESTIAL_BODIES[id]?.sceneRadius ?? 1.0;
-        const pad = id === 'saturn' ? r * 2.6 : r * 1.4;
-        const d = camera.position.distanceTo(scratch.vec) - pad;
-        if (d < nearestSolidDist) nearestSolidDist = d;
+    const syncCameraFrustumForFrame = () => {
+      const liveWarpActive = warpState.active;
+      const liveCamDistOrigin = camera.position.length();
+      const liveSolarDistSun = handoffDirScratch
+        .subVectors(camera.position, solarGroup.position)
+        .length();
+      if (curViewMode !== 'solar' || liveWarpActive) {
+        showNbInSolarLatched = false;
+      } else if (!showNbInSolarLatched && liveSolarDistSun >= 285) {
+        showNbInSolarLatched = true;
+      } else if (showNbInSolarLatched && liveSolarDistSun < 252) {
+        showNbInSolarLatched = false;
       }
-      if (spacecraft.voyager1?.root) {
-        spacecraft.voyager1.root.getWorldPosition(scratch.vec);
-        const dv = camera.position.distanceTo(scratch.vec) - 3.5;
-        if (dv < nearestSolidDist) nearestSolidDist = dv;
-      }
-      nearestSolidDist = Math.max(0.05, nearestSolidDist);
-    } else if (isNeighborhood) {
-      nearestSolidDist = Math.min(camDistOrigin, focusDist);
-      const activeNb = getNeighborhoodStage();
-      if (activeNb) {
-        const sizeMult = Math.max(0.5, nbControls.starSize);
-        for (let i = 0; i < activeNb.assemblies.length; i++) {
-          const asm = activeNb.assemblies[i];
-          if (!asm.root.visible) continue;
-          asm.root.getWorldPosition(scratch.vec);
-          const pad = Math.max(0.08, asm.baseVisualRadius * sizeMult * 2.4);
+      const liveFocusDist =
+        curCamMode === 'orbit'
+          ? Math.max(0.1, camera.position.distanceTo(controls.target))
+          : Math.max(1.0, isNeighborhood ? liveCamDistOrigin : liveSolarDistSun);
+      let liveNearestSolidDist = Number.POSITIVE_INFINITY;
+      if (curViewMode === 'solar') {
+        liveNearestSolidDist = Math.max(
+          0.05,
+          liveSolarDistSun - CELESTIAL_BODIES.sun.sceneRadius * 1.5
+        );
+        for (const id of PLANET_ORDER) {
+          const pl = planets[id];
+          if (!pl?.root) continue;
+          pl.root.getWorldPosition(scratch.vec);
+          const r = CELESTIAL_BODIES[id]?.sceneRadius ?? 1.0;
+          const pad = id === 'saturn' ? r * 2.6 : r * 1.4;
           const d = camera.position.distanceTo(scratch.vec) - pad;
-          if (d < nearestSolidDist) nearestSolidDist = d;
+          if (d < liveNearestSolidDist) liveNearestSolidDist = d;
         }
+        if (spacecraft.voyager1?.root) {
+          spacecraft.voyager1.root.getWorldPosition(scratch.vec);
+          const dv = camera.position.distanceTo(scratch.vec) - 3.5;
+          if (dv < liveNearestSolidDist) liveNearestSolidDist = dv;
+        }
+        liveNearestSolidDist = Math.max(0.05, liveNearestSolidDist);
+      } else if (isNeighborhood) {
+        liveNearestSolidDist = Math.min(liveCamDistOrigin, liveFocusDist);
+        const activeNb = getNeighborhoodStage();
+        if (activeNb) {
+          const sizeMult = Math.max(0.5, nbControls.starSize);
+          for (let i = 0; i < activeNb.assemblies.length; i++) {
+            const asm = activeNb.assemblies[i];
+            if (!asm.root.visible) continue;
+            asm.root.getWorldPosition(scratch.vec);
+            const pad = Math.max(0.08, asm.baseVisualRadius * sizeMult * 2.4);
+            const d = camera.position.distanceTo(scratch.vec) - pad;
+            if (d < liveNearestSolidDist) liveNearestSolidDist = d;
+          }
+        }
+        liveNearestSolidDist = Math.max(0.03, liveNearestSolidDist);
+      } else {
+        liveNearestSolidDist = Math.max(0.1, liveFocusDist);
       }
-      nearestSolidDist = Math.max(0.03, nearestSolidDist);
-    } else {
-      nearestSolidDist = Math.max(0.1, focusDist);
-    }
-    const nextFrustum = computeDynamicCameraFrustum({
-      viewMode: curViewMode,
-      isWarping,
-      showNbInSolar,
-      camDistOrigin,
-      solarCamDistSun,
-      focusDist,
-      nearestSolidDist,
-      hasCloseSelection: curViewMode === 'solar' && curSelected !== null && curSelected !== 'sun',
-    });
-    if (shouldUpdateCameraFrustum(lastCamNear, lastCamFar, nextFrustum, 0.08)) {
-      lastCamNear = nextFrustum.near;
-      lastCamFar = nextFrustum.far;
-      camera.near = nextFrustum.near;
-      camera.far = nextFrustum.far;
-      camera.updateProjectionMatrix();
-    }
+      const tourWarpFactor = activeTour?.playing
+        ? activeTour.speed >= 2
+          ? 0.9
+          : activeTour.speed >= 1
+            ? 0.72
+            : 0.55
+        : 0;
+      const seekWarpFactor = smoothSeekTargetDist !== null ? 0.85 : 0;
+      const flyWarpFactor = nbFlyActive ? 0.7 : transitionRef.current.active ? 0.45 : 0;
+      const zoomRateWarpFactor = THREE.MathUtils.clamp((appliedZoomRate - 0.8) / 2.2, 0, 0.9);
+      const cosmicScaleWarpFactor = Math.max(
+        tourWarpFactor,
+        seekWarpFactor,
+        flyWarpFactor,
+        zoomRateWarpFactor
+      );
+      const nextFrustum = computeDynamicCameraFrustum({
+        viewMode: curViewMode,
+        isWarping: liveWarpActive,
+        warpProgress: liveWarpActive ? warpState.progress : undefined,
+        cosmicScaleWarpFactor,
+        showNbInSolar: curViewMode === 'solar' && !liveWarpActive && showNbInSolarLatched,
+        camDistOrigin: liveCamDistOrigin,
+        solarCamDistSun: liveSolarDistSun,
+        focusDist: liveFocusDist,
+        nearestSolidDist: liveNearestSolidDist,
+        hasCloseSelection:
+          curViewMode === 'solar' && curSelected !== null && curSelected !== 'sun',
+        spaceshipActive: Boolean(propsRef.current.spaceship?.active) && curCamMode === 'free',
+      });
+      const isRapidTransit =
+        liveWarpActive ||
+        cosmicScaleWarpFactor > 0.35 ||
+        transitionRef.current.active ||
+        smoothSeekTargetDist !== null ||
+        Boolean(activeTour?.playing) ||
+        nbFlyActive;
+      const deadband =
+        liveWarpActive || cosmicScaleWarpFactor > 0.45
+          ? 0.004
+          : isRapidTransit
+            ? 0.012
+            : 0.08;
+      const curCamNear = lastCamNear < 0 ? -1 : camera.near;
+      const curCamFar = lastCamFar < 0 ? -1 : camera.far;
+      if (shouldUpdateCameraFrustum(curCamNear, curCamFar, nextFrustum, deadband)) {
+        lastCamNear = nextFrustum.near;
+        lastCamFar = nextFrustum.far;
+        camera.near = nextFrustum.near;
+        camera.far = nextFrustum.far;
+        camera.updateProjectionMatrix();
+      }
+    };
+    syncCameraFrustumForFrame();
 
     // Lazy stage initialization only when deep-space / neighborhood / galactic stages become active
     const needsNeighborhoodStage =
@@ -1909,14 +1972,20 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       });
 
       if (asteroidBelt.visible || kuiperBelt.visible) {
-        const shipInSolar = Boolean(propsRef.current.spaceship?.active) && curCamMode === 'free';
+        const activeShipForBelt = propsRef.current.spaceship;
+        const shipInSolar = Boolean(activeShipForBelt?.active) && curCamMode === 'free';
+        const beltFraming = computeShipFramingMetrics(
+          camera.near,
+          activeShipForBelt?.view ?? 'chase'
+        );
         if (shipInSolar) {
           camera.getWorldDirection(scratch.forward);
           shipSolarPosScratch
             .copy(camera.position)
-            .addScaledVector(scratch.forward, Math.max(1.85, camera.near * 14.0))
+            .addScaledVector(scratch.forward, beltFraming.forwardDist)
             .sub(solarGroup.position);
         }
+        const shipBeltRadius = Math.max(0.42, beltFraming.noseHalfLen * 1.35);
         const fillBeltObstacles = (rotY: number, invScale: number, restitution: number) => {
           beltObstaclesActive.length = 0;
           const bCos = Math.cos(-rotY);
@@ -1927,19 +1996,22 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           sunSlot.x = (sun.root.position.x * bCos + sun.root.position.z * bSin) * invScale;
           sunSlot.y = sun.root.position.y * invScale;
           sunSlot.z = (-sun.root.position.x * bSin + sun.root.position.z * bCos) * invScale;
-          sunSlot.radius = CELESTIAL_BODIES.sun.sceneRadius * invScale;
+          sunSlot.radius = computeEffectiveSolarBodyRadius(CELESTIAL_BODIES.sun.sceneRadius, sun.root.scale.x || 1) * invScale;
           sunSlot.restitution = restitution;
           beltObstaclesActive.push(sunSlot);
 
           for (const pId of PLANET_ORDER) {
             const stP = latestStates[pId];
             const pData = CELESTIAL_BODIES[pId];
+            const pAsmBelt = planets[pId];
             if (!stP || !pData) continue;
             const slot = beltObstaclePool[countIdx++];
             slot.x = (stP.sceneX * bCos + stP.sceneZ * bSin) * invScale;
             slot.y = stP.sceneY * invScale;
             slot.z = (-stP.sceneX * bSin + stP.sceneZ * bCos) * invScale;
-            slot.radius = pData.sceneRadius * invScale;
+            slot.radius =
+              computeEffectiveSolarBodyRadius(pData.sceneRadius, pAsmBelt?.root.scale.x || 1) *
+              invScale;
             slot.restitution = restitution;
             beltObstaclesActive.push(slot);
           }
@@ -1957,7 +2029,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             shipSolarPos: shipSolarPosScratch,
             shipSolarVel: inputController.freeVelocity,
             outShipRecoil: asteroidRecoilScratch,
-            shipRadius: 1.18,
+            shipRadius: shipBeltRadius,
             obstacles: obs,
           });
           if (impacts > 0 && shipInSolar) {
@@ -1976,7 +2048,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             shipSolarPos: shipSolarPosScratch,
             shipSolarVel: inputController.freeVelocity,
             outShipRecoil: asteroidRecoilScratch,
-            shipRadius: 1.18,
+            shipRadius: shipBeltRadius,
             obstacles: obs,
           });
           if (kImpacts > 0 && shipInSolar) {
@@ -2076,7 +2148,12 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
         p.root.visible = planetFade > 0.02;
         const trueRatioMult = propsRef.current.trueScalePlanets
-          ? Math.max(0.14, (data.diameterKm / 1392700) * (CELESTIAL_BODIES.sun.sceneRadius / Math.max(0.05, data.sceneRadius)) * 1.45)
+          ? computePlanetTrueRatioMultiplier(
+              data.diameterKm,
+              data.sceneRadius,
+              CELESTIAL_BODIES.sun.diameterKm,
+              CELESTIAL_BODIES.sun.sceneRadius
+            )
           : 1.0;
         const targetPlanetScale = Math.max(0.01, planetFade * trueRatioMult);
         const curScale = p.root.scale.x || targetPlanetScale;
@@ -2217,7 +2294,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
           // Counter-scale arrows gently when trueScalePlanets shrinks p.root so vectors stay legible
           const arrowInvScale = propsRef.current.trueScalePlanets
-            ? Math.min(4.5, 1 / Math.max(0.18, p.root.scale.x || 1))
+            ? Math.min(18.0, 1 / Math.max(0.015, p.root.scale.x || 1))
             : 1.0;
           p.velocityArrow.scale.setScalar(arrowInvScale);
           p.gravityArrow.scale.setScalar(arrowInvScale);
@@ -2834,6 +2911,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
 
       if (u >= 1) {
         warpState.active = false;
+        lastCamNear = -1;
+        lastCamFar = -1;
         if (warpFovActive) {
           warpFovActive = false;
           const restFov = curViewMode === 'solar' ? 46 : 48;
@@ -3044,40 +3123,53 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           }
         }
 
+        prevFreeCamPosScratch.copy(camera.position);
         if (inputController.freeVelocity.lengthSq() > 0) {
           camera.position.addScaledVector(inputController.freeVelocity, rawDt);
         }
 
-        // Solid-body collision clearance: never fly inside the Sun, planets, moons, stars, or exotic cores
+        // Continuous swept solid-body collision clearance: prow never clips or tunnels through bodies
         collisionPool.reset();
-        const extraShipClearance = isShipActive ? Math.max(0.28, camera.near * 6.0) : 0.12;
+        const extraShipClearance = isShipActive
+          ? computeShipFramingMetrics(camera.near, curShip?.view ?? 'chase').extraCollisionClearance
+          : 0.12;
         if (curViewMode === 'solar') {
+          const effSunR = computeEffectiveSolarBodyRadius(
+            CELESTIAL_BODIES.sun.sceneRadius,
+            sun.root.scale.x || 1
+          );
           collisionPool.push(
             solarGroup.position.x,
             solarGroup.position.y,
             solarGroup.position.z,
-            CELESTIAL_BODIES.sun.sceneRadius * 1.45
+            computeSolidBodyCollisionRadius('sun', effSunR)
           );
           for (const pid of PLANET_ORDER) {
             const pAsm = planets[pid];
             const pSpec = CELESTIAL_BODIES[pid];
             if (!pAsm?.root || !pSpec) continue;
             pAsm.root.getWorldPosition(colBodyWorldScratch);
+            const effPlanetR = computeEffectiveSolarBodyRadius(
+              pSpec.sceneRadius,
+              pAsm.root.scale.x || 1
+            );
             collisionPool.push(
               colBodyWorldScratch.x,
               colBodyWorldScratch.y,
               colBodyWorldScratch.z,
-              Math.max(0.32, pSpec.sceneRadius * 1.42)
+              computeSolidBodyCollisionRadius(pid, effPlanetR)
             );
             // Check nearby moons only when close to the planet
             if (camera.position.distanceTo(colBodyWorldScratch) < 18) {
+              const pScale = pAsm.root.scale.x || 1;
               for (const mAsm of pAsm.moons ?? []) {
                 mAsm.mesh.getWorldPosition(colBodyWorldScratch);
+                const effMoonR = computeEffectiveSolarBodyRadius(mAsm.sceneRadius ?? 0.08, pScale);
                 collisionPool.push(
                   colBodyWorldScratch.x,
                   colBodyWorldScratch.y,
                   colBodyWorldScratch.z,
-                  Math.max(0.16, (mAsm.sceneRadius ?? 0.08) * 1.55)
+                  computeSolidBodyCollisionRadius(mAsm.id, effMoonR)
                 );
               }
             }
@@ -3109,7 +3201,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             inputController.freeVelocity,
             collisionPool.items,
             collisionPool.count,
-            extraShipClearance
+            extraShipClearance,
+            prevFreeCamPosScratch
           );
         }
       } else if (hasKeyInput) {
@@ -3286,6 +3379,8 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
               nbFlyActive = false;
               nbFlyUseStreaks = false;
               nbFlyTargetKey = '';
+              lastCamNear = -1;
+              lastCamFar = -1;
               transitionRef.current.active = false;
               transitionRef.current.stellarTargetId = null;
               transitionRef.current.localBodyTargetId = null;
@@ -3914,6 +4009,9 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
       prevClusterDist = 0;
     }
 
+    // Sync frustum post-motion so warp curves, orbit controls, and transitions render with zero 1-frame lag
+    syncCameraFrustumForFrame();
+
     // Always update active spaceship & telemetry regardless of starfield visibility (fixes freeze in extragalactic tiers)
     const activeShipStatePre = propsRef.current.spaceship ?? DEFAULT_SPACESHIP_STATE;
     if (activeShipStatePre.active && !playerShip) {
@@ -3921,6 +4019,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
     }
     let starRelBeta = 0;
     if (playerShip) {
+      const shipScaleMode = propsRef.current.scaleMode ?? 'true-1to1';
       const shipStep = playerShip.update({
           camera,
           rawDt,
@@ -3936,11 +4035,23 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           keyBoost: shipFrameKeyBoost,
           baseFov: baseShipFov,
           prefersReducedMotion,
+          scaleMode: shipScaleMode,
+          solarDistUnits: solarCamDistSun,
         });
         if (activeShipStatePre.active) {
           starRelBeta = shipStep.relBeta;
         }
         if (activeShipStatePre.active && curViewMode === 'solar') {
+          const hudFraming = computeShipFramingMetrics(camera.near, activeShipStatePre.view);
+          if (hudFraming.forwardDist > 0) {
+            camera.getWorldDirection(scratch.forward);
+            shipHudPosScratch
+              .copy(camera.position)
+              .addScaledVector(scratch.forward, hudFraming.forwardDist);
+          } else {
+            shipHudPosScratch.copy(camera.position);
+          }
+
           let bestId: string = 'sun';
           let bestName = 'Sun';
           let bestAltM = Infinity;
@@ -3949,37 +4060,51 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
           let bestBodyX = solarGroup.position.x;
           let bestBodyY = solarGroup.position.y;
           let bestBodyZ = solarGroup.position.z;
-          let bestSceneRadius = CELESTIAL_BODIES.sun.sceneRadius;
+          const effSunR = computeEffectiveSolarBodyRadius(
+            CELESTIAL_BODIES.sun.sceneRadius,
+            sun.root.scale.x || 1
+          );
+          let bestSceneRadius = effSunR;
           let bestRigid = CELESTIAL_RIGID_BODIES.sun;
           let bestNormAlt = Infinity;
 
-          const sunDistScene = camera.position.distanceTo(solarGroup.position);
-          const sunMPerUnit = bestBodyRadiusM / Math.max(0.2, bestSceneRadius);
-          bestAltM = Math.max(0, (sunDistScene - bestSceneRadius) * sunMPerUnit);
+          const sunDistScene = shipHudPosScratch.distanceTo(solarGroup.position);
+          const sunCollisionR = computeSolidBodyCollisionRadius('sun', effSunR);
+          const sunMPerUnit = bestBodyRadiusM / effSunR;
+          const sunSurfClearDist = Math.max(
+            0,
+            sunDistScene - (sunCollisionR + hudFraming.hudHullNoseRadius)
+          );
+          bestAltM = sunSurfClearDist * sunMPerUnit;
           bestDistScene = sunDistScene;
-          bestNormAlt = (sunDistScene - bestSceneRadius) / Math.max(0.2, bestSceneRadius);
+          bestNormAlt = sunSurfClearDist / effSunR;
 
-          // Order-independent selection: smallest surface distance measured in body radii
+          // Order-independent selection: smallest surface clearance measured in effective body radii
           for (const pid of PLANET_ORDER) {
             const pAsm = planets[pid];
             const pSpec = CELESTIAL_BODIES[pid];
             const pRigid = CELESTIAL_RIGID_BODIES[pid];
             if (!pAsm?.root || !pSpec || !pRigid) continue;
             pAsm.root.getWorldPosition(scratch.vec2);
-            const dScene = camera.position.distanceTo(scratch.vec2);
-            const safeR = Math.max(0.15, pSpec.sceneRadius);
-            const normAlt = (dScene - safeR) / safeR;
+            const dScene = shipHudPosScratch.distanceTo(scratch.vec2);
+            const effR = computeEffectiveSolarBodyRadius(
+              pSpec.sceneRadius,
+              pAsm.root.scale.x || 1
+            );
+            const colR = computeSolidBodyCollisionRadius(pid, effR);
+            const clearScene = Math.max(0, dScene - (colR + hudFraming.hudHullNoseRadius));
+            const normAlt = clearScene / effR;
             if (normAlt < bestNormAlt) {
               bestNormAlt = normAlt;
               bestId = pid;
               bestName = pSpec.name;
-              bestAltM = Math.max(0, (dScene - safeR) * (pRigid.radiusM / safeR));
+              bestAltM = clearScene * (pRigid.radiusM / effR);
               bestDistScene = dScene;
               bestBodyRadiusM = pRigid.radiusM;
               bestBodyX = scratch.vec2.x;
               bestBodyY = scratch.vec2.y;
               bestBodyZ = scratch.vec2.z;
-              bestSceneRadius = pSpec.sceneRadius;
+              bestSceneRadius = effR;
               bestRigid = pRigid;
             }
           }
@@ -3997,13 +4122,15 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             lastShipHudEmit = now;
             const outTel = shipStep.telemetry;
             const rM = bestBodyRadiusM + bestAltM;
-            const gravMs2 = bestRigid.gmM3S2 / Math.max(1, rM * rM);
-            const mPerUnit = bestBodyRadiusM / Math.max(0.15, bestSceneRadius);
+            const gravMs2 = bestRigid.gmM3S2 / Math.max(bestBodyRadiusM * bestBodyRadiusM, rM * rM);
+            const mPerUnit = bestBodyRadiusM / Math.max(0.012, bestSceneRadius);
             const speedMs = shipSpeedScene * Math.min(mPerUnit, 2.5e5);
             const dragMs2 = 0.5 * atmoKgM3 * speedMs * speedMs * 0.015;
 
-            // Align contact/TTI shell with resolveBodyCollisions (1.42x planet radius, 1.45x Sun)
-            const collisionShellR = bestId === 'sun' ? bestSceneRadius * 1.45 : Math.max(0.32, bestSceneRadius * 1.42);
+            // Align contact/TTI shell with resolveBodyCollisions + hull prow clearance
+            const collisionShellR =
+              computeSolidBodyCollisionRadius(bestId, bestSceneRadius) +
+              hudFraming.hudHullNoseRadius;
             let contactState: 'clear' | 'atmosphere' | 'impact' = 'clear';
             if (bestDistScene <= collisionShellR * 1.04) {
               contactState = 'impact';
@@ -4012,7 +4139,7 @@ export function startSimulationLoop(ctx: SimulationLoopContext): () => void {
             }
 
             // Compute closing speed against actual collision shell
-            scratch.vec.set(bestBodyX, bestBodyY, bestBodyZ).sub(camera.position);
+            scratch.vec.set(bestBodyX, bestBodyY, bestBodyZ).sub(shipHudPosScratch);
             const distToCenter = Math.max(1e-4, scratch.vec.length());
             scratch.vec.divideScalar(distToCenter);
             const closingScene = inputController.freeVelocity.dot(scratch.vec);

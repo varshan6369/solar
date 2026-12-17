@@ -77,6 +77,20 @@ function ensureDracoLoaderReady(): Promise<boolean> {
       blobs
     );
     gltfLoader.setDRACOLoader(dracoLoader);
+    try {
+      // Preload copies JS + WASM bytes into DRACOLoader memory so temporary blob URLs can be revoked cleanly
+      const preloadPending = (
+        dracoLoader as unknown as { preload?: () => { decoderPending?: Promise<void> } }
+      ).preload?.()?.decoderPending;
+      if (preloadPending) {
+        await preloadPending;
+      }
+    } catch {
+      // Leave decoder fallback intact if preload fails transiently
+    } finally {
+      URL.revokeObjectURL(blobs.js);
+      URL.revokeObjectURL(blobs.wasm);
+    }
     dracoAttached = true;
     return true;
   })();
@@ -111,16 +125,6 @@ export interface LoadTextureOptions {
   maxAnisotropy?: number;
   wrapS?: THREE.Wrapping;
   wrapT?: THREE.Wrapping;
-  tryKtx2?: boolean;
-}
-
-/**
- * Kept as a lightweight initialization hook after WebGLRenderer creation.
- * Basis/KTX2 transcoding was removed because no KTX2 assets ship in this build;
- * Draco GLB decoding attaches lazily with validated JS + WASM bytes on demand.
- */
-export function initRepoAssetLoaders(_renderer: THREE.WebGLRenderer): void {
-  // No-op: DRACOLoader attaches lazily in ensureDracoLoaderReady()
 }
 
 /**
@@ -233,7 +237,7 @@ export async function loadFirstAvailableTexture(
 }
 
 /**
- * Loads a GLB/GLTF model from `/public/models/...` (supporting Draco geometry & KTX2 textures),
+ * Loads a GLB/GLTF model from `/public/models/...` (supporting Draco geometry),
  * checks existence safely, extracts all Mesh geometries, preserves transform hierarchy per mesh,
  * and normalizes bounding radius around the origin.
  */

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { equatorialToGalactic } from './constellations';
 import { solveEccentricAnomaly } from './ephemeris';
+import { AU_KM, SPEED_OF_LIGHT_MS } from './floatingOrigin';
 import {
   EXOTIC_BODIES_BY_ID,
   ExoticBodyId,
@@ -9,6 +10,10 @@ import {
 } from './planetsData';
 
 export const INITIAL_SOLAR_GALACTIC_PHASE_RAD = 0.68;
+
+/** Authoritative Milky Way scene scale: 1 scene unit = 500 ly (0.50 kly). */
+export const GALACTIC_LY_PER_SCENE_UNIT = 500;
+export const GALACTIC_KLY_PER_SCENE_UNIT = GALACTIC_LY_PER_SCENE_UNIT / 1000;
 
 export const GALACTIC_CONSTANTS = {
   /** Sun's distance from Sagittarius A* in light-years (GRAVITY Collaboration, ~8.178 kpc) */
@@ -105,10 +110,9 @@ export interface SpacetimeMetricTelemetry {
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
-const AU_KM = 149_597_870.7;
 const GM_SUN_AU_DAY = 0.0002959122082855911;
 const SECONDS_PER_DAY = 86400;
-const SPEED_OF_LIGHT_KMS = 299_792.458;
+const SPEED_OF_LIGHT_KMS = SPEED_OF_LIGHT_MS / 1000;
 /** 2 * G * M_sun / c^2 in kilometers */
 const SOLAR_SCHWARZSCHILD_KM = 2.95325;
 
@@ -141,7 +145,7 @@ export function computeSolarGalacticPosition(phaseRad: number): GalacticState {
  * Sagittarius A* sits at (0,0,0); Sun orbits at ~53.34 units; Galaxy edge at ~105 units.
  */
 export function lyToGalacticScene(ly: number): number {
-  return ly / 500;
+  return ly / GALACTIC_LY_PER_SCENE_UNIT;
 }
 
 /**
