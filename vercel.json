@@ -3,13 +3,13 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.ts": {
-      "includeFiles": "server/**,src/astronomy/**"
+    "api/index.js": {
+      "includeFiles": ""
     }
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index?__path=$1" },
-    { "source": "/((?!assets|models|textures|data|draco|warp-speed\\.html|favicon\\.ico|api).*)", "destination": "/index.html" }
+    { "source": "/((?!assets|models|textures|data|draco|basis|warp-speed\\.html|favicon\\.ico|api).*)", "destination": "/index.html" }
   ],
   "headers": [
     {
