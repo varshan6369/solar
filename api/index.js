@@ -1720,7 +1720,7 @@ async function handleApiRequestInner(req, res, ctx) {
   sendJson(res, 404, { error: "API route not found." }, "no-store, max-age=0");
 }
 
-// api/index.ts
+// server/apiEntry.ts
 async function handler(req, res) {
   try {
     await handleApiRequest(req, res, {
