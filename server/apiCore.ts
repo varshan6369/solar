@@ -672,16 +672,25 @@ async function handleApiRequestInner(
     }
 
     try {
-      const apiKey = encodeURIComponent(getNasaApiKey());
+      // Legacy api.nasa.gov/planetary/apod was archived 2026-12-01; use the
+      // official replacement feed (no API key required, returns an array).
       const { ok, status, data } = await fetchJsonWithTimeout(
-        `https://api.nasa.gov/planetary/apod?api_key=${apiKey}&thumbs=true`,
+        'https://science.nasa.gov/wp-json/wp/v2/apod-basic',
         fetchImpl
       );
-      if (ok && data && typeof data === 'object') {
-        const d = data as Record<string, unknown>;
+      const entry = Array.isArray(data) ? data[0] : data;
+      if (ok && entry && typeof entry === 'object') {
+        const d = entry as Record<string, unknown>;
+        const stripHtml = (v: unknown) =>
+          String(v ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+        // New feed: `url` is a permalink page; the direct image lives in `hdurl`.
+        const directImage = (u: unknown) =>
+          typeof u === 'string' && /\.(jpe?g|png|gif|webp)(\?|$)/i.test(u)
+            ? isSafeHttpsUrl(u, APOD_ALLOWED_HOSTS)
+            : null;
         const imageUrl =
           d.media_type === 'image'
-            ? isSafeHttpsUrl(d.url, APOD_ALLOWED_HOSTS)
+            ? directImage(d.hdurl) ?? directImage(d.url)
             : isSafeHttpsUrl(d.thumbnail_url, APOD_ALLOWED_HOSTS);
         const payload = {
           source: 'live',
@@ -689,10 +698,10 @@ async function handleApiRequestInner(
           apod: {
             date: String(d.date || ''),
             title: String(d.title || 'Astronomy Picture of the Day'),
-            explanation: String(d.explanation || ''),
+            explanation: stripHtml(d.explanation).replace(/^Explanation:\s*/i, ''),
             mediaType: String(d.media_type || 'image'),
             imageUrl,
-            copyright: typeof d.copyright === 'string' ? d.copyright.trim() : 'Public Domain / NASA',
+            copyright: stripHtml(d.copyright) || 'Public Domain / NASA',
           },
         };
         setCached(key, payload, 60 * 60 * 1000);
